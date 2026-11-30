@@ -128,8 +128,8 @@ export function EmpiricGuidance({
         weighted by how often it is isolated at this site. Where a combination is below the reporting
         threshold it is counted as not covered rather than guessed, so a coverage figure is a floor,
         not a promise. Percent susceptible is the share of tested isolates reported as susceptible,
-        with its interpretable count (n); laboratories whose quality status is not current are
-        excluded throughout.
+        with its interpretable count (n). Every contributing laboratory is included, whatever its
+        current QC or EQA compliance status.
       </p>
     </div>
   );

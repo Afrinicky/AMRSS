@@ -193,7 +193,6 @@ def _coverage_block(content: ReportContent, style: dict[str, ParagraphStyle]) ->
             f"{content.facilities_contributing} of {content.facilities_expected}",
         ),
         ("Completeness", completeness),
-        ("Excluded on quality grounds", str(content.facilities_excluded_by_quality)),
         ("Reporting threshold", f"n ≥ {content.minimum_isolates}"),
         ("Data last updated", (content.data_last_updated or "Not recorded")[:10]),
     ]

@@ -67,7 +67,6 @@ interface Antibiogram {
   small_cell_threshold: number;
   suppression_applied: boolean;
   pending_interpretation_count: number;
-  quality_exclusion: { facilities_excluded: number; isolates_excluded: number; note: string };
 }
 
 interface TrendPoint {
@@ -239,9 +238,6 @@ async function drawAntibiogram(host: HTMLElement): Promise<void> {
     }),
   );
 
-  if (data.quality_exclusion.facilities_excluded > 0) {
-    host.append(notice("warn", data.quality_exclusion.note));
-  }
 }
 
 function antibiogramCell(cell: Cell | undefined): HTMLElement {

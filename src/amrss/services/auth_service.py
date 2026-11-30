@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pyotp
-from sqlalchemy import func, select
+from sqlalchemy import any_, func, select
 from sqlalchemy.orm import Session
 
 from amrss.config import Settings
@@ -181,10 +181,12 @@ def rotate_refresh_token(
     session = db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash == presented_hash))
 
     if session is None:
+        # `presented_hash == any_(col)` rather than `col.any(presented_hash)`:
+        # the latter was deprecated in SQLAlchemy 2.1 and raises here, because
+        # DeprecationWarnings from amrss are errors. Same emitted SQL either way
+        # — a `= ANY (previous_token_hashes)` scan for the replayed hash.
         replayed = db.scalar(
-            select(AuthSession).where(
-                AuthSession.previous_token_hashes.any(presented_hash)  # type: ignore[attr-defined]
-            )
+            select(AuthSession).where(presented_hash == any_(AuthSession.previous_token_hashes))
         )
         if replayed is not None:
             replayed.revoked_at = now

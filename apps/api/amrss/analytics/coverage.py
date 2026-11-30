@@ -76,7 +76,9 @@ class CoverageSummary:
     isolates_this_month: int
     districts_covered: int
     districts_total: int
-    facilities_excluded_by_quality: int
+    #: Active facilities whose QC attestation or EQA is not currently valid and
+    #: satisfactory. A compliance figure for follow-up: their data still counts.
+    facilities_quality_noncompliant: int
     facility_status: list[FacilityReportingStatus]
 
 
@@ -205,7 +207,7 @@ def summarise_coverage(
         isolates_this_month=isolates_this_month,
         districts_covered=districts_covered,
         districts_total=districts_total,
-        facilities_excluded_by_quality=excluded_by_quality,
+        facilities_quality_noncompliant=excluded_by_quality,
         facility_status=statuses,
     )
 

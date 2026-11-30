@@ -81,36 +81,6 @@ export function ClinicalFraming({ text }: { text: string }) {
   );
 }
 
-export function QualityExclusionNotice({
-  facilitiesExcluded,
-  isolatesExcluded,
-  note,
-}: {
-  facilitiesExcluded: number;
-  isolatesExcluded: number;
-  note: string;
-}) {
-  if (facilitiesExcluded === 0) {
-    return (
-      <p className="text-xs text-ink-muted">
-        No facilities are currently excluded from this verified aggregate on quality grounds.
-      </p>
-    );
-  }
-  return (
-    <div className="rounded-[--radius-card] border border-sir-i/40 bg-sir-i/5 px-4 py-3">
-      <p className="text-sm font-medium text-ink">
-        {facilitiesExcluded} facility
-        {facilitiesExcluded === 1 ? "" : "ies"} excluded on quality grounds
-      </p>
-      <p className="mt-1 text-xs text-ink-muted">
-        {note} {isolatesExcluded.toLocaleString()} isolate
-        {isolatesExcluded === 1 ? "" : "s"} are not counted in these figures.
-      </p>
-    </div>
-  );
-}
-
 /**
  * "How was this calculated?" (SDD 5.9).
  *

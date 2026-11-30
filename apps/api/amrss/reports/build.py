@@ -78,8 +78,6 @@ class ReportContent:
     #: without them invites its figures to be read as complete.
     facilities_contributing: int
     facilities_expected: int
-    facilities_excluded_by_quality: int
-    isolates_excluded_by_quality: int
     completeness_percent: float | None
     data_last_updated: str | None
 
@@ -184,9 +182,7 @@ def build(
         if district_id
         else AggregationLevel.REGIONAL
     )
-    result = antibiogram_engine.compute(
-        records, methodology, level=level, apply_suppression=True, verified_only=True
-    )
+    result = antibiogram_engine.compute(records, methodology, level=level, apply_suppression=True)
 
     organisms = {o.id: o for o in db.scalars(select(CanonicalOrganism))}
     antibiotics = {a.id: a for a in db.scalars(select(CanonicalAntibiotic))}
@@ -255,12 +251,11 @@ def build(
         "prevent re-identification, independently of the reporting threshold.",
         "One isolate per patient per deduplication window is counted, per CLSI M39.",
     ]
-    if result.quality_exclusion.excluded_facility_count:
-        notes.append(
-            f"{result.quality_exclusion.excluded_facility_count} facility/facilities were excluded "
-            f"from these figures because QC attestation or EQA was not current and "
-            f"satisfactory, removing {result.quality_exclusion.excluded_isolate_count} isolates."
-        )
+    notes.append(
+        "All accepted isolates in the period are included. A contributing laboratory's QC "
+        "attestation and EQA status are reported as compliance and do not withdraw data "
+        "from these figures."
+    )
     if result.pending_interpretation_count:
         notes.append(
             f"{result.pending_interpretation_count} recorded measurements are awaiting "
@@ -285,8 +280,6 @@ def build(
         rows=rows,
         facilities_contributing=freshness.facilities_contributing,
         facilities_expected=freshness.facilities_expected,
-        facilities_excluded_by_quality=result.quality_exclusion.excluded_facility_count,
-        isolates_excluded_by_quality=result.quality_exclusion.excluded_isolate_count,
         completeness_percent=freshness.completeness_percent,
         data_last_updated=(
             freshness.data_last_updated.isoformat() if freshness.data_last_updated else None

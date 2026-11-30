@@ -9,10 +9,13 @@ export const metadata = { title: "QC and EQA compliance" };
 /**
  * The QC/EQA dashboard (SDD 6.5, 6.6).
  *
- * This page answers one question the antibiogram cannot: which laboratories'
- * data is actually in the verified figure, and for the ones that are not, why.
+ * This page answers one question the antibiogram cannot: which laboratories are
+ * up to date on QC and EQA, and for the ones that are not, what is outstanding.
+ * It is a compliance view. QC and EQA do not decide what the antibiogram shows,
+ * so nothing here withdraws data — a gap is a phone call to make, not a figure
+ * that has changed.
  *
- * Ordered by how much attention a facility needs — excluded first, then
+ * Ordered by how much attention a facility needs — gaps first, then
  * expiring, then current. A dashboard sorted alphabetically buries the two
  * laboratories that need a phone call among the eight that do not.
  *
@@ -37,9 +40,9 @@ export default async function QualityPage() {
               detail="Pass both tiers"
             />
             <BannerFigure
-              label="Excluded"
-              value={dashboard.excluded}
-              detail="From the verified aggregate"
+              label="Outstanding"
+              value={dashboard.noncompliant}
+              detail="QC or EQA not current"
             />
           </>
         }
@@ -48,10 +51,10 @@ export default async function QualityPage() {
       <div className="space-y-6">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <AdminStat
-            label="Excluded"
-            value={dashboard.excluded}
-            detail="Not in the verified antibiogram"
-            emphasis={dashboard.excluded > 0}
+            label="Outstanding"
+            value={dashboard.noncompliant}
+            detail="QC or EQA to chase"
+            emphasis={dashboard.noncompliant > 0}
           />
           <AdminStat
             label="Expiring soon"
@@ -72,8 +75,8 @@ export default async function QualityPage() {
         </div>
 
         {/* The rule, stated on the page rather than assumed. A regional officer
-            looking at an excluded facility needs to know that exclusion is from
-            the aggregate, not from the platform. */}
+            looking at a facility with a lapsed attestation needs to know that
+            its data is still in the figures. */}
         <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           {dashboard.gating_note}
         </p>
@@ -90,7 +93,7 @@ export default async function QualityPage() {
                 <th scope="col" className="px-3 py-2 font-medium">Facility</th>
                 <th scope="col" className="px-3 py-2 font-medium">Tier 1 — QC attestation</th>
                 <th scope="col" className="px-3 py-2 font-medium">Tier 2 — EQA</th>
-                <th scope="col" className="px-3 py-2 font-medium">Verified aggregate</th>
+                <th scope="col" className="px-3 py-2 font-medium">Compliance</th>
                 <th scope="col" className="px-3 py-2 font-medium">Last upload</th>
               </tr>
             </thead>
@@ -110,21 +113,21 @@ export default async function QualityPage() {
                     <TierCell state={facility.eqa} warnWithin={dashboard.expiry_warning_days} />
                   </td>
                   <td className="px-3 py-2.5">
-                    {facility.contributes_to_verified_aggregate ? (
+                    {facility.compliant ? (
                       <span className="whitespace-nowrap rounded-full border border-brand-600/40 bg-brand-600/10 px-2.5 py-0.5 text-xs font-medium text-brand-700">
-                        Contributing
+                        Current
                       </span>
                     ) : (
                       <>
                         <span className="whitespace-nowrap rounded-full border border-accent-strong/50 bg-accent-strong/15 px-2.5 py-0.5 text-xs font-medium text-ink">
-                          Excluded
+                          Outstanding
                         </span>
-                        {/* Every reason, not the first. A laboratory told only
-                            that its QC lapsed will fix that and be surprised to
-                            remain excluded. */}
+                        {/* Every gap, not the first. A laboratory told only that
+                            its QC lapsed will fix that and be surprised to still
+                            be listed. */}
                         <ul className="mt-1.5 space-y-0.5 text-xs text-ink-muted">
-                          {facility.exclusion_reasons.map((reason) => (
-                            <li key={reason}>{reason}</li>
+                          {facility.compliance_gaps.map((gap) => (
+                            <li key={gap}>{gap}</li>
                           ))}
                         </ul>
                       </>

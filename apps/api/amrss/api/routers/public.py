@@ -2,9 +2,11 @@
 
 This is the half of the platform anyone may read: the regional aggregate that a
 national AMR report publishes anyway — percent-susceptible by organism and
-agent, with small numbers suppressed and only quality-verified laboratories
-counted. It exists so the public dashboard can be served from the edge without
-waiting on a signed-in request, which is what lets that dashboard be fast.
+agent, with small numbers suppressed. It covers the whole accumulated record
+unless a period is asked for, and every contributing laboratory counts towards it
+(QC/EQA status is compliance, not eligibility — SDD 6.6). It exists so the public
+dashboard can be served from the edge without waiting on a signed-in request,
+which is what lets that dashboard be fast.
 
 Two things make it safe to leave open, and both are structural rather than
 promised:

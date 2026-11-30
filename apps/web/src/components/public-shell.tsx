@@ -88,10 +88,10 @@ export function PublicShell({
 
       <footer className="mx-auto max-w-[1440px] px-4 py-8 text-xs text-ink-muted sm:px-6">
         <p className="border-t border-line pt-4">
-          Figures are the regional aggregate: pooled across contributing laboratories, with
-          combinations below the reporting threshold withheld and only quality-verified
-          laboratories counted. They describe surveillance, not an individual result, and are not
-          a prescribing guide. Access to facility-level data and administration is through{" "}
+          Figures are the regional aggregate: pooled across every contributing laboratory,
+          with combinations below the reporting threshold withheld. They cover the whole period
+          held unless a narrower one is chosen. They describe surveillance, not an individual
+          result, and are not a prescribing guide. Access to facility-level data and administration is through{" "}
           <Link href="/console" className="text-brand-700 underline">
             sign in
           </Link>

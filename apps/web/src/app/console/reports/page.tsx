@@ -109,7 +109,7 @@ export default async function ReportsPage() {
                     {report.facilities_contributing} contributing
                     {report.facilities_excluded > 0 ? (
                       <span className="mt-0.5 block text-accent-strong">
-                        {report.facilities_excluded} excluded on quality grounds
+                        {report.facilities_excluded} excluded on quality grounds (historical)
                       </span>
                     ) : null}
                   </td>

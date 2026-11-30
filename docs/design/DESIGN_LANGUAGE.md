@@ -93,8 +93,10 @@ designed so that violating them is difficult.
    decision-making; they do not replace individualized clinical judgment."*
 6. **Signals are labelled as signals.** Emerging-resistance findings read "Signal —
    requires expert review". The word "outbreak" does not appear as a system claim.
-7. **Excluded facilities are visible.** Where QC/EQA gating removes a facility from
-   the verified aggregate, the view says how many and which — never a silent omission.
+7. **Quality gaps are visible, and cost no data.** A laboratory whose QC or EQA has
+   lapsed is named on the compliance dashboard so it can be chased. Its data stays in
+   every figure: nothing is withdrawn from an aggregate because paperwork expired, and
+   no view implies otherwise (SDD 6.6).
 
 ## 4. Typography and layout
 

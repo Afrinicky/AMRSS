@@ -51,8 +51,6 @@ def detect(
     records: list[IsolateRecord],
     methodology: MethodologySet,
     organism_ids_of_interest: set[uuid.UUID],
-    *,
-    verified_only: bool = True,
 ) -> list[BelowThresholdAlert]:
     """Find non-susceptible results in watched organisms that the antibiogram omits.
 
@@ -66,8 +64,6 @@ def detect(
     grouped: dict[tuple[uuid.UUID, uuid.UUID], list[tuple[SirResult, date, uuid.UUID]]] = {}
     for record in records:
         if record.organism_id not in organism_ids_of_interest:
-            continue
-        if verified_only and not record.quality_verified:
             continue
         for antibiotic_id, result in record.results.items():
             grouped.setdefault((record.organism_id, antibiotic_id), []).append(

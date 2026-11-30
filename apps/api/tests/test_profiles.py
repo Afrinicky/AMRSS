@@ -104,15 +104,15 @@ def test_organism_count_exposes_how_pooled_a_bar_is():
     assert profiles[0].organism_count == 2
 
 
-def test_unverified_facilities_are_excluded_by_default():
+def test_qc_and_eqa_status_does_not_change_an_agent_profile():
+    """Every accepted isolate counts, so the percentage is the real one."""
     methodology = make_methodology(antibiogram={"minimum_isolates": 5})
     records = [
         *spread(5, results={DRUG_X: SirResult.SUSCEPTIBLE}),
-        *spread(5, results={DRUG_X: SirResult.RESISTANT}, quality_verified=False),
+        *spread(5, results={DRUG_X: SirResult.RESISTANT}),
     ]
 
-    assert by_antibiotic(records, methodology)[0].susceptible_percent == 100
-    assert by_antibiotic(records, methodology, verified_only=False)[0].susceptible_percent == 50
+    assert by_antibiotic(records, methodology)[0].susceptible_percent == 50
 
 
 # ---- by_organism_site ------------------------------------------------------
@@ -288,15 +288,15 @@ def test_specimen_suppression_can_be_lifted_for_privileged_scopes():
     assert by_specimen(records, methodology, apply_suppression=False)[0][0].isolate_count == 2
 
 
-def test_unverified_facilities_are_excluded_from_specimen_counts_by_default():
+def test_specimen_counts_include_every_accepted_isolate():
+    """No specimen disappears from the count because of QC or EQA paperwork."""
     methodology = make_methodology(suppression={"small_cell_threshold": 1})
     records = [
         *spread(5, specimen_type_id=SPECIMEN_URINE, results={}),
-        *spread(5, specimen_type_id=SPECIMEN_BLOOD, results={}, quality_verified=False),
+        *spread(5, specimen_type_id=SPECIMEN_BLOOD, results={}),
     ]
 
-    assert by_specimen(records, methodology)[1] == 5
-    assert by_specimen(records, methodology, verified_only=False)[1] == 10
+    assert by_specimen(records, methodology)[1] == 10
 
 
 def test_no_records_yields_no_specimen_figure():

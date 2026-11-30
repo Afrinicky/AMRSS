@@ -2,7 +2,6 @@ import {
   ClinicalFraming,
   FreshnessBanner,
   MethodologyDisclosure,
-  QualityExclusionNotice,
   formatPeriod,
 } from "@/components/context-panels";
 import { FilterBar, scopeParams } from "@/components/filter-bar";
@@ -84,12 +83,6 @@ export default async function AntibiogramPage({
         {antibiogram.pending_interpretation_count > 0 ? (
           <PendingInterpretationNotice count={antibiogram.pending_interpretation_count} />
         ) : null}
-
-        <QualityExclusionNotice
-          facilitiesExcluded={antibiogram.quality_exclusion.facilities_excluded}
-          isolatesExcluded={antibiogram.quality_exclusion.isolates_excluded}
-          note={antibiogram.quality_exclusion.note}
-        />
 
         <Legend
           minimumIsolates={antibiogram.minimum_isolates}

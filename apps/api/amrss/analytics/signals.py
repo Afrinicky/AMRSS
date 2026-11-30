@@ -54,7 +54,6 @@ def detect(
     methodology: MethodologySet,
     *,
     as_of: date | None = None,
-    verified_only: bool = True,
 ) -> list[Signal]:
     """Scan every organism-antibiotic combination for a triggering change.
 
@@ -72,9 +71,8 @@ def detect(
     baseline_end = current_start - timedelta(days=1)
     baseline_start = baseline_end - timedelta(days=baseline_days)
 
-    population = [r for r in records if r.quality_verified or not verified_only]
     retained, _ = deduplicate(
-        population,
+        records,
         window_days=methodology.dedup_window_days,
         scope=methodology.dedup_scope,
     )

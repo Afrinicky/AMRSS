@@ -29,11 +29,6 @@ class IsolateRecord:
     age_band: AgeBand
     sex: Sex
     patient_linkage_key: bytes
-    #: True when the contributing facility's QC and EQA were both current and
-    #: satisfactory, per the gating rule (SDD 6.6). Carried per isolate so a
-    #: single pass can produce both the verified aggregate and the count of what
-    #: gating excluded, rather than requiring a second query to explain itself.
-    quality_verified: bool
     results: dict[uuid.UUID, SirResult]
 
 
