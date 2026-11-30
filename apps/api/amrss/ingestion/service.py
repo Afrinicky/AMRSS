@@ -478,10 +478,9 @@ def _record_attestation(
         after={"status": attestation.status.value},
     )
 
-    # An attestation arriving with an upload changes whether this facility's data
-    # enters the verified aggregate, and it changes it *for this batch*. Deferring
-    # the recomputation to a later job would leave the antibiogram and the quality
-    # dashboard disagreeing about the same facility in the interval.
+    # An attestation arriving with an upload changes the facility's compliance
+    # state, so recompute it now. Deferring to a later job would leave the quality
+    # dashboard reporting a gap the laboratory has just closed.
     db.flush()
     gating.refresh(
         db,

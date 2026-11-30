@@ -54,8 +54,6 @@ def content(**overrides) -> ReportContent:
         ],
         facilities_contributing=6,
         facilities_expected=7,
-        facilities_excluded_by_quality=1,
-        isolates_excluded_by_quality=143,
         completeness_percent=86.0,
         data_last_updated="2026-08-07T09:12:00+00:00",
         raw_isolate_count=4357,
@@ -157,15 +155,17 @@ def test_the_excel_antibiogram_never_prints_a_bare_percentage():
 
 
 def test_the_excel_workbook_separates_coverage_from_the_table():
-    """A reader who does not know one laboratory in seven was excluded cannot
-    judge the table, and a footnote at the bottom of a wide sheet is a footnote
-    nobody scrolls to."""
+    """A reader cannot judge the table without knowing how much of the region is
+    in it, and a footnote at the bottom of a wide sheet is a footnote nobody
+    scrolls to."""
     workbook = load_workbook_from(excel.render(content()))
 
     assert "Coverage and quality" in workbook.sheetnames
     labels = [workbook["Coverage and quality"].cell(row=r, column=1).value for r in range(3, 16)]
-    assert "Facilities excluded on quality grounds" in labels
+    assert "Facilities contributing" in labels
     assert "Reporting threshold" in labels
+    # QC/EQA never removes data, so the sheet must not imply that it did.
+    assert not any("excluded on quality grounds" in str(label) for label in labels)
 
 
 def test_the_methodology_travels_inside_the_workbook():

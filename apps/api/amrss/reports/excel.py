@@ -123,8 +123,6 @@ def _coverage_sheet(sheet: Worksheet, content: ReportContent) -> None:
             "Completeness",
             f"{content.completeness_percent:.0f}%" if content.completeness_percent else "—",
         ),
-        ("Facilities excluded on quality grounds", content.facilities_excluded_by_quality),
-        ("Isolates excluded on quality grounds", content.isolates_excluded_by_quality),
         ("Isolates in period", content.raw_isolate_count),
         ("Antibiogram-eligible isolates", content.eligible_isolate_count),
         ("Measurements awaiting interpretation", content.pending_interpretation_count),

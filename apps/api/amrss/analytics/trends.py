@@ -78,7 +78,6 @@ def compute_series(
     organism_id: uuid.UUID,
     antibiotic_id: uuid.UUID,
     bucket: TimeBucket = TimeBucket.MONTH,
-    verified_only: bool = True,
 ) -> TrendSeries:
     """Build one organism-antibiotic series.
 
@@ -87,11 +86,7 @@ def compute_series(
     in adjacent buckets whenever their repeat isolate happened to cross a
     boundary, reintroducing exactly the bias the rule removes.
     """
-    population = [
-        record
-        for record in records
-        if record.organism_id == organism_id and (record.quality_verified or not verified_only)
-    ]
+    population = [record for record in records if record.organism_id == organism_id]
     retained, _ = deduplicate(
         population,
         window_days=methodology.dedup_window_days,

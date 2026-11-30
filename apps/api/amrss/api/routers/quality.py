@@ -107,13 +107,13 @@ class TierStateResponse(BaseModel):
 class GateResponse(BaseModel):
     facility_id: uuid.UUID
     facility_name: str
-    contributes_to_verified_aggregate: bool
+    compliant: bool
     qc: TierStateResponse
     eqa: TierStateResponse
     enrollment_status: str
-    #: Every reason for exclusion, not the first — a laboratory told only that
-    #: its QC lapsed will fix that and be surprised to remain excluded.
-    exclusion_reasons: list[str]
+    #: Every outstanding gap, not the first — a laboratory told only that its QC
+    #: lapsed will fix that and be surprised to remain non-compliant.
+    compliance_gaps: list[str]
 
 
 def _tier(state: gating.TierState) -> TierStateResponse:
@@ -129,11 +129,11 @@ def _gate_response(facility: Facility, result: gating.GateResult) -> GateRespons
     return GateResponse(
         facility_id=facility.id,
         facility_name=facility.name,
-        contributes_to_verified_aggregate=result.passes,
+        compliant=result.passes,
         qc=_tier(result.qc),
         eqa=_tier(result.eqa),
         enrollment_status=facility.status.value,
-        exclusion_reasons=result.reasons,
+        compliance_gaps=result.reasons,
     )
 
 
@@ -290,19 +290,18 @@ class QualityProfile(BaseModel):
     whonet_config_version: str | None
     qc: TierStateResponse
     eqa: TierStateResponse
-    contributes_to_verified_aggregate: bool
-    exclusion_reasons: list[str]
+    compliant: bool
+    compliance_gaps: list[str]
     last_accepted_upload_at: datetime | None
     #: Distinguishes "expiring soon" from "already lapsed" so the regional team
-    #: can chase a form before it costs the facility its contribution rather
-    #: than after.
+    #: can chase a form before it lapses rather than after.
     expires_within_days: int | None
 
 
 class QualityDashboard(BaseModel):
     facilities: list[QualityProfile]
     contributing: int
-    excluded: int
+    noncompliant: int
     expiring_soon: int
     #: The window used for "expiring soon", so the number is never a bare figure
     #: whose definition lives only in the client.
@@ -313,9 +312,11 @@ class QualityDashboard(BaseModel):
 
 
 GATING_NOTE = (
-    "A facility's data enters the verified regional or district antibiogram only while its "
-    "QC attestation and EQA result are both current and satisfactory. A facility that fails "
-    "the gate continues to see its own data in full — gating governs the aggregate, not access."
+    "QC attestation and EQA status are recorded here as laboratory compliance. They do not "
+    "decide what appears in the antibiogram: an accepted isolate stays in the figures for "
+    "good, and a lapsed attestation never withdraws data a laboratory already reported. "
+    "Chase the gaps below because the quality system requires them, not because a figure "
+    "depends on them."
 )
 
 #: How far ahead the dashboard warns. Not a methodology parameter: it changes no
@@ -335,7 +336,7 @@ def quality_dashboard(
 ) -> QualityDashboard:
     """Per-facility quality profile for the regional team (SDD 6.5).
 
-    Ordered by how much attention the facility needs: excluded first, then
+    Ordered by how much attention the facility needs: non-compliant first, then
     expiring, then current. A dashboard sorted alphabetically buries the two
     laboratories that need a phone call among the eight that do not.
     """
@@ -363,15 +364,15 @@ def quality_dashboard(
                 whonet_config_version=facility.whonet_config_version,
                 qc=_tier(result.qc),
                 eqa=_tier(result.eqa),
-                contributes_to_verified_aggregate=result.passes,
-                exclusion_reasons=result.reasons,
+                compliant=result.passes,
+                compliance_gaps=result.reasons,
                 last_accepted_upload_at=facility.last_accepted_upload_at,
                 expires_within_days=min(remaining) if remaining else None,
             )
         )
 
     def urgency(profile: QualityProfile) -> tuple[int, int]:
-        if not profile.contributes_to_verified_aggregate:
+        if not profile.compliant:
             return (0, 0)
         if profile.expires_within_days is not None and (
             profile.expires_within_days <= EXPIRY_WARNING_DAYS
@@ -383,12 +384,12 @@ def quality_dashboard(
 
     return QualityDashboard(
         facilities=profiles,
-        contributing=sum(1 for p in profiles if p.contributes_to_verified_aggregate),
-        excluded=sum(1 for p in profiles if not p.contributes_to_verified_aggregate),
+        contributing=sum(1 for p in profiles if p.compliant),
+        noncompliant=sum(1 for p in profiles if not p.compliant),
         expiring_soon=sum(
             1
             for p in profiles
-            if p.contributes_to_verified_aggregate
+            if p.compliant
             and p.expires_within_days is not None
             and p.expires_within_days <= EXPIRY_WARNING_DAYS
         ),

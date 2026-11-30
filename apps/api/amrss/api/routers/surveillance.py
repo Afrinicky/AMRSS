@@ -89,20 +89,11 @@ class RowResponse(BaseModel):
     cells: list[CellResponse]
 
 
-class QualityExclusionResponse(BaseModel):
-    """SDD 6.6 requires exclusion to be visible, never silent."""
-
-    facilities_excluded: int
-    isolates_excluded: int
-    note: str
-
-
 class AntibiogramResponse(BaseModel):
     aggregation_level: str
     rows: list[RowResponse]
     antibiotics: list[DictionaryRef]
     freshness: FreshnessResponse
-    quality_exclusion: QualityExclusionResponse
     raw_isolate_count: int
     antibiogram_eligible_count: int
     minimum_isolates: int
@@ -174,7 +165,6 @@ def antibiogram_response(db: Session, scope: ResolvedScope) -> AntibiogramRespon
         methodology,
         level=scope.level,
         apply_suppression=scope.apply_suppression,
-        verified_only=scope.verified_only,
     )
 
     organisms, antibiotics = _dictionary_maps(db)
@@ -225,23 +215,11 @@ def antibiogram_response(db: Session, scope: ResolvedScope) -> AntibiogramRespon
         coverage_end=result.period_end,
     )
 
-    excluded = result.quality_exclusion
     return AntibiogramResponse(
         aggregation_level=result.level.value,
         rows=rows,
         antibiotics=[_ref(antibiotics[aid]) for aid in ordered_antibiotic_ids],
         freshness=_freshness_response(freshness),
-        quality_exclusion=QualityExclusionResponse(
-            facilities_excluded=excluded.excluded_facility_count,
-            isolates_excluded=excluded.excluded_isolate_count,
-            note=(
-                f"{excluded.excluded_facility_count} facility(ies) are excluded from this "
-                "verified aggregate because their QC attestation or EQA status is not "
-                "current and satisfactory."
-                if excluded.excluded_facility_count
-                else "No facilities are currently excluded on quality grounds."
-            ),
-        ),
         raw_isolate_count=result.raw_isolate_count,
         antibiogram_eligible_count=result.deduplication.retained_isolates,
         minimum_isolates=result.minimum_isolates,
@@ -382,17 +360,13 @@ def get_empiric(
     return empiric_response(db, scope, site=resolved.site, sterile_site=resolved.sterile_site)
 
 
-def _contributing_facilities(records: list, verified_only: bool) -> set[uuid.UUID]:
+def _contributing_facilities(records: list) -> set[uuid.UUID]:
     """Facilities whose data actually reached the figures on this page.
 
-    Must match the population the view computed over. Counting quality-excluded
-    facilities as contributing would show a different coverage fraction on the
-    alerts page than on the antibiogram for the same period — and a user who
-    notices two coverage numbers disagreeing has no way to tell which is wrong.
+    Must match the population the view computed over, which is now every record
+    the loader returned — QC/EQA status does not remove any.
     """
-    return {
-        record.facility_id for record in records if record.quality_verified or not verified_only
-    }
+    return {record.facility_id for record in records}
 
 
 def _freshness_response(freshness: coverage_engine.DataFreshness) -> FreshnessResponse:
@@ -490,13 +464,12 @@ def trend_response(
         organism_id=organism_id,
         antibiotic_id=antibiotic_id,
         bucket=bucket,
-        verified_only=scope.verified_only,
     )
 
     freshness = coverage_engine.freshness(
         db,
         regional_block_id=scope.regional_block_id,
-        contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+        contributing_facility_ids=_contributing_facilities(records),
         coverage_start=scope.filters.date_from,
         coverage_end=scope.filters.date_to,
     )
@@ -586,18 +559,16 @@ def get_alerts(
     records = query.load_isolates(db, scope.filters)
     organisms, antibiotics = _dictionary_maps(db)
 
-    detected = signals.detect(records, methodology, verified_only=scope.verified_only)
+    detected = signals.detect(records, methodology)
     watch_list = {
         organism.id for organism in organisms.values() if organism.is_organism_of_special_importance
     }
-    below_threshold = alerts_engine.detect(
-        records, methodology, watch_list, verified_only=scope.verified_only
-    )
+    below_threshold = alerts_engine.detect(records, methodology, watch_list)
 
     freshness = coverage_engine.freshness(
         db,
         regional_block_id=scope.regional_block_id,
-        contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+        contributing_facility_ids=_contributing_facilities(records),
         coverage_start=scope.filters.date_from,
         coverage_end=scope.filters.date_to,
     )
@@ -660,7 +631,7 @@ class CoverageResponse(BaseModel):
     isolates_this_month: int
     districts_covered: int
     districts_total: int
-    facilities_excluded_by_quality: int
+    facilities_quality_noncompliant: int
     #: Per-facility detail, including which laboratories are overdue. Empty for
     #: callers without cross-facility access: the aggregate counts are the
     #: representativeness context a clinician needs, whereas naming individual
@@ -693,7 +664,7 @@ def get_coverage(db: DbSession, principal: CurrentPrincipal) -> CoverageResponse
         isolates_this_month=summary.isolates_this_month,
         districts_covered=summary.districts_covered,
         districts_total=summary.districts_total,
-        facilities_excluded_by_quality=summary.facilities_excluded_by_quality,
+        facilities_quality_noncompliant=summary.facilities_quality_noncompliant,
         facilities=[
             FacilityReportingResponse(
                 facility_id=facility.facility_id,
@@ -931,9 +902,7 @@ def antibiotic_explorer_response(db: Session, scope: ResolvedScope) -> Antibioti
     """Per-agent profiles from a resolved scope; shared with the public endpoint."""
     methodology = methodology_engine.resolve(db, regional_block_id=scope.regional_block_id)
     records = query.load_isolates(db, scope.filters)
-    profiles = profiles_engine.by_antibiotic(
-        records, methodology, verified_only=scope.verified_only
-    )
+    profiles = profiles_engine.by_antibiotic(records, methodology)
     _, antibiotics = _dictionary_maps(db)
 
     return AntibioticExplorerResponse(
@@ -955,7 +924,7 @@ def antibiotic_explorer_response(db: Session, scope: ResolvedScope) -> Antibioti
             coverage_engine.freshness(
                 db,
                 regional_block_id=scope.regional_block_id,
-                contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+                contributing_facility_ids=_contributing_facilities(records),
                 coverage_start=scope.filters.date_from,
                 coverage_end=scope.filters.date_to,
             )
@@ -1037,7 +1006,6 @@ def organism_explorer_response(db: Session, scope: ResolvedScope) -> OrganismExp
         records,
         methodology,
         site_of,
-        verified_only=scope.verified_only,
         apply_suppression=scope.apply_suppression,
     )
     organisms, _ = _dictionary_maps(db)
@@ -1075,7 +1043,7 @@ def organism_explorer_response(db: Session, scope: ResolvedScope) -> OrganismExp
             coverage_engine.freshness(
                 db,
                 regional_block_id=scope.regional_block_id,
-                contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+                contributing_facility_ids=_contributing_facilities(records),
                 coverage_start=scope.filters.date_from,
                 coverage_end=scope.filters.date_to,
             )
@@ -1142,7 +1110,6 @@ def specimen_explorer_response(db: Session, scope: ResolvedScope) -> SpecimenExp
     counts, total = profiles_engine.by_specimen(
         records,
         methodology,
-        verified_only=scope.verified_only,
         apply_suppression=scope.apply_suppression,
     )
     specimen_types = {s.id: s for s in db.scalars(select(CanonicalSpecimenType))}
@@ -1167,7 +1134,7 @@ def specimen_explorer_response(db: Session, scope: ResolvedScope) -> SpecimenExp
             coverage_engine.freshness(
                 db,
                 regional_block_id=scope.regional_block_id,
-                contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+                contributing_facility_ids=_contributing_facilities(records),
                 coverage_start=scope.filters.date_from,
                 coverage_end=scope.filters.date_to,
             )
@@ -1302,9 +1269,7 @@ def get_organism_detail(
     methodology = methodology_engine.resolve(db, regional_block_id=scope.regional_block_id)
     records = query.load_isolates(db, scope.filters)
 
-    agents = breakdowns.agent_profile_for_organism(
-        records, methodology, organism_id=organism_id, verified_only=scope.verified_only
-    )
+    agents = breakdowns.agent_profile_for_organism(records, methodology, organism_id=organism_id)
 
     chosen = antibiotic_id or next(
         (g.key for g in agents if g.state is breakdowns.GroupState.REPORTABLE), None
@@ -1323,11 +1288,7 @@ def get_organism_detail(
             include_facility=principal.has(Permission.VIEW_CROSS_FACILITY),
         )
 
-    eligible = [
-        r
-        for r in records
-        if r.organism_id == organism_id and (r.quality_verified or not scope.verified_only)
-    ]
+    eligible = [r for r in records if r.organism_id == organism_id]
     return OrganismDetailResponse(
         organism=_ref(organism),
         organism_kingdom=organism.kingdom,
@@ -1343,7 +1304,7 @@ def get_organism_detail(
             coverage_engine.freshness(
                 db,
                 regional_block_id=scope.regional_block_id,
-                contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+                contributing_facility_ids=_contributing_facilities(records),
                 coverage_start=scope.filters.date_from,
                 coverage_end=scope.filters.date_to,
             )
@@ -1382,7 +1343,7 @@ def get_antibiotic_detail(
     records = query.load_isolates(db, scope.filters)
 
     organism_groups = breakdowns.organism_profile_for_agent(
-        records, methodology, antibiotic_id=antibiotic_id, verified_only=scope.verified_only
+        records, methodology, antibiotic_id=antibiotic_id
     )
 
     return AntibioticDetailResponse(
@@ -1404,7 +1365,7 @@ def get_antibiotic_detail(
             coverage_engine.freshness(
                 db,
                 regional_block_id=scope.regional_block_id,
-                contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+                contributing_facility_ids=_contributing_facilities(records),
                 coverage_start=scope.filters.date_from,
                 coverage_end=scope.filters.date_to,
             )
@@ -1455,7 +1416,6 @@ def _build_breakdowns(
             antibiotic_id=antibiotic_id,
             key_of=key_of,
             organism_id=organism_id,
-            verified_only=scope.verified_only,
             apply_suppression=scope.apply_suppression,
         )
         if natural_order is not None:
@@ -1623,7 +1583,6 @@ def get_comparison(
         methodology,
         key_of=key_of,
         organism_id=organism_id,
-        verified_only=scope.verified_only,
         apply_suppression=scope.apply_suppression,
     )
 
@@ -1652,7 +1611,7 @@ def get_comparison(
             coverage_engine.freshness(
                 db,
                 regional_block_id=scope.regional_block_id,
-                contributing_facility_ids=_contributing_facilities(records, scope.verified_only),
+                contributing_facility_ids=_contributing_facilities(records),
                 coverage_start=scope.filters.date_from,
                 coverage_end=scope.filters.date_to,
             )

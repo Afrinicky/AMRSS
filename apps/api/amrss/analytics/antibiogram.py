@@ -13,7 +13,7 @@ re-identification risk — and SDD 3.2 requires them applied independently.
 """
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 
@@ -84,25 +84,12 @@ class AntibiogramRow:
 
 
 @dataclass
-class QualityExclusion:
-    """What the QC/EQA gate held out, so the view can say so (SDD 6.6)."""
-
-    excluded_facility_ids: set[uuid.UUID] = field(default_factory=set)
-    excluded_isolate_count: int = 0
-
-    @property
-    def excluded_facility_count(self) -> int:
-        return len(self.excluded_facility_ids)
-
-
-@dataclass
 class Antibiogram:
     level: AggregationLevel
     rows: list[AntibiogramRow]
     #: Agents appearing in at least one row, in dictionary display order.
     antibiotic_ids: list[uuid.UUID]
     deduplication: DeduplicationReport
-    quality_exclusion: QualityExclusion
     #: Isolates before deduplication, for workload reporting. Kept distinct from
     #: the antibiogram denominator so the two are never conflated (SDD 5.3).
     raw_isolate_count: int
@@ -110,7 +97,6 @@ class Antibiogram:
     period_start: date | None
     period_end: date | None
     suppression_applied: bool
-    verified_only: bool
     minimum_isolates: int
     small_cell_threshold: int
     #: Results carrying a measurement but no interpretation. When this is large
@@ -125,14 +111,13 @@ def compute(
     *,
     level: AggregationLevel = AggregationLevel.REGIONAL,
     apply_suppression: bool = True,
-    verified_only: bool = True,
 ) -> Antibiogram:
     """Build an antibiogram from eligible isolates.
 
-    ``verified_only`` implements the gating rule: the verified regional and
-    district antibiogram includes only facilities whose QC attestation and EQA are
-    both current and satisfactory. A facility viewing its own data passes False,
-    since a facility always sees its own data regardless of quality status.
+    Every isolate the loader returned contributes. QC and EQA status is recorded
+    and reported elsewhere as laboratory compliance; it is deliberately not an
+    eligibility test here, so an aggregate never shrinks because an attestation
+    passed its validity date.
 
     ``apply_suppression`` is False only when the viewer owns every facility in
     scope. Small-cell suppression protects against inferring an individual from a
@@ -141,20 +126,8 @@ def compute(
     """
     raw_count = len(records)
 
-    exclusion = QualityExclusion()
-    if verified_only:
-        eligible = []
-        for record in records:
-            if record.quality_verified:
-                eligible.append(record)
-            else:
-                exclusion.excluded_facility_ids.add(record.facility_id)
-                exclusion.excluded_isolate_count += 1
-    else:
-        eligible = list(records)
-
     retained, dedup_report = deduplicate(
-        eligible,
+        records,
         window_days=methodology.dedup_window_days,
         scope=methodology.dedup_scope,
     )
@@ -213,13 +186,11 @@ def compute(
         rows=rows,
         antibiotic_ids=sorted(seen_antibiotics, key=str),
         deduplication=dedup_report,
-        quality_exclusion=exclusion,
         raw_isolate_count=raw_count,
         contributing_facility_ids={record.facility_id for record in retained},
         period_start=min(dates) if dates else None,
         period_end=max(dates) if dates else None,
         suppression_applied=apply_suppression,
-        verified_only=verified_only,
         pending_interpretation_count=pending,
         minimum_isolates=minimum_isolates,
         small_cell_threshold=small_cell if apply_suppression else 0,

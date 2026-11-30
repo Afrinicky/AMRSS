@@ -161,7 +161,9 @@ def generate_report(
         organism_count=len(content.rows),
         isolate_count=content.eligible_isolate_count,
         facilities_contributing=content.facilities_contributing,
-        facilities_excluded=content.facilities_excluded_by_quality,
+        # Retained as a stored column so historical reports keep the figure they
+        # were generated with. Nothing is excluded on quality grounds any more.
+        facilities_excluded=0,
         methodology_snapshot=content.methodology,
         notes=payload.notes,
         pdf_bytes=pdf.render(content),

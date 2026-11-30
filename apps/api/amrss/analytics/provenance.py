@@ -24,19 +24,13 @@ class MethodologyCitation:
     is_provisional: bool
 
 
-def _inclusion_criteria(antibiogram: Antibiogram) -> list[str]:
-    criteria = [
+def _inclusion_criteria() -> list[str]:
+    return [
         "Isolate belongs to an upload batch in ACCEPTED status",
         "Contributing facility is ACTIVE in the enrollment lifecycle",
+        "Included regardless of the contributing facility's QC attestation or EQA status, "
+        "which are reported as laboratory compliance and never withdraw accepted data",
     ]
-    if antibiogram.verified_only:
-        criteria.append("Contributing facility QC attestation and EQA are current and satisfactory")
-    else:
-        criteria.append(
-            "Facility's own view: included regardless of QC/EQA status, so this is not "
-            "the verified aggregate"
-        )
-    return criteria
 
 
 def cite(methodology: MethodologySet) -> dict[str, Any]:
@@ -89,7 +83,7 @@ def describe(
         },
         "scope": filters.describe(),
         "participating_facilities": len(antibiogram.contributing_facility_ids),
-        "inclusion_criteria": _inclusion_criteria(antibiogram),
+        "inclusion_criteria": _inclusion_criteria(),
         "deduplication": antibiogram.deduplication.describe(),
         "isolate_counts": {
             "all_isolates_in_scope": antibiogram.raw_isolate_count,
@@ -114,11 +108,11 @@ def describe(
             ),
         },
         "quality_gating": {
-            "facilities_excluded": antibiogram.quality_exclusion.excluded_facility_count,
-            "isolates_excluded": antibiogram.quality_exclusion.excluded_isolate_count,
+            "applied": False,
             "basis": (
-                "A facility contributes to the verified aggregate only while its QC "
-                "attestation and EQA status are both current and satisfactory."
+                "QC attestation and EQA status are recorded and reported as laboratory "
+                "compliance. They are not an eligibility test: no accepted isolate is "
+                "withdrawn from an aggregate because a validity date has passed."
             ),
         },
         "ast_interpretation_standard": methodology.breakpoint_standard,

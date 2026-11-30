@@ -61,7 +61,12 @@ class TierState:
 
 @dataclass(frozen=True)
 class GateResult:
-    """Whether a facility's data may enter the verified aggregate, and why not."""
+    """Whether a facility is currently compliant on QC and EQA, and why not.
+
+    Compliance only. This decides what the QC/EQA dashboard shows and what the
+    regional team chases; it does not decide what the antibiogram contains, and a
+    facility that fails it keeps every isolate it has reported (SDD 6.6).
+    """
 
     facility_id: uuid.UUID
     qc: TierState

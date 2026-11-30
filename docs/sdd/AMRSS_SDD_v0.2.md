@@ -437,9 +437,37 @@ Per-facility quality profile, e.g.:
 | Last QC submission | 02 Aug 2026 |
 | Next QC due | 09 Aug 2026 |
 
-### 6.6 Gating Rule
+### 6.6 Quality Status Is Reported, Not Gated
 
-> A facility's contributed data is included in facility-level views regardless of QC/EQA status (a facility always sees its own data). A facility's data is included in the **verified regional/district antibiogram** only while its QC attestation and EQA status are both current and satisfactory. If either lapses, the facility's data is flagged and excluded from the verified aggregate view until resolved, with a visible indicator of how many/which facilities are currently excluded on this basis (transparency, not silent exclusion).
+> A facility's contributed data is included in **every** view — facility, district and regional — regardless of its QC attestation or EQA status. QC and EQA are recorded, evaluated and reported as laboratory compliance on the QC/EQA dashboard, where a lapse is raised for follow-up. They are **not** an eligibility test: no accepted isolate is ever withdrawn from an aggregate because a validity date has passed.
+
+**Superseded.** This clause previously gated the verified regional and district
+antibiogram on QC and EQA both being current and satisfactory. That rule was
+removed, deliberately, for two reasons.
+
+The first is operational, and was observed in the deployment. QC attestations and
+EQA results carry validity dates, so a gate built on them fails closed on a
+timer: once nobody re-attests, every facility drops out at once and the whole
+antibiogram empties — silently, with no event to notice, and with nothing wrong
+with the data. The deployment reached 0 of 10 contributing laboratories and an
+empty table while holding several thousand perfectly good isolates.
+
+The second is that it conflicts with what AMRSS is for. The record is cumulative
+and longitudinal, spanning months and years so a clinician or programme can look
+back over any period. Paperwork expiring in March does not make the isolates a
+laboratory reported in January untrue, and a figure that rewrites its own history
+as attestations lapse is not a surveillance record.
+
+Note the consequence, since it is a real trade-off: a laboratory with a lapsed
+attestation now contributes to the published regional figure. GLASS and CLSI M39
+practice generally restricts published antibiograms to quality-assured data, so a
+deployment that must follow those to the letter needs a different mechanism —
+one that does not fail closed on a timer. Reporting the gap loudly and chasing it
+is the chosen alternative.
+
+Related: the default analysis period is open at both ends for the same reason.
+There is no rolling window, because one would quietly drop the earliest data out
+of the default view as time passed. A period is applied only when asked for.
 
 ---
 

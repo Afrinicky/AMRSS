@@ -103,7 +103,6 @@ def by_dimension(
     antibiotic_id: uuid.UUID,
     key_of: Callable[[IsolateRecord], K | None],
     organism_id: uuid.UUID | None = None,
-    verified_only: bool = True,
     apply_suppression: bool = True,
 ) -> list[Group]:
     """Susceptibility to one agent, grouped by whatever ``key_of`` returns.
@@ -118,10 +117,7 @@ def by_dimension(
     a stratum labelled unknown invites it to be read as a real one.
     """
     population = [
-        record
-        for record in records
-        if (record.quality_verified or not verified_only)
-        and (organism_id is None or record.organism_id == organism_id)
+        record for record in records if organism_id is None or record.organism_id == organism_id
     ]
     retained, _ = deduplicate(
         population,
@@ -171,7 +167,6 @@ def agent_profile_for_organism(
     methodology: MethodologySet,
     *,
     organism_id: uuid.UUID,
-    verified_only: bool = True,
 ) -> list[Group]:
     """Every agent tested against one organism, keyed by antibiotic id.
 
@@ -179,11 +174,7 @@ def agent_profile_for_organism(
     drill-down cannot drift from the table: same deduplication, same thresholds,
     same states.
     """
-    population = [
-        record
-        for record in records
-        if record.organism_id == organism_id and (record.quality_verified or not verified_only)
-    ]
+    population = [record for record in records if record.organism_id == organism_id]
     retained, _ = deduplicate(
         population,
         window_days=methodology.dedup_window_days,
@@ -223,7 +214,6 @@ def organism_profile_for_agent(
     methodology: MethodologySet,
     *,
     antibiotic_id: uuid.UUID,
-    verified_only: bool = True,
 ) -> list[Group]:
     """Every organism tested against one agent, keyed by organism id.
 
@@ -237,7 +227,6 @@ def organism_profile_for_agent(
         methodology,
         antibiotic_id=antibiotic_id,
         key_of=lambda record: record.organism_id,
-        verified_only=verified_only,
         apply_suppression=False,
     )
 
@@ -257,7 +246,6 @@ def matrix(
     *,
     key_of: Callable[[IsolateRecord], K | None],
     organism_id: uuid.UUID | None = None,
-    verified_only: bool = True,
     apply_suppression: bool = True,
 ) -> tuple[list[MatrixRow], list[uuid.UUID]]:
     """Susceptibility for every geography against every agent.
@@ -277,10 +265,7 @@ def matrix(
     that it was withheld rather than assume it was empty.
     """
     population = [
-        record
-        for record in records
-        if (record.quality_verified or not verified_only)
-        and (organism_id is None or record.organism_id == organism_id)
+        record for record in records if organism_id is None or record.organism_id == organism_id
     ]
     retained, _ = deduplicate(
         population,

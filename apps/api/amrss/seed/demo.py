@@ -94,7 +94,7 @@ FACILITIES = [
     ("AHA-002", "Demo Laboratory 02", 0, FacilityStatus.ACTIVE, True, True, 0),
     ("AHA-003", "Demo Laboratory 03", 1, FacilityStatus.ACTIVE, True, True, 1),
     ("AHA-004", "Demo Laboratory 04", 2, FacilityStatus.ACTIVE, True, True, 0),
-    # EQA lapsed — data continues to arrive but is excluded from the verified aggregate.
+    # EQA lapsed — shows as a compliance gap on the dashboard; its data still counts.
     ("AHA-005", "Demo Laboratory 05", 3, FacilityStatus.ACTIVE, True, False, 1),
     # Overdue: last accepted upload well beyond its weekly schedule.
     ("AHA-006", "Demo Laboratory 06", 5, FacilityStatus.ACTIVE, True, True, 6),

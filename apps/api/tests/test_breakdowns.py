@@ -162,24 +162,13 @@ def test_unverified_facilities_are_excluded_by_default():
     )
     records = [
         *spread(5, facility_id=FACILITY_1, results={DRUG_X: SirResult.SUSCEPTIBLE}),
-        *spread(
-            5, facility_id=FACILITY_2, results={DRUG_X: SirResult.RESISTANT}, quality_verified=False
-        ),
+        *spread(5, facility_id=FACILITY_2, results={DRUG_X: SirResult.RESISTANT}),
     ]
 
-    assert len(by_dimension(records, methodology, antibiotic_id=DRUG_X, key_of=facility_of)) == 1
-    assert (
-        len(
-            by_dimension(
-                records,
-                methodology,
-                antibiotic_id=DRUG_X,
-                key_of=facility_of,
-                verified_only=False,
-            )
-        )
-        == 2
-    )
+    # Both facilities get a group. QC/EQA status is not an eligibility test, so a
+    # breakdown never loses a stratum because a validity date passed.
+    groups = by_dimension(records, methodology, antibiotic_id=DRUG_X, key_of=facility_of)
+    assert len(groups) == 2
 
 
 def test_a_record_with_no_key_is_dropped_not_bucketed_as_unknown():

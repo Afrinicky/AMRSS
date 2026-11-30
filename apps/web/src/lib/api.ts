@@ -465,11 +465,6 @@ export interface Antibiogram {
   rows: AntibiogramRow[];
   antibiotics: DictionaryRef[];
   freshness: Freshness;
-  quality_exclusion: {
-    facilities_excluded: number;
-    isolates_excluded: number;
-    note: string;
-  };
   raw_isolate_count: number;
   antibiogram_eligible_count: number;
   minimum_isolates: number;
@@ -534,7 +529,9 @@ export interface Coverage {
   isolates_this_month: number;
   districts_covered: number;
   districts_total: number;
-  facilities_excluded_by_quality: number;
+  /** Active facilities whose QC/EQA is not currently valid. A compliance figure
+   *  for follow-up — their data still counts towards every figure. */
+  facilities_quality_noncompliant: number;
   facilities: FacilityReporting[];
 }
 
@@ -875,8 +872,8 @@ export interface QualityProfile {
   whonet_config_version: string | null;
   qc: TierState;
   eqa: TierState;
-  contributes_to_verified_aggregate: boolean;
-  exclusion_reasons: string[];
+  compliant: boolean;
+  compliance_gaps: string[];
   last_accepted_upload_at: string | null;
   expires_within_days: number | null;
 }
@@ -884,7 +881,7 @@ export interface QualityProfile {
 export interface QualityDashboard {
   facilities: QualityProfile[];
   contributing: number;
-  excluded: number;
+  noncompliant: number;
   expiring_soon: number;
   expiry_warning_days: number;
   qc_validity_days: number;

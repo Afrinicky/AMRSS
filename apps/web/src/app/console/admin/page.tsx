@@ -106,7 +106,7 @@ export default async function AdminPage() {
             <ConsoleCard
               href="/console/admin/facilities"
               title="Facility enrollment"
-              body="Enrol laboratories and move them through the lifecycle. Only active facilities contribute to the verified antibiogram."
+              body="Enrol laboratories and move them through the lifecycle. Only active facilities contribute to the regional antibiogram."
               available={profile.permissions.includes("facility:enroll")}
             />
             <ConsoleCard
@@ -118,7 +118,7 @@ export default async function AdminPage() {
             <ConsoleCard
               href="/console/admin/quality"
               title="QC and EQA compliance"
-              body="Which laboratories pass the quality gate, which are excluded from the verified antibiogram, and why."
+              body="Which laboratories have current QC attestations and EQA results, which have gaps to chase, and why."
               available={profile.permissions.includes("qc:manage_gating")}
             />
             <ConsoleCard

@@ -36,13 +36,24 @@ def test_the_public_scope_is_regional_and_nothing_finer():
     assert scope.filters.district_ids is None
 
 
-def test_the_public_scope_always_suppresses_and_counts_only_verified():
+def test_the_public_scope_always_suppresses():
     scope = public_regional_scope(_StubDb(uuid.uuid4()))  # type: ignore[arg-type]
-    # These are what make an aggregate publishable: small cells hidden, and only
-    # quality-verified laboratories contributing. A public view must never lift
-    # either, whatever an authenticated facility view may do for its own data.
+    # Small-cell suppression is what makes an aggregate publishable, and a public
+    # view must never lift it, whatever an authenticated facility view may do for
+    # its own data.
     assert scope.apply_suppression is True
-    assert scope.verified_only is True
+
+
+def test_the_public_scope_defaults_to_the_whole_record():
+    """Open by default, so the public picture spans every year held.
+
+    A rolling default window would drop the earliest data out of the default
+    view as time passed, which is the opposite of what a cumulative surveillance
+    record is for. A period is applied only when one is asked for.
+    """
+    scope = public_regional_scope(_StubDb(uuid.uuid4()))  # type: ignore[arg-type]
+    assert scope.filters.date_from is None
+    assert scope.filters.date_to is None
 
 
 def test_the_public_scope_survives_an_empty_deployment():

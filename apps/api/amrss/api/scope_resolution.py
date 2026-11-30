@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -24,7 +24,11 @@ from amrss.models.enums import CareSetting, OrganismKingdom
 from amrss.security.permissions import Permission
 from amrss.security.scope import Principal, resolve_block_id
 
-DEFAULT_PERIOD_DAYS = 365
+#: No default period. A surveillance record is cumulative: it spans months and
+#: years, and every figure defaults to the whole of it. A rolling default window
+#: would quietly drop the earliest data out of the default view as time passed,
+#: which is the opposite of what a longitudinal record is for. Callers that want
+#: a period pass ``date_from``/``date_to`` explicitly.
 
 
 def default_public_block_id(db: Session) -> uuid.UUID | None:
@@ -57,16 +61,14 @@ def public_regional_scope(
 
     It is regional and nothing finer — there is no facility or district parameter
     to pass — so no arrangement of query strings can make a public request return
-    a single facility's numbers. Suppression is always on and only
-    quality-verified facilities contribute, exactly as the signed-in regional
-    view computes them; publishing a figure the authenticated aggregate would
-    have withheld is precisely what this must never do.
+    a single facility's numbers. Suppression is always on, exactly as the
+    signed-in regional view computes it; publishing a figure the authenticated
+    aggregate would have withheld is precisely what this must never do.
+
+    Both date bounds are optional and default to open, so the public view covers
+    the whole accumulated record unless a period is asked for.
     """
-    if date_to is None:
-        date_to = date.today()
-    if date_from is None:
-        date_from = date_to - timedelta(days=DEFAULT_PERIOD_DAYS)
-    if date_from > date_to:
+    if date_from is not None and date_to is not None and date_from > date_to:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="date_from is after date_to.",
@@ -89,7 +91,6 @@ def public_regional_scope(
         level=AggregationLevel.REGIONAL,
         regional_block_id=block_id,
         apply_suppression=True,
-        verified_only=True,
     )
 
 
@@ -99,7 +100,6 @@ class ResolvedScope:
     level: AggregationLevel
     regional_block_id: uuid.UUID | None
     apply_suppression: bool
-    verified_only: bool
 
 
 def resolve(
@@ -157,11 +157,7 @@ def resolve(
     else:
         level = AggregationLevel.REGIONAL
 
-    if date_to is None:
-        date_to = date.today()
-    if date_from is None:
-        date_from = date_to - timedelta(days=DEFAULT_PERIOD_DAYS)
-    if date_from > date_to:
+    if date_from is not None and date_to is not None and date_from > date_to:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="date_from is after date_to.",
@@ -188,9 +184,6 @@ def resolve(
         level=level,
         regional_block_id=block_id,
         apply_suppression=not own_facility_only,
-        # A facility's own view includes its data regardless of QC/EQA status; the
-        # verified aggregate does not (SDD 6.6).
-        verified_only=not own_facility_only,
     )
 
 

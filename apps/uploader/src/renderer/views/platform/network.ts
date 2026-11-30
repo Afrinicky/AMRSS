@@ -4,7 +4,7 @@
  * Three levels of one structure, so they are one screen rather than three. A
  * region without districts cannot enrol anybody; a district without facilities
  * contributes nothing; a facility's status decides whether its data reaches the
- * verified antibiogram at all. Seeing them apart is how a laboratory ends up
+ * regional antibiogram at all. Seeing them apart is how a laboratory ends up
  * enrolled into a district nobody activated.
  *
  * Who sees what is the platform's decision and not this file's. A regional
@@ -366,7 +366,7 @@ function facilityCard(
           el("h3", { text: "Laboratories" }),
           el("p", {
             className: "card-note",
-            text: "A facility contributes nothing to the verified antibiogram until it is active "
+            text: "A facility contributes nothing to the regional antibiogram until it is active "
               + "and its quality attestations are current.",
           }),
         ],

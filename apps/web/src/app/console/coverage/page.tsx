@@ -59,16 +59,17 @@ export default async function CoveragePage() {
           />
         </div>
 
-        {coverage.facilities_excluded_by_quality > 0 ? (
+        {coverage.facilities_quality_noncompliant > 0 ? (
           <div className="rounded-[--radius-card] border border-sir-i/40 bg-sir-i/5 px-4 py-3 text-sm">
             <p className="font-medium text-ink">
-              {coverage.facilities_excluded_by_quality} facility
-              {coverage.facilities_excluded_by_quality === 1 ? "" : "ies"} excluded from verified
-              aggregates
+              {coverage.facilities_quality_noncompliant} facility
+              {coverage.facilities_quality_noncompliant === 1 ? "" : "ies"} with QC or EQA
+              outstanding
             </p>
             <p className="mt-1 text-xs text-ink-muted">
-              Their QC attestation or EQA status is not current and satisfactory. They continue to
-              see their own data in full.
+              Their QC attestation or EQA result is not currently valid and satisfactory, which is
+              a compliance matter to follow up. Their data still counts towards every figure
+              here — nothing is withdrawn from an aggregate because paperwork lapsed.
             </p>
           </div>
         ) : null}

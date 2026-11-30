@@ -93,7 +93,6 @@ def make_isolate(
     organism_id: uuid.UUID = ORGANISM_A,
     facility_id: uuid.UUID = FACILITY_1,
     patient: str = "patient-1",
-    quality_verified: bool = True,
     kingdom: OrganismKingdom = OrganismKingdom.BACTERIA,
     specimen_type_id: uuid.UUID = SPECIMEN_URINE,
     isolate_id: uuid.UUID | None = None,
@@ -110,7 +109,6 @@ def make_isolate(
         age_band=AgeBand.FROM_15_TO_44,
         sex=Sex.FEMALE,
         patient_linkage_key=patient.encode().ljust(32, b"\0"),
-        quality_verified=quality_verified,
         results=results,
     )
 

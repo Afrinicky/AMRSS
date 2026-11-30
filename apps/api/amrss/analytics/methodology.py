@@ -138,9 +138,9 @@ class MethodologySet:
 
         An expiry period rather than an open-ended statement: an attestation
         made two years ago says nothing about whether the laboratory's AST QC is
-        satisfactory today, and treating it as though it did would let a facility
-        contribute to the verified aggregate indefinitely on the strength of one
-        submission.
+        satisfactory today, so it stops counting as current and the facility is
+        listed as having a gap to close. Expiry governs the compliance dashboard
+        only — it withdraws no data from any figure (SDD 6.6).
         """
         return int(self[MethodologyComponent.QC_RULES].require("qc_attestation_validity_days"))
 

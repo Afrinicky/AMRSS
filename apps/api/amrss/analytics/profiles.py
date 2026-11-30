@@ -71,8 +71,6 @@ class SpecimenCount:
 def by_antibiotic(
     records: list[IsolateRecord],
     methodology: MethodologySet,
-    *,
-    verified_only: bool = True,
 ) -> list[AntibioticProfile]:
     """S/I/R split per agent, ordered least-susceptible first.
 
@@ -84,9 +82,8 @@ def by_antibiotic(
     omitted rather than drawn as a bar, because a full-width stacked bar reads as
     a solid fact regardless of how thin the n behind it is.
     """
-    population = [r for r in records if r.quality_verified or not verified_only]
     retained, _ = deduplicate(
-        population,
+        records,
         window_days=methodology.dedup_window_days,
         scope=methodology.dedup_scope,
     )
@@ -120,7 +117,6 @@ def by_specimen(
     records: list[IsolateRecord],
     methodology: MethodologySet,
     *,
-    verified_only: bool = True,
     apply_suppression: bool = True,
 ) -> tuple[list[SpecimenCount], int]:
     """Isolate counts per specimen type, with the total.
@@ -134,7 +130,7 @@ def by_specimen(
     re-identification route, and it is also noise on a chart. The total still
     counts them, so the listed rows can be seen not to sum to it.
     """
-    population = [r for r in records if r.quality_verified or not verified_only]
+    population = records
     threshold = methodology.small_cell_threshold if apply_suppression else 0
 
     counts: dict[uuid.UUID, int] = {}
@@ -203,7 +199,6 @@ def by_organism_site(
     methodology: MethodologySet,
     site_of: dict[uuid.UUID, str],
     *,
-    verified_only: bool = True,
     apply_suppression: bool = True,
 ) -> tuple[list[OrganismSiteProfile], int]:
     """Which organisms were isolated, and from where.
@@ -220,7 +215,7 @@ def by_organism_site(
     this organism from cerebrospinal fluid in this district" is close to naming
     a patient.
     """
-    population = [r for r in records if r.quality_verified or not verified_only]
+    population = records
     threshold = methodology.small_cell_threshold if apply_suppression else 0
 
     by_organism: dict[uuid.UUID, dict[str, int]] = {}

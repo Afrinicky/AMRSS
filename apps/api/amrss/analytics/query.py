@@ -8,10 +8,16 @@ include data that should not contribute:
   correctly rather than requiring a separate cleanup);
 - the facility is ACTIVE (SDD 9.2).
 
-Facility QC/EQA gating is *not* applied as a filter. It is attached to each record
-as ``quality_verified``, because SDD 6.6 requires the exclusion to be visible —
-the interface has to say how many facilities were held out, which is impossible if
-they were filtered away before anything counted them.
+Facility QC/EQA status plays no part in eligibility, here or anywhere downstream.
+An isolate that was accepted stays in the figures for good: surveillance is a
+cumulative record spanning years, and a laboratory whose QC attestation lapses in
+March does not make the isolates it reported in January untrue. QC and EQA are
+still recorded, still evaluated and still reported — on the compliance dashboard,
+which is where a lapse belongs — but they never remove data from an aggregate.
+
+The practical reason this matters: validity windows expire on a timer, so a gate
+built on them silently empties every figure once nobody re-attests, with no event
+to notice and nothing in the data actually wrong.
 """
 
 import threading
@@ -82,7 +88,7 @@ class SurveillanceFilter:
         return tuple(parts)
 
 
-def _base_statement(filters: SurveillanceFilter, as_of: date) -> Select:
+def _base_statement(filters: SurveillanceFilter) -> Select:
     stmt = (
         select(
             Isolate.id,
@@ -96,10 +102,6 @@ def _base_statement(filters: SurveillanceFilter, as_of: date) -> Select:
             Isolate.age_band,
             Isolate.sex,
             Isolate.patient_linkage_key,
-            Facility.qc_status,
-            Facility.qc_valid_until,
-            Facility.eqa_status,
-            Facility.eqa_valid_until,
         )
         .join(UploadBatch, UploadBatch.id == Isolate.upload_batch_id)
         .join(Facility, Facility.id == Isolate.facility_id)
@@ -163,7 +165,6 @@ def load_isolates(
     db: Session,
     filters: SurveillanceFilter,
     *,
-    as_of: date | None = None,
     with_panels: bool = True,
 ) -> list[IsolateRecord]:
     """Load eligible isolates, by default with their AST panels.
@@ -186,10 +187,9 @@ def load_isolates(
     second and subsequent calls into a dictionary lookup, so a page's fan-out
     costs one load rather than one per endpoint.
     """
-    as_of = as_of or date.today()
     settings = get_settings()
     ttl = settings.analytics_cache_ttl_seconds
-    key = (*filters.cache_key(), as_of, with_panels)
+    key = (*filters.cache_key(), with_panels)
 
     if ttl > 0:
         with _records_cache_lock:
@@ -201,7 +201,7 @@ def load_isolates(
                     return cached
                 del _records_cache[key]
 
-    records = _load_isolates_uncached(db, filters, as_of=as_of, with_panels=with_panels)
+    records = _load_isolates_uncached(db, filters, with_panels=with_panels)
 
     if ttl > 0:
         with _records_cache_lock:
@@ -217,9 +217,9 @@ def load_isolates(
 
 
 def _load_isolates_uncached(
-    db: Session, filters: SurveillanceFilter, *, as_of: date, with_panels: bool
+    db: Session, filters: SurveillanceFilter, *, with_panels: bool
 ) -> list[IsolateRecord]:
-    rows = db.execute(_base_statement(filters, as_of)).all()
+    rows = db.execute(_base_statement(filters)).all()
     if not rows:
         return []
 
@@ -244,12 +244,6 @@ def _load_isolates_uncached(
     empty: dict[uuid.UUID, object] = {}
     records: list[IsolateRecord] = []
     for row in rows:
-        qc_ok = row.qc_status == "satisfactory" and (
-            row.qc_valid_until is None or row.qc_valid_until >= as_of
-        )
-        eqa_ok = row.eqa_status == "satisfactory" and (
-            row.eqa_valid_until is None or row.eqa_valid_until >= as_of
-        )
         records.append(
             IsolateRecord(
                 id=row.id,
@@ -263,7 +257,6 @@ def _load_isolates_uncached(
                 age_band=row.age_band,
                 sex=row.sex,
                 patient_linkage_key=row.patient_linkage_key,
-                quality_verified=qc_ok and eqa_ok,
                 results=panels.get(row.id, empty),  # type: ignore[arg-type]
             )
         )

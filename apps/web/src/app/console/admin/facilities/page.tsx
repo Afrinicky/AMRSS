@@ -253,9 +253,9 @@ export default async function FacilitiesPage({
 
         <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
           Only <strong className="font-medium text-ink">active</strong> facilities contribute to
-          the verified regional antibiogram, and then only while their QC attestation and EQA are
-          both current and satisfactory. The two gates are independent: an active facility with
-          lapsed EQA is excluded from the verified aggregate but still sees its own data in full.
+          the regional antibiogram. Enrollment status is the one gate: QC attestation and EQA are
+          recorded as compliance and followed up as such, but a lapse never removes data a
+          laboratory has already reported.
         </p>
       </div>
     </Shell>

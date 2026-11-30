@@ -88,27 +88,40 @@ def test_suppression_and_reporting_threshold_are_independent_gates():
     assert cell_for(result).state is CellState.BELOW_THRESHOLD
 
 
-def test_quality_gating_excludes_unverified_facilities_and_says_so():
+def test_qc_and_eqa_status_never_removes_a_facility_from_the_aggregate():
+    """Both laboratories count, whatever their QC or EQA paperwork says.
+
+    This is the rule the deployment depends on. QC attestations and EQA results
+    carry validity dates, so a gate built on them empties every figure once
+    nobody re-attests — silently, on a timer, with nothing wrong with the data.
+    Compliance is reported on the QC/EQA dashboard; it is not an eligibility
+    test, and an accepted isolate is never withdrawn from an aggregate.
+    """
     methodology = make_methodology()
-    verified = population(30, susceptible=30, facility_id=FACILITY_1)
-    unverified = population(30, susceptible=0, facility_id=FACILITY_2, quality_verified=False)
+    one = population(30, susceptible=30, facility_id=FACILITY_1)
+    other = population(30, susceptible=0, facility_id=FACILITY_2)
 
-    result = compute(verified + unverified, methodology)
+    result = compute(one + other, methodology)
 
-    assert cell_for(result).susceptible_percent == 100.0
-    assert result.quality_exclusion.excluded_facility_count == 1
-    assert result.quality_exclusion.excluded_isolate_count == 30
-    assert FACILITY_2 in result.quality_exclusion.excluded_facility_ids
+    # 30 susceptible of 60, not 100% from whichever facility happened to be
+    # compliant on the day the question was asked.
+    assert cell_for(result).susceptible_percent == 50.0
+    assert result.contributing_facility_ids == {FACILITY_1, FACILITY_2}
 
 
-def test_facility_own_view_includes_its_data_regardless_of_quality_status():
-    methodology = make_methodology()
-    records = population(30, susceptible=15, facility_id=FACILITY_1, quality_verified=False)
+def test_the_engine_exposes_no_quality_eligibility_switch():
+    """A guard against the gate being reintroduced by a later change.
 
-    result = compute(records, methodology, verified_only=False)
+    ``compute`` taking a ``verified_only`` argument again, or a record carrying a
+    quality flag, is how data would start disappearing on a timer a second time.
+    """
+    import inspect
 
-    assert cell_for(result).state is CellState.REPORTABLE
-    assert result.quality_exclusion.excluded_facility_count == 0
+    from amrss.analytics.records import IsolateRecord
+
+    assert "verified_only" not in inspect.signature(compute).parameters
+    assert not hasattr(IsolateRecord, "quality_verified")
+    assert "quality_verified" not in IsolateRecord.__dataclass_fields__
 
 
 def test_deduplication_runs_before_the_threshold_is_applied():
