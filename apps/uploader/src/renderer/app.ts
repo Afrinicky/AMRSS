@@ -16,7 +16,7 @@
  */
 
 import { api, type Status } from "./api.js";
-import { beep, button, el, icon, toast } from "./ui.js";
+import { beep, button, el, icon, tally, toast } from "./ui.js";
 import { defaultRoute, ICONS, visibleNav } from "./nav.js";
 import { openConnectionSettings, renderSignIn } from "./views/signin.js";
 import { renderDashboard } from "./views/dashboard.js";
@@ -38,6 +38,7 @@ import { renderNetwork } from "./views/platform/network.js";
 import { renderSubmissions } from "./views/platform/submissions.js";
 import { renderAudit } from "./views/platform/audit.js";
 import { renderRegional } from "./views/platform/regional.js";
+import { renderNational } from "./views/platform/national.js";
 
 export interface ViewContext {
   status: Status;
@@ -60,6 +61,7 @@ const VIEWS: Record<string, View> = {
   antibiotics: renderAntibiotics,
   specimens: renderSpecimens,
   trends: renderTrends,
+  national: renderNational,
   regional: renderRegional,
   submissions: renderSubmissions,
   accounts: renderAccounts,
@@ -164,7 +166,7 @@ function topbar(): HTMLElement {
               session.mode === "offline"
                 ? `${session.roleLabel} · offline${
                     session.offlineDaysRemaining !== null
-                      ? `, ${session.offlineDaysRemaining} day(s) left`
+                      ? `, ${tally(session.offlineDaysRemaining, "day")} left`
                       : ""
                   }`
                 : session.roleLabel,

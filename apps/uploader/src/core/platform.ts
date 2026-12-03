@@ -36,6 +36,8 @@ export interface PlatformUser {
   role: string;
   facilityId: string | null;
   facilityName: string | null;
+  districtId: string | null;
+  districtName: string | null;
   regionalBlockId: string | null;
   isActive: boolean;
   isLocked: boolean;
@@ -52,8 +54,8 @@ export interface RoleOption {
   value: string;
   label: string;
   description: string;
-  /** "facility", "block" or "optional" — which selector the form should show. */
-  scope: "facility" | "block" | "optional";
+  /** Which selector the form should show; "optional" means none is required. */
+  scope: "facility" | "district" | "block" | "optional";
 }
 
 export interface ScopeOption {
@@ -64,6 +66,7 @@ export interface ScopeOption {
 export interface UserOptions {
   roles: RoleOption[];
   facilities: ScopeOption[];
+  districts: ScopeOption[];
   blocks: ScopeOption[];
   /** The caller's own role, so a console can say why the list stops where it
    * does rather than simply appearing short. */
@@ -84,6 +87,32 @@ export interface PlatformBlock {
   whonetConfigStandard: string | null;
   districtCount: number;
   facilityCount: number;
+}
+
+/** One region as national authority reads it: not its resistance picture, but
+ * whether it is functioning. Mirrors ``RegionOversight`` on the API. */
+export interface NationalRegion {
+  id: string;
+  code: string;
+  name: string;
+  governingBody: string;
+  status: string;
+  activatedOn: string | null;
+  districtCount: number;
+  districtsReporting: number;
+  facilityCount: number;
+  activeFacilities: number;
+  reportingThisWeek: number;
+  overdueFacilities: number;
+  qualityNoncompliant: number;
+  isolatesThisMonth: number;
+  lastSubmissionAt: string | null;
+  accountCount: number;
+}
+
+export interface NationalOverview {
+  regions: NationalRegion[];
+  unscopedAccounts: number;
 }
 
 export interface PlatformDistrict {
@@ -219,6 +248,7 @@ export class PlatformClient {
       data: {
         roles: camelAll<RoleOption>(body.roles),
         facilities: camelAll<ScopeOption>(body.facilities),
+        districts: camelAll<ScopeOption>(body.districts),
         blocks: camelAll<ScopeOption>(body.blocks),
         grantingAs: String(body.granting_as ?? ""),
       },
@@ -232,6 +262,7 @@ export class PlatformClient {
     role: string;
     password: string;
     facilityId?: string | null;
+    districtId?: string | null;
     regionalBlockId?: string | null;
   }): Promise<PlatformResult<unknown>> {
     return this.send("POST", "/admin/users", {
@@ -241,6 +272,7 @@ export class PlatformClient {
       role: input.role,
       password: input.password,
       facility_id: input.facilityId || null,
+      district_id: input.districtId || null,
       regional_block_id: input.regionalBlockId || null,
     });
   }
@@ -275,6 +307,7 @@ export class PlatformClient {
     input: {
       role: string;
       facilityId?: string | null;
+      districtId?: string | null;
       regionalBlockId?: string | null;
       reason?: string;
     },
@@ -282,6 +315,7 @@ export class PlatformClient {
     return this.send("POST", `/admin/users/${userId}/role`, {
       role: input.role,
       facility_id: input.facilityId || null,
+      district_id: input.districtId || null,
       regional_block_id: input.regionalBlockId || null,
       reason: input.reason ?? "",
     });
@@ -300,6 +334,21 @@ export class PlatformClient {
   }
 
   /* ---- Geography ---- */
+
+  /** Every region at once. Refused with 403 for anyone but national authority,
+   * which the view reports rather than drawing an empty country. */
+  async national(): Promise<PlatformResult<NationalOverview>> {
+    const result = await this.get<Record<string, unknown>>("/admin/national");
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      status: result.status,
+      data: {
+        regions: camelAll<NationalRegion>(result.data.regions),
+        unscopedAccounts: Number(result.data.unscoped_accounts ?? 0),
+      },
+    };
+  }
 
   async blocks(): Promise<PlatformResult<PlatformBlock[]>> {
     const result = await this.get<unknown>("/admin/blocks");

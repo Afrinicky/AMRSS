@@ -35,6 +35,7 @@ import {
   relativeTime,
   select,
   table,
+  tally,
   textInput,
   toast,
 } from "../../ui.js";
@@ -104,7 +105,7 @@ export async function renderNetwork(host: HTMLElement, context: ViewContext): Pr
               el("span", { className: "region-chip-name", text: region.name }),
               el("span", {
                 className: "region-chip-meta",
-                text: `${region.facilityCount} ${region.facilityCount === 1 ? "facility" : "facilities"}`,
+                text: tally(region.facilityCount, "facility", "facilities"),
               }),
             ],
           }),
@@ -242,7 +243,7 @@ function districtCard(
                 el("span", {
                   className: "chip-count",
                   text: String(district.facilityCount),
-                  title: `${district.facilityCount} facilities`,
+                  title: tally(district.facilityCount, "facility", "facilities"),
                 }),
               ],
             }),

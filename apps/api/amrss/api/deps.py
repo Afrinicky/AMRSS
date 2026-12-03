@@ -68,6 +68,30 @@ def requires(*permissions: Permission) -> Callable[[Principal], Principal]:
     return guard
 
 
+def national_only(principal: CurrentPrincipal) -> Principal:
+    """Endpoint guard for the acts and views that belong to national authority.
+
+    A permission cannot express this. A regional administrator holds
+    ``block:manage`` — it administers its own block — so a national view gated
+    on that permission would show one region's administrator every region's
+    figures. What distinguishes national authority is the absence of a boundary,
+    which is a property of the scope and not of the permission set.
+
+    403 rather than 404, unlike the scope guards elsewhere: this discloses
+    nothing about any particular region, only that the caller is not national,
+    which they already know.
+    """
+    if not principal.is_national:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This view belongs to national authority.",
+        )
+    return principal
+
+
+NationalPrincipal = Annotated[Principal, Depends(national_only)]
+
+
 def client_context(request: Request) -> tuple[str | None, str | None]:
     """Source IP and user agent for the audit trail."""
     forwarded = request.headers.get("x-forwarded-for")

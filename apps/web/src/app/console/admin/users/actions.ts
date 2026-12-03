@@ -33,19 +33,37 @@ function describe(error: unknown, fallback: string): string {
  * facility left in a hidden field cannot follow a user into a regional role. */
 function scopeFor(role: string, form: FormData) {
   if (role === "laboratory_staff" || role === "facility_administrator") {
-    return { facility_id: text(form, "facility_id") ?? null, regional_block_id: null };
+    return {
+      facility_id: text(form, "facility_id") ?? null,
+      district_id: null,
+      regional_block_id: null,
+    };
   }
-  // The national role. Both selectors are optional for it — a superadmin may
-  // be recorded where the person actually sits, and neither field bounds what
-  // they can reach — so whatever was chosen is passed through, including
-  // nothing at all.
+  // Bounded by its district, and by nothing else. A facility is not sent even
+  // if one was chosen: an account carrying both would be narrowed to that one
+  // laboratory, which is not what appointing a district administrator means.
+  if (role === "district_amr_administrator") {
+    return {
+      facility_id: null,
+      district_id: text(form, "district_id") ?? null,
+      regional_block_id: null,
+    };
+  }
+  // The national role. Every selector is optional for it — a superadmin may be
+  // recorded where the person actually sits, and no field bounds what they can
+  // reach — so whatever was chosen is passed through, including nothing at all.
   if (role === "superadmin") {
     return {
       facility_id: text(form, "facility_id") ?? null,
+      district_id: text(form, "district_id") ?? null,
       regional_block_id: text(form, "regional_block_id") ?? null,
     };
   }
-  return { facility_id: null, regional_block_id: text(form, "regional_block_id") ?? null };
+  return {
+    facility_id: null,
+    district_id: null,
+    regional_block_id: text(form, "regional_block_id") ?? null,
+  };
 }
 
 export async function createUser(form: FormData): Promise<void> {

@@ -22,6 +22,7 @@ import {
   stat,
   statRow,
   table,
+  tally,
   toast,
 } from "../ui.js";
 
@@ -75,8 +76,8 @@ export async function renderHistory(host: HTMLElement, context: ViewContext): Pr
         status.daysUntilDue === null
           ? "—"
           : status.daysUntilDue < 0
-            ? `${Math.abs(status.daysUntilDue)} day(s) overdue`
-            : `in ${status.daysUntilDue} day(s)`,
+            ? `${tally(Math.abs(status.daysUntilDue), "day")} overdue`
+            : `in ${tally(status.daysUntilDue, "day")}`,
         status.schedule.description,
       ),
     ),

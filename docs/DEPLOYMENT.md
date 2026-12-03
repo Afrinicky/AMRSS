@@ -365,16 +365,20 @@ AmrssDemo!2026
 
 | Account | Shows |
 |---|---|
-| `amr.admin@amrss-demo.org` | The regional view — antibiogram, trends, comparison, reports |
+| `super.admin@amrss-demo.org` | The national view — every region at once, and the three acts only national authority may perform |
+| `amr.admin@amrss-demo.org` | The regional view — antibiogram, trends, comparison, reports — and that it stops at the block boundary |
+| `district.admin@amrss-demo.org` | The same screens bounded to one district of that region |
 | `clinician@amrss-demo.org` | What a prescriber sees, and what is withheld from them |
 | `lab@amrss-demo.org` | One laboratory's own data, unsuppressed |
-| `sysadmin@amrss-demo.org` | Account administration, with no access to clinical data |
 | `auditor@amrss-demo.org` | The audit trail, and nothing else |
 
-That last pair is worth showing deliberately: the person who hands out access
-cannot read patient-derived figures, and the person who reads the audit trail
-holds no operational permission. It is the kind of thing a directorate asks
-about and rarely sees answered.
+The first three are worth showing in order. The same screens, bounded
+nationally, then regionally, then to a single district, are the whole
+access-control model in three clicks — and the figures change as the boundary
+narrows, because they are computed over what the account may see rather than
+filtered after the fact. The auditor then reads the trail while holding no
+operational permission at all: the kind of separation a directorate asks about
+and rarely sees answered.
 
 ---
 

@@ -22,6 +22,7 @@ import {
   empty,
   notice,
   segmented,
+  tally,
   textInput,
   toast,
 } from "../ui.js";
@@ -60,15 +61,19 @@ export async function renderDatabase(host: HTMLElement, context: ViewContext): P
         }),
         el("div", {
           className: "page-actions",
+          // Reload first, the download last. Every other page in this app puts
+          // its primary action at the right-hand end of the row, and this one
+          // had it at the left — so moving between Dashboard and Database
+          // moved the green button under the pointer.
           children: [
-            button("Download this view", async () => {
-              const result = await api.exportGrid({ mode: state.mode });
-              toast(result.message, result.ok ? "ok" : "warn");
-            }, "primary"),
             button("Reload", async () => {
               await api.reload();
               await context.refresh();
             }),
+            button("Download this view", async () => {
+              const result = await api.exportGrid({ mode: state.mode });
+              toast(result.message, result.ok ? "ok" : "warn");
+            }, "primary"),
           ],
         }),
       ],
@@ -241,7 +246,7 @@ function renderPager(grid: GridResponse, reload: () => Promise<void>): HTMLEleme
   const pages = Math.max(1, Math.ceil(grid.total / grid.pageSize));
   return [
     el("span", {
-      text: `${count(grid.total)} row(s) · page ${grid.page} of ${pages}`,
+      text: `${tally(grid.total, "row")} · page ${grid.page} of ${pages}`,
     }),
     button(
       "Previous",

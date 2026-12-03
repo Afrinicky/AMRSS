@@ -82,10 +82,14 @@ class CoverageSummary:
     facility_status: list[FacilityReportingStatus]
 
 
-def _facility_scope(regional_block_id: uuid.UUID | None) -> Select:
+def _facility_scope(
+    regional_block_id: uuid.UUID | None, facility_ids: list[uuid.UUID] | None = None
+) -> Select:
     stmt = select(Facility, District).join(District, District.id == Facility.district_id)
     if regional_block_id is not None:
         stmt = stmt.where(District.regional_block_id == regional_block_id)
+    if facility_ids is not None:
+        stmt = stmt.where(Facility.id.in_(facility_ids))
     return stmt
 
 
@@ -99,14 +103,24 @@ def summarise_coverage(
     db: Session,
     *,
     regional_block_id: uuid.UUID | None,
+    facility_ids: list[uuid.UUID] | None = None,
     as_of: date | None = None,
 ) -> CoverageSummary:
+    """Reporting completeness for a set of facilities.
+
+    ``facility_ids`` narrows the set; ``None`` means every facility in the
+    block. Every figure here — the district counts included — is computed from
+    the narrowed set, so a caller bounded to one district gets that district's
+    completeness rather than its region's with its own rows highlighted. The
+    engine is told which facilities, never which role: that decision belongs to
+    the API layer (``security.scope.scope_facility_ids``).
+    """
     as_of = as_of or date.today()
     now = datetime.now(UTC)
     week_ago = now - timedelta(days=7)
     month_start = as_of.replace(day=1)
 
-    rows = db.execute(_facility_scope(regional_block_id)).all()
+    rows = db.execute(_facility_scope(regional_block_id, facility_ids)).all()
 
     statuses: list[FacilityReportingStatus] = []
     active = 0

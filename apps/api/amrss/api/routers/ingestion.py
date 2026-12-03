@@ -5,12 +5,13 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from amrss.api.deps import ClientContext, CurrentPrincipal, DbSession
+from amrss.api.scope_resolution import assert_facility_in_scope
 from amrss.config import get_settings
 from amrss.ingestion import service
 from amrss.models import Facility, UploadBatch, UploadQcFinding
 from amrss.models.enums import BatchStatus, FacilityStatus, QcFindingSeverity
 from amrss.security.permissions import Permission
-from amrss.security.scope import Principal, resolve_block_id
+from amrss.security.scope import Principal, resolve_block_id, scope_facility_ids
 
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
 
@@ -176,7 +177,14 @@ def list_batches(
     batch_status: BatchStatus | None = None,
     limit: int = 50,
 ) -> list[BatchSummary]:
-    """Upload history. Facility-scoped users see only their own batches."""
+    """Upload history, bounded by what the caller may review.
+
+    ``REVIEW_BATCH`` says a reviewer may act on batches; it does not say whose.
+    A facility account sees its own, a district administrator its district's, a
+    regional one its region's, and only a national account sees every one — so
+    the filter is a list of facilities rather than a single special case for the
+    narrowest role.
+    """
     statement = (
         select(UploadBatch, Facility.code)
         .join(Facility, Facility.id == UploadBatch.facility_id)
@@ -184,12 +192,13 @@ def list_batches(
         .limit(min(limit, 200))
     )
 
-    if principal.home_facility_id is not None:
-        statement = statement.where(UploadBatch.facility_id == principal.facility_id)
-    elif not principal.has(Permission.REVIEW_BATCH):
+    if principal.home_facility_id is None and not principal.has(Permission.REVIEW_BATCH):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Requires permission: batch:review"
         )
+    permitted = scope_facility_ids(db, principal)
+    if permitted is not None:
+        statement = statement.where(UploadBatch.facility_id.in_(permitted))
 
     if batch_status is not None:
         statement = statement.where(UploadBatch.status == batch_status)
@@ -252,6 +261,10 @@ def transition_batch(
     batch = db.get(UploadBatch, batch_id)
     if batch is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    # A batch belongs to the facility that submitted it, so accepting or
+    # retracting one is an act on that facility — and retracting a neighbouring
+    # district's upload would change figures its own administrator answers for.
+    assert_facility_in_scope(db, principal, batch.facility_id)
 
     service.transition(
         db, batch=batch, to_status=payload.to_status, principal=principal, reason=payload.reason

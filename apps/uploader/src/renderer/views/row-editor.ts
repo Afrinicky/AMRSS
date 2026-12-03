@@ -15,7 +15,7 @@
 
 import { api } from "../api.js";
 import type { ViewContext } from "../app.js";
-import { button, el, modal, notice, select, textInput, toast } from "../ui.js";
+import { button, el, modal, notice, select, tally, textInput, toast } from "../ui.js";
 
 const FIELD_LABELS: Record<string, string> = {
   specimenDate: "Specimen date",
@@ -206,7 +206,7 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
         }
         close();
         await context.refresh();
-        toast(`${edits.size} correction(s) saved. The WHONET file is unchanged.`);
+        toast(`${tally(edits.size, "correction")} saved. The WHONET file is unchanged.`);
       },
       "primary",
     ),

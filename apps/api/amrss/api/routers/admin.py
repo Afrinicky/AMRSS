@@ -17,13 +17,26 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import false, func, or_, select
 
 from amrss import audit
 from amrss.admin import enrollment, purge
-from amrss.api.deps import CurrentPrincipal, DbSession, client_context, requires
+from amrss.analytics import coverage
+from amrss.api.deps import (
+    CurrentPrincipal,
+    DbSession,
+    NationalPrincipal,
+    client_context,
+    requires,
+)
+from amrss.api.scope_resolution import (
+    assert_block_in_scope,
+    assert_district_in_scope,
+    assert_facility_in_scope,
+)
 from amrss.audit import AuditAction
 from amrss.models import (
+    AppUser,
     AuditLog,
     CanonicalOrganism,
     District,
@@ -39,7 +52,7 @@ from amrss.models.enums import (
     UploadSchedule,
 )
 from amrss.security.permissions import Permission
-from amrss.security.scope import resolve_block_id
+from amrss.security.scope import facility_in_scope, resolve_block_id, scope_facility_ids
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -97,24 +110,6 @@ def _block_response(db: DbSession, block: RegionalBlock) -> BlockResponse:
     )
 
 
-def _assert_block_in_scope(
-    db: DbSession, principal: CurrentPrincipal, regional_block_id: uuid.UUID
-) -> None:
-    """Refuse an administrative act aimed at somebody else's region.
-
-    ``resolve_block_id`` returning ``None`` means national authority, which is
-    unbounded. Anything else is a boundary, and reaching past it is refused with
-    404 rather than 403: confirming that a block exists is itself a disclosure
-    to an administrator who has no business in it.
-    """
-    scope = resolve_block_id(db, principal)
-    if scope is not None and scope != regional_block_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Unknown regional block",
-        )
-
-
 @router.get(
     "/blocks",
     response_model=list[BlockResponse],
@@ -132,6 +127,126 @@ def list_blocks(db: DbSession, principal: CurrentPrincipal) -> list[BlockRespons
     if scope is not None:
         query = query.where(RegionalBlock.id == scope)
     return [_block_response(db, block) for block in db.scalars(query)]
+
+
+class RegionOversight(BaseModel):
+    """One region as national authority needs to see it.
+
+    Not the block's own dashboard in miniature. A national programme office is
+    not asking which organism is resistant in a given region — that question
+    belongs to the people running it, who have the context. It is asking which
+    regions are *functioning*: who is reporting, who has gone quiet, whose
+    laboratories are failing their quality checks, and which region has
+    facilities enrolled that have never submitted anything.
+    """
+
+    id: uuid.UUID
+    code: str
+    name: str
+    governing_body: str
+    status: str
+    activated_on: date | None
+    district_count: int
+    districts_reporting: int
+    facility_count: int
+    active_facilities: int
+    reporting_this_week: int
+    overdue_facilities: int
+    quality_noncompliant: int
+    isolates_this_month: int
+    last_submission_at: datetime | None
+    account_count: int
+
+
+class NationalOverview(BaseModel):
+    regions: list[RegionOversight]
+    #: Accounts that belong to no region. The national programme office itself,
+    #: and — if any appear here unexpectedly — accounts whose scope was never
+    #: set, which is worth seeing rather than discovering through a support call.
+    unscoped_accounts: int
+
+
+@router.get("/national", response_model=NationalOverview)
+def national_overview(db: DbSession, principal: NationalPrincipal) -> NationalOverview:
+    """Every region at once (SDD 9.3).
+
+    The one screen that cannot be assembled from a regional view, because a
+    regional view is bounded by construction. ``national_only`` rather than a
+    permission: a regional administrator holds ``block:manage`` for its own
+    block, so a permission gate here would hand it the whole country.
+    """
+    regions: list[RegionOversight] = []
+
+    for block in db.scalars(select(RegionalBlock).order_by(RegionalBlock.name)):
+        summary = coverage.summarise_coverage(db, regional_block_id=block.id)
+        district_ids = list(
+            db.scalars(select(District.id).where(District.regional_block_id == block.id)).all()
+        )
+        last_submission = (
+            db.scalar(
+                select(func.max(Facility.last_accepted_upload_at)).where(
+                    Facility.district_id.in_(district_ids)
+                )
+            )
+            if district_ids
+            else None
+        )
+        # Accounts belonging to the region: its own staff, its districts'
+        # administrators and its facilities' accounts. Counted through the
+        # geography rather than from regional_block_id alone, which only the
+        # block-scoped roles carry.
+        facility_ids = (
+            list(
+                db.scalars(select(Facility.id).where(Facility.district_id.in_(district_ids))).all()
+            )
+            if district_ids
+            else []
+        )
+        account_count = (
+            db.scalar(
+                select(func.count(AppUser.id)).where(
+                    or_(
+                        AppUser.regional_block_id == block.id,
+                        AppUser.district_id.in_(district_ids) if district_ids else false(),
+                        AppUser.facility_id.in_(facility_ids) if facility_ids else false(),
+                    )
+                )
+            )
+            or 0
+        )
+
+        regions.append(
+            RegionOversight(
+                id=block.id,
+                code=block.code,
+                name=block.name,
+                governing_body=block.governing_body,
+                status=block.status,
+                activated_on=block.activated_at,
+                district_count=summary.districts_total,
+                districts_reporting=summary.districts_covered,
+                facility_count=summary.enrolled_facilities,
+                active_facilities=summary.active_facilities,
+                reporting_this_week=summary.reporting_this_week,
+                overdue_facilities=summary.overdue_facilities,
+                quality_noncompliant=summary.facilities_quality_noncompliant,
+                isolates_this_month=summary.isolates_this_month,
+                last_submission_at=last_submission,
+                account_count=account_count,
+            )
+        )
+
+    unscoped = (
+        db.scalar(
+            select(func.count(AppUser.id)).where(
+                AppUser.regional_block_id.is_(None),
+                AppUser.district_id.is_(None),
+                AppUser.facility_id.is_(None),
+            )
+        )
+        or 0
+    )
+    return NationalOverview(regions=regions, unscoped_accounts=unscoped)
 
 
 @router.post(
@@ -207,7 +322,7 @@ def list_districts(
     if scope is not None:
         query = query.where(District.regional_block_id == scope)
     if regional_block_id is not None:
-        _assert_block_in_scope(db, principal, regional_block_id)
+        assert_block_in_scope(db, principal, regional_block_id)
         query = query.where(District.regional_block_id == regional_block_id)
 
     return [
@@ -237,7 +352,7 @@ def create_district(
     regional_block_id: Annotated[uuid.UUID, Query()],
     name: Annotated[str, Query(max_length=128)],
 ) -> DistrictResponse:
-    _assert_block_in_scope(db, principal, regional_block_id)
+    assert_block_in_scope(db, principal, regional_block_id)
     if db.get(RegionalBlock, regional_block_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown regional block")
 
@@ -370,11 +485,14 @@ def list_facilities(
     facility_status: FacilityStatus | None = None,
 ) -> list[FacilityResponse]:
     query = select(Facility).join(District).order_by(District.name, Facility.name)
-    scope = resolve_block_id(db, principal)
-    if scope is not None:
-        query = query.where(District.regional_block_id == scope)
+    # One list, one IN clause. A district administrator holds ENROLL_FACILITY
+    # exactly as a regional one does, so a block filter alone would show it the
+    # whole region's roster — the thing its boundary exists to prevent.
+    permitted = scope_facility_ids(db, principal)
+    if permitted is not None:
+        query = query.where(Facility.id.in_(permitted))
     if regional_block_id is not None:
-        _assert_block_in_scope(db, principal, regional_block_id)
+        assert_block_in_scope(db, principal, regional_block_id)
         query = query.where(District.regional_block_id == regional_block_id)
     if facility_status is not None:
         query = query.where(Facility.status == facility_status)
@@ -393,6 +511,7 @@ def enroll_facility(
     """Enrol a facility. It starts PENDING and contributes nothing until activated."""
     if db.get(District, payload.district_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
+    assert_district_in_scope(db, principal, payload.district_id)
     if db.scalar(select(Facility).where(Facility.code == payload.code)):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -434,6 +553,7 @@ def update_facility(
     facility = db.get(Facility, facility_id)
     if facility is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+    assert_facility_in_scope(db, principal, facility_id)
 
     changes = payload.model_dump(exclude_unset=True)
     before = {key: _jsonable(getattr(facility, key)) for key in changes}
@@ -479,6 +599,7 @@ def transition_facility(
     facility = db.get(Facility, facility_id)
     if facility is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+    assert_facility_in_scope(db, principal, facility_id)
 
     try:
         previous = enrollment.apply_transition(facility, payload.target)
@@ -555,6 +676,7 @@ def set_breakpoint_override(
     facility = db.get(Facility, facility_id)
     if facility is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+    assert_facility_in_scope(db, principal, facility_id)
 
     reason = payload.reason.strip()
     if payload.granted and not reason:
@@ -643,6 +765,7 @@ def delete_facility(
     facility = db.get(Facility, facility_id)
     if facility is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+    assert_facility_in_scope(db, principal, facility_id)
 
     if payload.confirm.strip() != facility.code:
         raise HTTPException(
@@ -747,6 +870,7 @@ def delete_district(
     district = db.get(District, district_id)
     if district is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
+    assert_district_in_scope(db, principal, district_id)
 
     facilities = db.scalar(
         select(func.count(Facility.id)).where(Facility.district_id == district_id)
@@ -870,6 +994,7 @@ class MappingReview(BaseModel):
 )
 def list_mappings(
     db: DbSession,
+    principal: CurrentPrincipal,
     mapping_status: MappingStatus | None = MappingStatus.PROPOSED,
     facility_id: uuid.UUID | None = None,
 ) -> list[MappingResponse]:
@@ -884,9 +1009,13 @@ def list_mappings(
         .join(Facility, FacilityCodeMapping.facility_id == Facility.id)
         .order_by(FacilityCodeMapping.observed_record_count.desc())
     )
+    permitted = scope_facility_ids(db, principal)
+    if permitted is not None:
+        query = query.where(FacilityCodeMapping.facility_id.in_(permitted))
     if mapping_status is not None:
         query = query.where(FacilityCodeMapping.status == mapping_status)
     if facility_id is not None:
+        assert_facility_in_scope(db, principal, facility_id)
         query = query.where(FacilityCodeMapping.facility_id == facility_id)
 
     return [
@@ -926,6 +1055,11 @@ def review_mapping(
     """
     mapping = db.get(FacilityCodeMapping, mapping_id)
     if mapping is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown mapping")
+    # A mapping belongs to the facility that proposed it, so reviewing one is an
+    # act on that facility. 404 so the queue of a district beside yours cannot
+    # be enumerated by identifier.
+    if not facility_in_scope(db, principal, mapping.facility_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown mapping")
 
     target_code = payload.canonical_code or mapping.canonical_code

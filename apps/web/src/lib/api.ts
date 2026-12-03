@@ -322,6 +322,7 @@ export const api = {
     send<PurgeResult>(`/api/v1/admin/facilities/${facilityId}/delete`, "POST", { confirm }),
   resetData: (scope: "surveillance" | "everything", confirm: string) =>
     send<PurgeResult>("/api/v1/admin/data/reset", "POST", { scope, confirm }),
+  nationalOverview: () => request<NationalOverview>("/api/v1/admin/national"),
   users: () => request<AdminUser[]>("/api/v1/admin/users"),
   userScopeOptions: () => request<UserScopeOptions>("/api/v1/admin/users/options"),
   createUser: (payload: UserCreate) => send<AdminUser>("/api/v1/admin/users", "POST", payload),
@@ -415,6 +416,7 @@ export interface Profile {
   full_name: string;
   role: string;
   facility_id: string | null;
+  district_id: string | null;
   regional_block_id: string | null;
   permissions: string[];
 }
@@ -708,6 +710,32 @@ export interface AdminFacility {
   blocking_activation: string[];
 }
 
+/** One region as national authority sees it: whether it is functioning, not
+ * what its organisms are doing. */
+export interface RegionOversight {
+  id: string;
+  code: string;
+  name: string;
+  governing_body: string;
+  status: string;
+  activated_on: string | null;
+  district_count: number;
+  districts_reporting: number;
+  facility_count: number;
+  active_facilities: number;
+  reporting_this_week: number;
+  overdue_facilities: number;
+  quality_noncompliant: number;
+  isolates_this_month: number;
+  last_submission_at: string | null;
+  account_count: number;
+}
+
+export interface NationalOverview {
+  regions: RegionOversight[];
+  unscoped_accounts: number;
+}
+
 export interface AdminUser {
   id: string;
   email: string;
@@ -716,6 +744,8 @@ export interface AdminUser {
   role: string;
   facility_id: string | null;
   facility_name: string | null;
+  district_id: string | null;
+  district_name: string | null;
   regional_block_id: string | null;
   is_active: boolean;
   last_login_at: string | null;
@@ -737,13 +767,14 @@ export interface RoleOption {
   value: string;
   label: string;
   description: string;
-  /** "facility", "block" or "optional" — which scope selector the form needs. */
-  scope: "facility" | "block" | "optional";
+  /** Which scope selector the form needs: "optional" means none is required. */
+  scope: "facility" | "district" | "block" | "optional";
 }
 
 export interface UserScopeOptions {
   roles: RoleOption[];
   facilities: Array<{ id: string; name: string }>;
+  districts: Array<{ id: string; name: string }>;
   blocks: Array<{ id: string; name: string }>;
   /** The caller's own role, so the page can say why the list stops where it
    * does rather than simply appearing short. */
@@ -757,6 +788,7 @@ export interface UserCreate {
   role: string;
   password: string;
   facility_id?: string | null;
+  district_id?: string | null;
   regional_block_id?: string | null;
 }
 
@@ -767,6 +799,7 @@ export interface UserUpdate {
   full_name?: string;
   role?: string;
   facility_id?: string | null;
+  district_id?: string | null;
   regional_block_id?: string | null;
   is_active?: boolean;
 }

@@ -110,7 +110,7 @@ export default async function BlocksPage({
           </ScrollTable>
         )}
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           Enrolling a further region is a configuration and onboarding exercise: create the block
           and its districts, enrol its laboratories, load its methodology. No schema change and no
           release are involved, which is the property the architecture exists to preserve.

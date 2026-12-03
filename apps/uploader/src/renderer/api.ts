@@ -474,6 +474,8 @@ export interface PlatformUser {
   role: string;
   facilityId: string | null;
   facilityName: string | null;
+  districtId: string | null;
+  districtName: string | null;
   regionalBlockId: string | null;
   isActive: boolean;
   isLocked: boolean;
@@ -487,7 +489,7 @@ export interface RoleOption {
   value: string;
   label: string;
   description: string;
-  scope: "facility" | "block" | "optional";
+  scope: "facility" | "district" | "block" | "optional";
 }
 
 export interface ScopeOption {
@@ -498,8 +500,35 @@ export interface ScopeOption {
 export interface UserOptions {
   roles: RoleOption[];
   facilities: ScopeOption[];
+  districts: ScopeOption[];
   blocks: ScopeOption[];
   grantingAs: string;
+}
+
+/** One region as national authority reads it. Mirrors ``NationalRegion`` in
+ * the main process, which mirrors ``RegionOversight`` on the API. */
+export interface NationalRegion {
+  id: string;
+  code: string;
+  name: string;
+  governingBody: string;
+  status: string;
+  activatedOn: string | null;
+  districtCount: number;
+  districtsReporting: number;
+  facilityCount: number;
+  activeFacilities: number;
+  reportingThisWeek: number;
+  overdueFacilities: number;
+  qualityNoncompliant: number;
+  isolatesThisMonth: number;
+  lastSubmissionAt: string | null;
+  accountCount: number;
+}
+
+export interface NationalOverview {
+  regions: NationalRegion[];
+  unscopedAccounts: number;
 }
 
 export interface PlatformBlock {
@@ -703,6 +732,7 @@ export interface Bridge {
     role: string;
     password: string;
     facilityId?: string | null;
+    districtId?: string | null;
     regionalBlockId?: string | null;
   }): Promise<PlatformReply<unknown>>;
   platformUpdateUser(input: {
@@ -713,6 +743,7 @@ export interface Bridge {
     userId: string;
     role: string;
     facilityId?: string | null;
+    districtId?: string | null;
     regionalBlockId?: string | null;
     reason?: string;
   }): Promise<PlatformReply<unknown>>;
@@ -723,6 +754,7 @@ export interface Bridge {
   platformUnlockUser(input: { userId: string }): Promise<PlatformReply<unknown>>;
   platformDeleteUser(input: { userId: string; confirm: string }): Promise<PlatformReply<unknown>>;
 
+  platformNational(): Promise<PlatformReply<NationalOverview>>;
   platformBlocks(): Promise<PlatformReply<PlatformBlock[]>>;
   platformCreateBlock(input: {
     code: string;

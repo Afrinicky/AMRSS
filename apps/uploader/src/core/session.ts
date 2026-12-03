@@ -116,6 +116,7 @@ export const ROLE_LABELS: Record<string, string> = {
   laboratory_staff: "Laboratory staff",
   facility_administrator: "Facility administrator",
   data_steward: "Data steward",
+  district_amr_administrator: "District AMR administrator",
   regional_amr_administrator: "Regional AMR administrator",
   superadmin: "Superadmin",
   auditor: "Auditor",
@@ -130,6 +131,9 @@ export const ROLE_DESCRIPTIONS: Record<string, string> = {
     "National authority over the whole programme. Creates regional blocks, "
     + "publishes the breakpoint table every facility interprets against, and "
     + "administers every account.",
+  district_amr_administrator:
+    "Runs one district: reviews what its laboratories submit and "
+    + "administers their accounts. Cannot change how the region operates.",
   regional_amr_administrator:
     "Overall authority within one regional block: enrols its facilities, "
     + "reviews its uploads and administers its accounts.",

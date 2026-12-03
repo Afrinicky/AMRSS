@@ -28,6 +28,7 @@ const ROLE_LABEL: Record<string, string> = {
   laboratory_staff: "Laboratory staff",
   facility_administrator: "Facility administrator",
   data_steward: "Data steward",
+  district_amr_administrator: "District AMR administrator",
   regional_amr_administrator: "Regional AMR administrator",
   superadmin: "Superadmin",
   auditor: "Auditor",
@@ -41,6 +42,8 @@ const ROLE_NOTE: Record<string, string> = {
   laboratory_staff: "Submits uploads and QC attestations for one laboratory.",
   facility_administrator: "Manages accounts at their own laboratory, and nothing beyond it.",
   data_steward: "Reviews batches and dictionary mappings across the block.",
+  district_amr_administrator:
+    "Runs one district: reviews what its laboratories submit and manages their accounts. Sees nothing outside its own district, and cannot change how the region operates — its alerting, methodology or dictionary.",
   regional_amr_administrator:
     "The overall authority within one region: enrols its facilities, sets its methodology, " +
     "reviews its uploads and manages its accounts. Sees nothing outside its own region.",
@@ -59,12 +62,13 @@ const MIN_PASSWORD = 12;
 /**
  * Accounts (SDD 7, 10.2).
  *
- * Three kinds of administrator reach this page, each reaching exactly as far as
+ * Four kinds of administrator reach this page, each reaching exactly as far as
  * its authority runs: a superadmin manages every account on the platform, a
- * regional AMR administrator every account belonging to its own region, and a
- * facility administrator their own laboratory's staff and nothing else. What
- * each one may reach is enforced at the API; the console only ever declines to
- * draw a control the caller could not use.
+ * regional AMR administrator every account belonging to its own region, a
+ * district AMR administrator its own district's, and a facility administrator
+ * their own laboratory's staff and nothing else. What each one may reach is
+ * enforced at the API; the console only ever declines to draw a control the
+ * caller could not use.
  *
  * The page states what each role can do rather than listing permission strings.
  * "Reads the audit trail and holds no operational permission" is a sentence an
@@ -169,7 +173,9 @@ export default async function UsersPage({
                       {ROLE_LABEL[user.role] ?? user.role}
                     </td>
                     <td className="px-3 py-2 text-ink-muted">
-                      {user.facility_name ?? (user.regional_block_id ? "Regional" : "Platform")}
+                      {user.facility_name ??
+                        user.district_name ??
+                        (user.regional_block_id ? "Regional" : "National")}
                     </td>
                     <td className="tabular px-3 py-2 text-ink-muted">
                       {user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}
@@ -189,7 +195,7 @@ export default async function UsersPage({
           </>
         )}
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           There is no self-service password recovery: no email is held for anyone, and adding one
           would put a reset link into a mailbox this system does not control. A forgotten password
           is reset here instead, by a person who can confirm who is asking.
@@ -265,11 +271,13 @@ function ScopeFields({
   options,
   idPrefix,
   facilityId,
+  districtId,
   blockId,
 }: {
   options: UserScopeOptions;
   idPrefix: string;
   facilityId?: string | null;
+  districtId?: string | null;
   blockId?: string | null;
 }) {
   // Both selects are rendered because the form carries no client JavaScript to
@@ -298,6 +306,30 @@ function ScopeFields({
           </select>
           <p className="mt-1 text-xs text-ink-muted">
             Used by laboratory staff and facility administrators.
+          </p>
+        </div>
+      ) : null}
+
+      {options.districts.length > 0 ? (
+        <div>
+          <label htmlFor={`${idPrefix}-district`} className={LABEL}>
+            District
+          </label>
+          <select
+            id={`${idPrefix}-district`}
+            name="district_id"
+            defaultValue={districtId ?? ""}
+            className={FIELD}
+          >
+            <option value="">—</option>
+            {options.districts.map((district) => (
+              <option key={district.id} value={district.id}>
+                {district.name}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-ink-muted">
+            Used by district administrators.
           </p>
         </div>
       ) : null}
@@ -528,6 +560,7 @@ function ManageAccount({
             options={options}
             idPrefix={user.id}
             facilityId={user.facility_id}
+            districtId={user.district_id}
             blockId={user.regional_block_id}
           />
 

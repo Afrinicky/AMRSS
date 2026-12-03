@@ -38,7 +38,7 @@ from amrss.models import (
 )
 from amrss.models.enums import AgeBand, CareSetting, FacilityStatus, OrganismKingdom
 from amrss.security.permissions import Permission
-from amrss.security.scope import resolve_block_id
+from amrss.security.scope import resolve_block_id, scope_facility_ids
 
 router = APIRouter(prefix="/surveillance", tags=["surveillance"])
 
@@ -650,8 +650,13 @@ def get_coverage(db: DbSession, principal: CurrentPrincipal) -> CoverageResponse
             detail="Requires permission: surveillance:view_regional",
         )
 
+    # Bounded by the caller, not only by their block: a district administrator
+    # holds VIEW_REGIONAL, so a block filter alone would report its region's
+    # completeness to someone answerable for one district of it.
     summary = coverage_engine.summarise_coverage(
-        db, regional_block_id=resolve_block_id(db, principal)
+        db,
+        regional_block_id=resolve_block_id(db, principal),
+        facility_ids=scope_facility_ids(db, principal),
     )
     include_facility_detail = principal.has(Permission.VIEW_CROSS_FACILITY)
 
@@ -737,6 +742,14 @@ def get_scope(db: DbSession, principal: CurrentPrincipal) -> ScopeResponse:
     district_query = select(District).order_by(District.name)
     if block_id is not None:
         district_query = district_query.where(District.regional_block_id == block_id)
+    # A district administrator is offered its own district and no other, because
+    # that is the only one ``resolve`` will accept from it. Listing the rest
+    # would put the names and facility counts of neighbouring districts on a
+    # screen the role is bounded out of — the selector itself becomes the
+    # disclosure, before any figure is requested.
+    pinned_district = principal.home_district_id
+    if pinned_district is not None:
+        district_query = district_query.where(District.id == pinned_district)
     districts = list(db.scalars(district_query))
 
     pinned = principal.home_facility_id

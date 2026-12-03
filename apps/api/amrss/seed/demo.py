@@ -108,25 +108,53 @@ FACILITIES = [
 
 DEMO_PASSWORD = "AmrssDemo!2026"
 
+#: The district the demo's district administrator runs: index into ``DISTRICTS``.
+#:
+#: Tano North, deliberately. It holds three of the ten laboratories — AHA-001,
+#: AHA-008 and AHA-009 — one of which is where the laboratory and facility
+#: accounts also sit. So signing in as the district administrator and then as
+#: the regional one shows the same screens bounded differently, which is the
+#: access-control model made visible rather than described.
+DEMO_DISTRICT_INDEX = 4
+
+#: (email, full name, role, facility code, district index). At most one of the
+#: last two is ever set: a role is bounded by one level, not two.
 USERS = [
-    ("clinician@amrss-demo.org", "Demo Clinician", Role.CLINICIAN, None),
+    # The national authority. Seeded because a deployment without one has no way
+    # to reach it from inside the application: creating a superadmin is a role
+    # grant, and no lesser role may make it — a regional administrator is
+    # refused by ``outranks_or_equals``, correctly, since one that could would be
+    # able to promote itself. On a real deployment the first superadmin comes
+    # from ``python -m amrss.cli create-user ... superadmin``; here it is seeded
+    # so the national screens are reachable in a demo at all.
+    ("super.admin@amrss-demo.org", "Demo Superadmin", Role.SUPERADMIN, None, None),
+    ("clinician@amrss-demo.org", "Demo Clinician", Role.CLINICIAN, None, None),
     (
         "amr.admin@amrss-demo.org",
         "Demo Regional AMR Administrator",
         Role.REGIONAL_AMR_ADMINISTRATOR,
         None,
+        None,
     ),
-    ("steward@amrss-demo.org", "Demo Data Steward", Role.DATA_STEWARD, None),
-    ("auditor@amrss-demo.org", "Demo Auditor", Role.AUDITOR, None),
+    (
+        "district.admin@amrss-demo.org",
+        "Demo District AMR Administrator",
+        Role.DISTRICT_AMR_ADMINISTRATOR,
+        None,
+        DEMO_DISTRICT_INDEX,
+    ),
+    ("steward@amrss-demo.org", "Demo Data Steward", Role.DATA_STEWARD, None, None),
+    ("auditor@amrss-demo.org", "Demo Auditor", Role.AUDITOR, None, None),
     # The regional AMR administrator above is now the single overall authority —
     # it holds what a separate system administrator used to, so the demo no
     # longer seeds one.
-    ("lab@amrss-demo.org", "Demo Laboratory Scientist", Role.LABORATORY_STAFF, "AHA-001"),
+    ("lab@amrss-demo.org", "Demo Laboratory Scientist", Role.LABORATORY_STAFF, "AHA-001", None),
     (
         "facility.admin@amrss-demo.org",
         "Demo Facility Administrator",
         Role.FACILITY_ADMINISTRATOR,
         "AHA-001",
+        None,
     ),
 ]
 
@@ -283,9 +311,81 @@ def _linkage_key(facility_code: str, patient_number: int) -> bytes:
     return hashlib.sha256(f"demo:{facility_code}:{patient_number}".encode()).digest()[:32]
 
 
-def build_demo_block(db: Session) -> None:
-    if db.scalar(select(RegionalBlock).where(RegionalBlock.code == BLOCK_CODE)) is not None:
-        return
+def _ensure_demo_accounts(db: Session, block: RegionalBlock) -> int:
+    """Create any demo account that is missing, and return how many.
+
+    Existing accounts are never touched: a password changed in the demo stays
+    changed, and an account an administrator moved stays where it was put. The
+    only thing this adds is an account that is not there at all.
+    """
+    districts = {
+        district.name: district
+        for district in db.scalars(
+            select(District).where(District.regional_block_id == block.id)
+        ).all()
+    }
+    facilities = {
+        facility.code: facility
+        for facility in db.scalars(
+            select(Facility)
+            .join(District, Facility.district_id == District.id)
+            .where(District.regional_block_id == block.id)
+        ).all()
+    }
+    present = set(db.scalars(select(AppUser.email)).all())
+
+    created = 0
+    password_hash = hash_password(DEMO_PASSWORD)
+    for email, full_name, role, facility_code, home_district_index in USERS:
+        if email in present:
+            continue
+        # The national account is attached to neither a facility nor a block.
+        # It *may* hold both — a programme officer is often seconded from a
+        # laboratory, and ``Principal.is_national`` treats those as a home
+        # rather than a boundary — but seeding it unattached is what makes the
+        # demo show the shape the role actually has.
+        national = role is Role.SUPERADMIN
+        district = (
+            districts.get(DISTRICTS[home_district_index])
+            if home_district_index is not None
+            else None
+        )
+        facility = facilities.get(facility_code) if facility_code else None
+        db.add(
+            AppUser(
+                email=email,
+                full_name=full_name,
+                password_hash=password_hash,
+                role=role,
+                facility_id=facility.id if facility is not None else None,
+                district_id=district.id if district is not None else None,
+                # A block only where nothing narrower bounds the account. The
+                # district administrator reaches its block through its district
+                # (see security.scope.resolve_block_id), so recording one here
+                # would be a second, redundant answer to the same question.
+                regional_block_id=(
+                    None if (facility is not None or district is not None or national) else block.id
+                ),
+            )
+        )
+        created += 1
+    return created
+
+
+def build_demo_block(db: Session) -> int:
+    """Build the demo block if it is not there. Returns accounts created."""
+    existing = db.scalar(select(RegionalBlock).where(RegionalBlock.code == BLOCK_CODE))
+    if existing is not None:
+        # The dataset is not rebuilt: it is generated from a fixed random seed,
+        # so a second pass would spend a minute producing the same figures. The
+        # accounts are reconciled all the same. A demo seeded before a role
+        # existed holds no account of that role, and appointing one is itself a
+        # role grant that no lesser account may make — so the role becomes
+        # unreachable from inside the application, which is precisely how a
+        # superadmin came to be missing from a running deployment.
+        created = _ensure_demo_accounts(db, existing)
+        db.commit()
+        return created
 
     rng = random.Random(20260808)
     today = date.today()
@@ -330,18 +430,7 @@ def build_demo_block(db: Session) -> None:
         facilities[code] = facility
     db.flush()
 
-    password_hash = hash_password(DEMO_PASSWORD)
-    for email, full_name, role, facility_code in USERS:
-        db.add(
-            AppUser(
-                email=email,
-                full_name=full_name,
-                password_hash=password_hash,
-                role=role,
-                facility_id=facilities[facility_code].id if facility_code else None,
-                regional_block_id=None if facility_code else block.id,
-            )
-        )
+    created = _ensure_demo_accounts(db, block)
 
     organisms = {o.code: o for o in db.scalars(select(CanonicalOrganism)).all()}
     antibiotics = {a.code: a for a in db.scalars(select(CanonicalAntibiotic)).all()}
@@ -395,6 +484,7 @@ def build_demo_block(db: Session) -> None:
         )
 
     db.commit()
+    return created
 
 
 def _generate_facility_data(

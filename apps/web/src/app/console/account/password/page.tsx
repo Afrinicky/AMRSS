@@ -148,7 +148,7 @@ export default async function PasswordPage({
           </button>
         </form>
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           If you have forgotten your password there is no reset link, because AMRSS sends no mail
           and holds no address it could send one to. Ask an administrator, who can confirm who is
           asking before resetting it.

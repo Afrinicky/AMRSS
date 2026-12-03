@@ -1804,6 +1804,10 @@ ipcMain.handle(
     bridged(await platform.deleteUser(input.userId, input.confirm), "Account deleted."),
 );
 
+ipcMain.handle("platform:national", async () =>
+  bridged(await platform.national(), "National picture loaded."),
+);
+
 ipcMain.handle("platform:blocks", async () => bridged(await platform.blocks(), "Regions loaded."));
 
 ipcMain.handle("platform:createBlock", async (_event, input: Parameters<PlatformClient["createBlock"]>[0]) =>

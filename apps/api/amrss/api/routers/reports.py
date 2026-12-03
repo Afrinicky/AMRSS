@@ -21,13 +21,14 @@ from sqlalchemy import select
 
 from amrss import audit
 from amrss.api.deps import CurrentPrincipal, DbSession, client_context, requires
+from amrss.api.scope_resolution import assert_district_in_scope, assert_facility_in_scope
 from amrss.audit import AuditAction
 from amrss.models import GeneratedReport
 from amrss.models.enums import ReportPeriod
 from amrss.reports import build as report_builder
 from amrss.reports import excel, pdf
 from amrss.security.permissions import Permission
-from amrss.security.scope import resolve_block_id
+from amrss.security.scope import Principal, resolve_block_id, scope_facility_ids
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -100,6 +101,64 @@ def _summary(report: GeneratedReport) -> ReportSummary:
     )
 
 
+def _bound_to_caller(
+    db: DbSession,
+    principal: Principal,
+    district_id: uuid.UUID | None,
+    facility_id: uuid.UUID | None,
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """Pin a report request to the narrowest scope the caller may read.
+
+    The block is not sufficient on its own. A report is a whole scope's picture
+    in one file, and both of the roles bounded *inside* a block — a facility
+    account and a district administrator — hold the permission that generates
+    one. Left unpinned, either could ask for the block's report and get, in a
+    single PDF, precisely the figures their boundary exists to withhold.
+
+    An identifier that was supplied is validated before anything is overwritten,
+    so naming a neighbour's facility is refused rather than silently redirected
+    to one's own: a report that quietly answers a different question from the one
+    asked is worse than a refusal.
+    """
+    if facility_id is not None:
+        assert_facility_in_scope(db, principal, facility_id)
+    if district_id is not None:
+        assert_district_in_scope(db, principal, district_id)
+
+    if principal.home_facility_id is not None:
+        return None, principal.facility_id
+    if principal.home_district_id is not None and facility_id is None:
+        return principal.home_district_id, None
+    return district_id, facility_id
+
+
+def _readable(db: DbSession, principal: Principal, report: GeneratedReport) -> bool:
+    """Whether this caller may read a stored report.
+
+    Block first, then the boundary inside it. A caller bounded to a district or
+    a facility may read a report of that scope, or of something narrower inside
+    it, and not the block-wide report its own figures contributed to.
+    """
+    block_id = resolve_block_id(db, principal)
+    if block_id is not None and report.regional_block_id not in (None, block_id):
+        return False
+
+    own_facility = principal.home_facility_id
+    if own_facility is not None:
+        return report.facility_id == own_facility
+
+    own_district = principal.home_district_id
+    if own_district is None:
+        return True
+    if report.district_id is not None:
+        return report.district_id == own_district
+    if report.facility_id is not None:
+        permitted = scope_facility_ids(db, principal) or []
+        return report.facility_id in permitted
+    # A block-wide report. Not this administrator's to read.
+    return False
+
+
 @router.get(
     "",
     response_model=list[ReportSummary],
@@ -117,7 +176,10 @@ def list_reports(db: DbSession, principal: CurrentPrincipal) -> list[ReportSumma
     )
     if block_id is not None:
         query = query.where(GeneratedReport.regional_block_id == block_id)
-    return [_summary(report) for report in db.scalars(query)]
+    # Filtered in Python rather than in SQL: the rule reads the same here as it
+    # does on the download below, and one implementation of it cannot drift from
+    # the other. A block's report list is tens of rows, not thousands.
+    return [_summary(report) for report in db.scalars(query) if _readable(db, principal, report)]
 
 
 @router.post(
@@ -137,6 +199,9 @@ def generate_report(
     """
     period_start, period_end = payload.bounds()
     block_id = resolve_block_id(db, principal)
+    district_id, facility_id = _bound_to_caller(
+        db, principal, payload.district_id, payload.facility_id
+    )
 
     content = report_builder.build(
         db,
@@ -144,8 +209,8 @@ def generate_report(
         period_start=period_start,
         period_end=period_end,
         regional_block_id=block_id,
-        district_id=payload.district_id,
-        facility_id=payload.facility_id,
+        district_id=district_id,
+        facility_id=facility_id,
     )
 
     report = GeneratedReport(
@@ -154,8 +219,8 @@ def generate_report(
         period_start=period_start,
         period_end=period_end,
         regional_block_id=block_id,
-        district_id=payload.district_id,
-        facility_id=payload.facility_id,
+        district_id=district_id,
+        facility_id=facility_id,
         generated_at=datetime.now(UTC),
         generated_by_id=principal.user_id,
         organism_count=len(content.rows),
@@ -215,10 +280,10 @@ def download_report(
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown report")
 
-    # Block scoping is a real access control, not a listing convenience: a
-    # report is a whole block's surveillance picture in one file.
-    block_id = resolve_block_id(db, principal)
-    if block_id is not None and report.regional_block_id not in (None, block_id):
+    # Scoping is a real access control here, not a listing convenience: a report
+    # is a whole scope's surveillance picture in one file, and the identifier is
+    # guessable from a listing a caller may once have been able to see.
+    if not _readable(db, principal, report):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown report")
 
     blob = report.pdf_bytes if file_format == "pdf" else report.xlsx_bytes

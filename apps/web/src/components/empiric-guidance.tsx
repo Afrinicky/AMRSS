@@ -96,7 +96,7 @@ export function EmpiricGuidance({
       <GuidanceCaveat />
 
       {sterileSite ? (
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           This is a normally sterile site. A growth here usually represents true infection rather
           than colonisation, which is worth weighing when interpreting these figures.
         </p>

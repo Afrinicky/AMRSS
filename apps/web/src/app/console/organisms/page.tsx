@@ -162,7 +162,7 @@ export default async function OrganismsPage({
           </p>
         ) : null}
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           Counts are isolates, not patients. This figure describes what the laboratories
           processed and from which sites — the provenance of the surveillance picture, not a
           rate — so the first-isolate-per-patient rule that governs the antibiogram is not

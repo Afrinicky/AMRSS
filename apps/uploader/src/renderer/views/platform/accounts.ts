@@ -251,6 +251,7 @@ function toolbar(all: PlatformUser[], shown: number, redraw: () => void): HTMLEl
 const ROLE_LABELS: Record<string, string> = {
   superadmin: "Superadmin",
   regional_amr_administrator: "Regional AMR administrator",
+  district_amr_administrator: "District AMR administrator",
   data_steward: "Data steward",
   facility_administrator: "Facility administrator",
   laboratory_staff: "Laboratory staff",
@@ -282,19 +283,23 @@ function article(label: string): string {
 }
 
 function scopeLabel(scope: UserOptions, user: PlatformUser): string {
+  if (user.districtName) return `${user.districtName} district`;
+  if (user.districtId) {
+    return scope.districts.find((district) => district.id === user.districtId)?.name ?? "a district";
+  }
   if (user.regionalBlockId) {
     return scope.blocks.find((block) => block.id === user.regionalBlockId)?.name ?? "a region";
   }
-  // No facility and no block. For the national role that is the point; for
-  // anything else it would be a configuration mistake, and saying so is more
-  // use than an em dash.
+  // No facility, no district and no block. For the national role that is the
+  // point; for anything else it would be a configuration mistake, and saying so
+  // is more use than an em dash.
   return user.role === "superadmin" ? "National — every region" : "unattached";
 }
 
 /* --- Creating an account -------------------------------------------------- */
 
 function openCreate(scope: UserOptions, redraw: () => void): void {
-  const state = { role: scope.roles[0]?.value ?? "", facilityId: "", blockId: "" };
+  const state = { role: scope.roles[0]?.value ?? "", facilityId: "", districtId: "", blockId: "" };
   const inputs = {
     fullName: textInput("", { placeholder: "Ama Mensah" }),
     email: textInput("", { placeholder: "a.mensah@hospital.example", type: "email" }),
@@ -329,6 +334,23 @@ function openCreate(scope: UserOptions, redraw: () => void): void {
             },
           ),
           "This role sees one laboratory's data and no other.",
+        ),
+      );
+    } else if (role.scope === "district") {
+      scopeHost.append(
+        field(
+          "District",
+          select(
+            [
+              { value: "", label: "Choose a district…" },
+              ...scope.districts.map((d) => ({ value: d.id, label: d.name })),
+            ],
+            state.districtId,
+            (value) => {
+              state.districtId = value;
+            },
+          ),
+          "This role runs the laboratories of one district and reaches no further.",
         ),
       );
     } else if (role.scope === "block") {
@@ -413,6 +435,7 @@ function openCreate(scope: UserOptions, redraw: () => void): void {
             role: state.role,
             password: inputs.password.value,
             facilityId: state.facilityId || null,
+            districtId: state.districtId || null,
             regionalBlockId: state.blockId || null,
           });
           if (!result.ok) {
@@ -444,6 +467,7 @@ function openRoleChange(user: PlatformUser, scope: UserOptions, redraw: () => vo
   const state = {
     role: user.role,
     facilityId: user.facilityId ?? "",
+    districtId: user.districtId ?? "",
     blockId: user.regionalBlockId ?? "",
   };
   const reason = textInput("", { placeholder: "e.g. taking over the national programme office" });
@@ -468,6 +492,22 @@ function openRoleChange(user: PlatformUser, scope: UserOptions, redraw: () => vo
             state.facilityId,
             (value) => {
               state.facilityId = value;
+            },
+          ),
+        ),
+      );
+    } else if (role.scope === "district") {
+      scopeHost.append(
+        field(
+          "District",
+          select(
+            [
+              { value: "", label: "Choose a district…" },
+              ...scope.districts.map((d) => ({ value: d.id, label: d.name })),
+            ],
+            state.districtId,
+            (value) => {
+              state.districtId = value;
             },
           ),
         ),
@@ -556,6 +596,7 @@ function openRoleChange(user: PlatformUser, scope: UserOptions, redraw: () => vo
             userId: user.id,
             role: state.role,
             facilityId: state.facilityId || null,
+            districtId: state.districtId || null,
             regionalBlockId: state.blockId || null,
             reason: reason.value.trim(),
           });

@@ -238,7 +238,7 @@ export default async function TrendsPage({
             </section>
 
             {movement !== null ? (
-              <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+              <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
                 Susceptibility moved {movement > 0 ? "up" : "down"} by{" "}
                 {Math.abs(movement).toFixed(0)} percentage points between the first and last
                 reported period. Whether that constitutes an emerging-resistance signal is not a

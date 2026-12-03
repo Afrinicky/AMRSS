@@ -164,7 +164,7 @@ export default async function MethodologyPage() {
           ))
         )}
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           A provisional rule set computes figures normally but has not been formally approved by
           the regional AMR team. It is shown as provisional wherever its numbers appear, rather
           than being treated as settled. Superseded versions are never deleted: a figure

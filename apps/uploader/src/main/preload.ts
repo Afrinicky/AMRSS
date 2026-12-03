@@ -100,6 +100,7 @@ contextBridge.exposeInMainWorld("amrss", {
   platformUnlockUser: (input: unknown) => ipcRenderer.invoke("platform:unlockUser", input),
   platformDeleteUser: (input: unknown) => ipcRenderer.invoke("platform:deleteUser", input),
 
+  platformNational: () => ipcRenderer.invoke("platform:national"),
   platformBlocks: () => ipcRenderer.invoke("platform:blocks"),
   platformCreateBlock: (input: unknown) => ipcRenderer.invoke("platform:createBlock", input),
   platformDistricts: (input: unknown) => ipcRenderer.invoke("platform:districts", input),

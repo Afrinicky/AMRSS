@@ -169,7 +169,7 @@ export default async function OrganismDetailPage({
           </p>
         )}
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           Want the same view over time?{" "}
           <Link
             href={`/trends?organism_id=${detail.organism.id}${

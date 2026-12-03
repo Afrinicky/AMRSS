@@ -27,6 +27,7 @@ import {
   stat,
   statRow,
   table,
+  tally,
   toast,
 } from "../ui.js";
 import { openRowEditor } from "./row-editor.js";
@@ -77,7 +78,7 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
       stat(
         "Must fix",
         count(report.blocking),
-        `${report.blockedRowKeys.length} record(s) held back`,
+        `${tally(report.blockedRowKeys.length, "record")} held back`,
       ),
       stat("Advisory", count(report.advisory), "uploads as recorded"),
     ),
@@ -210,7 +211,14 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
     body.append(
       notice(
         "bad",
-        `${report.blocking} finding(s) must be fixed before the data can be approved. Those ${report.blockedRowKeys.length} record(s) stay at the laboratory; the remaining ${report.recordsReady} can be uploaded once approved.`,
+        `${tally(report.blocking, "finding")} must be fixed before the data can be approved. ${tally(
+          report.blockedRowKeys.length,
+          "record",
+        )} ${
+          report.blockedRowKeys.length === 1 ? "stays" : "stay"
+        } at the laboratory; the remaining ${count(
+          report.recordsReady,
+        )} can be uploaded once approved.`,
       ),
     );
   } else if (status.approvalCurrent && status.approval) {
@@ -219,7 +227,7 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
         "ok",
         `Approved by ${status.approval.approvedBy ?? "a user of this computer"} on ${new Date(
           status.approval.approvedAt,
-        ).toLocaleString()}, covering ${count(status.approval.recordCount)} record(s). This approval lapses automatically as soon as WHONET writes another result.`,
+        ).toLocaleString()}, covering ${tally(status.approval.recordCount, "record")}. This approval lapses automatically as soon as WHONET writes another result.`,
       ),
     );
   } else {
