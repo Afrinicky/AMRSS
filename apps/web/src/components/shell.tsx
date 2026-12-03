@@ -59,6 +59,13 @@ const NAV: Array<{
   href: string;
   label: string;
   permission: string | string[] | null;
+  /** Shown only to these roles, whatever permissions they hold. One entry needs
+   * it: national oversight is not a permission — a regional administrator holds
+   * `block:manage` for its own block — so the link cannot be filtered the way
+   * every other one is. It leads the overflow rather than the row: the row is
+   * full at seven, and no other role sees this entry, so first in "More" is
+   * first for everyone who has it. */
+  roles?: string[];
   primary?: boolean;
 }> = [
   { href: "/console", label: "Overview", permission: SURVEILLANCE, primary: true },
@@ -68,6 +75,7 @@ const NAV: Array<{
   { href: "/console/antibiotics", label: "Antibiotics", permission: SURVEILLANCE, primary: true },
   { href: "/console/specimens", label: "Specimens", permission: SURVEILLANCE, primary: true },
   { href: "/console/trends", label: "Trends", permission: SURVEILLANCE, primary: true },
+  { href: "/console/national", label: "National", permission: null, roles: ["superadmin"] },
   { href: "/console/alerts", label: "Alerts", permission: SURVEILLANCE },
   { href: "/console/comparison", label: "Comparison", permission: "surveillance:view_regional" },
   { href: "/console/coverage", label: "Coverage", permission: "surveillance:view_regional" },
@@ -98,6 +106,7 @@ export function Shell({
   children: React.ReactNode;
 }) {
   const visible = NAV.filter((item) => {
+    if (item.roles && !item.roles.includes(profile.role)) return false;
     if (item.permission === null) return true;
     const needed = Array.isArray(item.permission) ? item.permission : [item.permission];
     return needed.some((permission) => profile.permissions.includes(permission));

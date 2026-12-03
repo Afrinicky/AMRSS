@@ -46,7 +46,7 @@ run against `AMRSS_ENVIRONMENT=production`. Password for all: `AmrssDemo!2026`.
 
 | Email | Role | Sees |
 |---|---|---|
-| `super.admin@amrss-demo.org` | Superadmin | Every region. Creates blocks, publishes the national breakpoint table, administers every account |
+| `super.admin@amrss-demo.org` | Superadmin | Every region, including the National oversight screen. Creates blocks, publishes the national breakpoint table, administers every account |
 | `clinician@amrss-demo.org` | Clinician | Regional antibiogram, trends, alerts. Read-only. |
 | `amr.admin@amrss-demo.org` | Regional AMR administrator | Full regional analytics, enrollment, alert configuration — within one block |
 | `district.admin@amrss-demo.org` | District AMR administrator | One district (Tano North, three laboratories): its figures, its uploads, its accounts |
@@ -62,7 +62,17 @@ not seeded and signing in as it will fail.
 Signing in as the regional administrator, then as the district one, then as the
 superadmin shows the same screens bounded three different ways. That is the
 access-control model made visible rather than described, and it is worth doing
-once before changing anything in `amrss/security/scope.py`.
+once before changing anything in `amrss/security/scope.py`. The overview names
+the scope it computed — *District*, *Regional* or *National* resistance
+overview — so which of the three you are reading is on the screen rather than
+inferred from the figures.
+
+The superadmin sees one screen the others do not: **National oversight**, first
+under "More" in the browser console and first under "Surveillance platform" in
+the uploader. It reports which regions are functioning — who reported this
+week, who is overdue, whose quality attestations have lapsed — not a national
+antibiogram; the overview already pools every region for a national account,
+because its request carries no block. Both administrators get 404 for it.
 
 Re-running the seed against a database that already holds the demo block does
 not rebuild the dataset, but it does create any demo account that is missing —

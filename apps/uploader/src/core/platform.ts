@@ -89,6 +89,32 @@ export interface PlatformBlock {
   facilityCount: number;
 }
 
+/** One region as national authority reads it: not its resistance picture, but
+ * whether it is functioning. Mirrors ``RegionOversight`` on the API. */
+export interface NationalRegion {
+  id: string;
+  code: string;
+  name: string;
+  governingBody: string;
+  status: string;
+  activatedOn: string | null;
+  districtCount: number;
+  districtsReporting: number;
+  facilityCount: number;
+  activeFacilities: number;
+  reportingThisWeek: number;
+  overdueFacilities: number;
+  qualityNoncompliant: number;
+  isolatesThisMonth: number;
+  lastSubmissionAt: string | null;
+  accountCount: number;
+}
+
+export interface NationalOverview {
+  regions: NationalRegion[];
+  unscopedAccounts: number;
+}
+
 export interface PlatformDistrict {
   id: string;
   name: string;
@@ -308,6 +334,21 @@ export class PlatformClient {
   }
 
   /* ---- Geography ---- */
+
+  /** Every region at once. Refused with 403 for anyone but national authority,
+   * which the view reports rather than drawing an empty country. */
+  async national(): Promise<PlatformResult<NationalOverview>> {
+    const result = await this.get<Record<string, unknown>>("/admin/national");
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      status: result.status,
+      data: {
+        regions: camelAll<NationalRegion>(result.data.regions),
+        unscopedAccounts: Number(result.data.unscoped_accounts ?? 0),
+      },
+    };
+  }
 
   async blocks(): Promise<PlatformResult<PlatformBlock[]>> {
     const result = await this.get<unknown>("/admin/blocks");

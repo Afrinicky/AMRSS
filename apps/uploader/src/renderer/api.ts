@@ -505,6 +505,32 @@ export interface UserOptions {
   grantingAs: string;
 }
 
+/** One region as national authority reads it. Mirrors ``NationalRegion`` in
+ * the main process, which mirrors ``RegionOversight`` on the API. */
+export interface NationalRegion {
+  id: string;
+  code: string;
+  name: string;
+  governingBody: string;
+  status: string;
+  activatedOn: string | null;
+  districtCount: number;
+  districtsReporting: number;
+  facilityCount: number;
+  activeFacilities: number;
+  reportingThisWeek: number;
+  overdueFacilities: number;
+  qualityNoncompliant: number;
+  isolatesThisMonth: number;
+  lastSubmissionAt: string | null;
+  accountCount: number;
+}
+
+export interface NationalOverview {
+  regions: NationalRegion[];
+  unscopedAccounts: number;
+}
+
 export interface PlatformBlock {
   id: string;
   code: string;
@@ -728,6 +754,7 @@ export interface Bridge {
   platformUnlockUser(input: { userId: string }): Promise<PlatformReply<unknown>>;
   platformDeleteUser(input: { userId: string; confirm: string }): Promise<PlatformReply<unknown>>;
 
+  platformNational(): Promise<PlatformReply<NationalOverview>>;
   platformBlocks(): Promise<PlatformReply<PlatformBlock[]>>;
   platformCreateBlock(input: {
     code: string;

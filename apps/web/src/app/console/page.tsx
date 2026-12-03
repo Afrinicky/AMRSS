@@ -31,6 +31,21 @@ export default async function OverviewPage() {
 
   const [antibiogram, alerts] = await Promise.all([api.antibiogram(), api.alerts()]);
 
+  // The heading has to name the scope that was actually computed. A superadmin's
+  // request carries no block, so the figures below it are the whole country's —
+  // calling that "Regional" told the one role responsible for the nation that it
+  // was reading one region. The level comes from the response; only the national
+  // case needs the profile, because the API reports a blockless aggregate as
+  // regional (it is regional in shape, over every region at once).
+  const scope =
+    antibiogram.aggregation_level === "facility"
+      ? "Facility"
+      : antibiogram.aggregation_level === "district"
+        ? "District"
+        : profile.regional_block_id
+          ? "Regional"
+          : "National";
+
   const period = formatPeriod(antibiogram.freshness);
   const topOrganisms = antibiogram.rows.slice(0, 6);
   const antibioticName = new Map(antibiogram.antibiotics.map((a) => [a.id, a.name]));
@@ -44,7 +59,7 @@ export default async function OverviewPage() {
           <div className="flex flex-wrap items-center justify-between gap-8 px-4 py-6 sm:px-6">
             <div className="min-w-[16rem] flex-1">
               <h1 className="text-2xl font-semibold tracking-tight text-on-brand">
-                Regional resistance overview
+                {scope} resistance overview
               </h1>
               <p className="mt-1.5 max-w-2xl text-sm text-on-brand-muted">
                 Current susceptibility patterns across contributing laboratories, updated on
@@ -73,7 +88,7 @@ export default async function OverviewPage() {
               <Ring
                 tone="on-brand"
                 value={antibiogram.freshness.completeness_percent ?? 0}
-                caption="Regional coverage"
+                caption={`${scope} coverage`}
                 sublabel={`${antibiogram.freshness.facilities_contributing} of ${antibiogram.freshness.facilities_expected} facilities reporting`}
               />
               <div className="rounded-xl border border-white/20 bg-white/10 px-4 py-3">

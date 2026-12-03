@@ -17,11 +17,18 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import false, func, or_, select
 
 from amrss import audit
 from amrss.admin import enrollment, purge
-from amrss.api.deps import CurrentPrincipal, DbSession, client_context, requires
+from amrss.analytics import coverage
+from amrss.api.deps import (
+    CurrentPrincipal,
+    DbSession,
+    NationalPrincipal,
+    client_context,
+    requires,
+)
 from amrss.api.scope_resolution import (
     assert_block_in_scope,
     assert_district_in_scope,
@@ -29,6 +36,7 @@ from amrss.api.scope_resolution import (
 )
 from amrss.audit import AuditAction
 from amrss.models import (
+    AppUser,
     AuditLog,
     CanonicalOrganism,
     District,
@@ -119,6 +127,126 @@ def list_blocks(db: DbSession, principal: CurrentPrincipal) -> list[BlockRespons
     if scope is not None:
         query = query.where(RegionalBlock.id == scope)
     return [_block_response(db, block) for block in db.scalars(query)]
+
+
+class RegionOversight(BaseModel):
+    """One region as national authority needs to see it.
+
+    Not the block's own dashboard in miniature. A national programme office is
+    not asking which organism is resistant in a given region — that question
+    belongs to the people running it, who have the context. It is asking which
+    regions are *functioning*: who is reporting, who has gone quiet, whose
+    laboratories are failing their quality checks, and which region has
+    facilities enrolled that have never submitted anything.
+    """
+
+    id: uuid.UUID
+    code: str
+    name: str
+    governing_body: str
+    status: str
+    activated_on: date | None
+    district_count: int
+    districts_reporting: int
+    facility_count: int
+    active_facilities: int
+    reporting_this_week: int
+    overdue_facilities: int
+    quality_noncompliant: int
+    isolates_this_month: int
+    last_submission_at: datetime | None
+    account_count: int
+
+
+class NationalOverview(BaseModel):
+    regions: list[RegionOversight]
+    #: Accounts that belong to no region. The national programme office itself,
+    #: and — if any appear here unexpectedly — accounts whose scope was never
+    #: set, which is worth seeing rather than discovering through a support call.
+    unscoped_accounts: int
+
+
+@router.get("/national", response_model=NationalOverview)
+def national_overview(db: DbSession, principal: NationalPrincipal) -> NationalOverview:
+    """Every region at once (SDD 9.3).
+
+    The one screen that cannot be assembled from a regional view, because a
+    regional view is bounded by construction. ``national_only`` rather than a
+    permission: a regional administrator holds ``block:manage`` for its own
+    block, so a permission gate here would hand it the whole country.
+    """
+    regions: list[RegionOversight] = []
+
+    for block in db.scalars(select(RegionalBlock).order_by(RegionalBlock.name)):
+        summary = coverage.summarise_coverage(db, regional_block_id=block.id)
+        district_ids = list(
+            db.scalars(select(District.id).where(District.regional_block_id == block.id)).all()
+        )
+        last_submission = (
+            db.scalar(
+                select(func.max(Facility.last_accepted_upload_at)).where(
+                    Facility.district_id.in_(district_ids)
+                )
+            )
+            if district_ids
+            else None
+        )
+        # Accounts belonging to the region: its own staff, its districts'
+        # administrators and its facilities' accounts. Counted through the
+        # geography rather than from regional_block_id alone, which only the
+        # block-scoped roles carry.
+        facility_ids = (
+            list(
+                db.scalars(select(Facility.id).where(Facility.district_id.in_(district_ids))).all()
+            )
+            if district_ids
+            else []
+        )
+        account_count = (
+            db.scalar(
+                select(func.count(AppUser.id)).where(
+                    or_(
+                        AppUser.regional_block_id == block.id,
+                        AppUser.district_id.in_(district_ids) if district_ids else false(),
+                        AppUser.facility_id.in_(facility_ids) if facility_ids else false(),
+                    )
+                )
+            )
+            or 0
+        )
+
+        regions.append(
+            RegionOversight(
+                id=block.id,
+                code=block.code,
+                name=block.name,
+                governing_body=block.governing_body,
+                status=block.status,
+                activated_on=block.activated_at,
+                district_count=summary.districts_total,
+                districts_reporting=summary.districts_covered,
+                facility_count=summary.enrolled_facilities,
+                active_facilities=summary.active_facilities,
+                reporting_this_week=summary.reporting_this_week,
+                overdue_facilities=summary.overdue_facilities,
+                quality_noncompliant=summary.facilities_quality_noncompliant,
+                isolates_this_month=summary.isolates_this_month,
+                last_submission_at=last_submission,
+                account_count=account_count,
+            )
+        )
+
+    unscoped = (
+        db.scalar(
+            select(func.count(AppUser.id)).where(
+                AppUser.regional_block_id.is_(None),
+                AppUser.district_id.is_(None),
+                AppUser.facility_id.is_(None),
+            )
+        )
+        or 0
+    )
+    return NationalOverview(regions=regions, unscoped_accounts=unscoped)
 
 
 @router.post(

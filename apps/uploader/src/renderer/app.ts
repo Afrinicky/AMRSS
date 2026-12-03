@@ -38,6 +38,7 @@ import { renderNetwork } from "./views/platform/network.js";
 import { renderSubmissions } from "./views/platform/submissions.js";
 import { renderAudit } from "./views/platform/audit.js";
 import { renderRegional } from "./views/platform/regional.js";
+import { renderNational } from "./views/platform/national.js";
 
 export interface ViewContext {
   status: Status;
@@ -60,6 +61,7 @@ const VIEWS: Record<string, View> = {
   antibiotics: renderAntibiotics,
   specimens: renderSpecimens,
   trends: renderTrends,
+  national: renderNational,
   regional: renderRegional,
   submissions: renderSubmissions,
   accounts: renderAccounts,

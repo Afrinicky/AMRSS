@@ -23,6 +23,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from amrss.analytics import coverage as coverage_engine
+from amrss.api.deps import national_only
 from amrss.api.routers import admin as admin_router
 from amrss.api.routers import ingestion as ingestion_router
 from amrss.api.routers import quality as quality_router
@@ -496,3 +497,55 @@ def test_every_facility_built_by_the_fixture_is_still_there(db: Session) -> None
     session and one transaction; a stray commit or a cascade would make later
     failures read as boundary bugs."""
     assert db.scalar(select(Facility).where(Facility.code == "DS-4")) is not None
+
+
+class TestNationalOversightBelongsToNationalAuthority:
+    """``GET /admin/national`` is the one view a permission cannot gate.
+
+    A regional administrator holds ``block:manage`` — for its own block. Gating
+    this endpoint on that permission would hand it every region's figures,
+    which is the exact inversion the tier exists to prevent. It is gated on the
+    tier instead, by ``national_only``, and these say so.
+    """
+
+    def test_the_guard_admits_only_the_national_tier(self, geo: Geography) -> None:
+        national = geo.principal("national")
+        assert national_only(national) is national
+
+        for role in ("regional", "district", "far_district", "lab"):
+            with pytest.raises(HTTPException) as caught:
+                national_only(geo.principal(role))
+            # 403, not the 404 the scope guards use: refusing this discloses
+            # nothing about any region, so there is nothing to hide behind a
+            # "not found" and a plain refusal is the honest answer.
+            assert caught.value.status_code == 403
+
+    def test_it_reports_every_region_not_only_the_caller_s(
+        self, db: Session, geo: Geography
+    ) -> None:
+        overview = admin_router.national_overview(db, geo.principal("national"))
+        by_code = {region.code: region for region in overview.regions}
+        assert {geo.block.code, geo.other_block.code} <= set(by_code)
+
+    def test_each_region_counts_its_own_geography_and_nobody_else_s(
+        self, db: Session, geo: Geography
+    ) -> None:
+        overview = admin_router.national_overview(db, geo.principal("national"))
+        home = next(r for r in overview.regions if r.code == geo.block.code)
+        abroad = next(r for r in overview.regions if r.code == geo.other_block.code)
+
+        # Two districts and three facilities at home; one of each abroad. A
+        # count that pooled the blocks would make both rows say four.
+        assert (home.district_count, home.facility_count) == (2, 3)
+        assert (abroad.district_count, abroad.facility_count) == (1, 1)
+
+    def test_accounts_are_counted_through_the_geography_they_sit_in(
+        self, db: Session, geo: Geography
+    ) -> None:
+        """An account reaches a region three ways — pinned to the block, to a
+        district in it, or to a facility in it — and the roles that matter here
+        use the latter two. Counting only ``regional_block_id`` would report
+        every district and facility administrator as belonging to no region."""
+        overview = admin_router.national_overview(db, geo.principal("national"))
+        home = next(r for r in overview.regions if r.code == geo.block.code)
+        assert home.account_count >= 3

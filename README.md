@@ -38,7 +38,7 @@ interprets against. Regions, districts and laboratories follow from
 
 | Role | Reaches |
 |---|---|
-| `superadmin` | Everything, nationally. The only role that creates a regional block, publishes the national breakpoint table, or permits a facility to depart from it. Need belong to no facility or region. |
+| `superadmin` | Everything, nationally. The only role that creates a regional block, publishes the national breakpoint table, or permits a facility to depart from it, and the only one that reaches **National oversight** — every region's reporting and quality at once. Need belong to no facility or region. |
 | `regional_amr_administrator` | Everything within its own block: its facilities, its accounts, its uploads, its methodology. Nothing outside it. |
 | `district_amr_administrator` | One district of that block: its laboratories' uploads and accounts. It does not set the region's alerting, methodology, dictionary or quality gating — a district changing those would move the figures of the districts beside it. |
 | `data_steward` | Batch review and dictionary stewardship across the block. |
@@ -60,6 +60,12 @@ boundary is enforced against the database on every request rather than looked up
 in a role. **ADR-0006** sets out the four tiers and why. Reaching past one gives
 404 rather than 403 throughout: that a facility exists in the next district is
 itself a disclosure.
+
+National oversight is the one view neither rule can express. A regional
+administrator holds `block:manage` — for its own block — so gating the view on
+that permission would hand it the whole country. It is gated on the tier
+instead, by `national_only` in `amrss/api/deps.py`, and answers 403 rather than
+404 because refusing it discloses nothing about any region.
 
 ---
 

@@ -54,6 +54,15 @@ export interface NavItem {
   needs?: Permission[];
   /** Shown only when this machine is set up as a laboratory workstation. */
   laboratory?: boolean;
+  /** Shown only to these roles, whatever permissions they hold.
+   *
+   * The exception the paragraph above warns against, and it earns it: national
+   * oversight is not a permission. A regional administrator holds
+   * `block:manage` for its own block, so gating this entry on a permission
+   * would offer every region's figures to the person responsible for one. The
+   * API refuses it the same way — on the tier, not on a permission — so this
+   * is the menu agreeing with the server rather than guessing ahead of it. */
+  roles?: string[];
 }
 
 export interface NavGroup {
@@ -84,6 +93,12 @@ export const NAV: NavGroup[] = [
   {
     group: "Surveillance platform",
     items: [
+      {
+        route: "national",
+        label: "National oversight",
+        icon: "map",
+        roles: ["superadmin"],
+      },
       {
         route: "regional",
         label: "Regional picture",
@@ -144,6 +159,7 @@ export function visibleNav(status: Status): NavGroup[] {
     group: group.group,
     items: group.items.filter((item) => {
       if (item.laboratory && !laboratory) return false;
+      if (item.roles && !item.roles.includes(status.session?.role ?? "")) return false;
       if (!item.needs) return true;
       return item.needs.some((permission) => held.has(permission));
     }),
@@ -186,6 +202,7 @@ export const ICONS: Record<string, string> = {
   network: "M12 3v5M6.5 21v-4M17.5 21v-4M4 8h16v4H4zM6.5 12v5M17.5 12v5M12 12v5",
   seal: "M12 3l2.4 1.7 2.9-.3 1 2.8 2.4 1.7-1 2.8 1 2.8-2.4 1.7-1 2.8-2.9-.3L12 21l-2.4-1.7-2.9.3-1-2.8L3.3 15l1-2.8-1-2.8 2.4-1.7 1-2.8 2.9.3z",
   table: "M3 5h18v14H3zM3 10h18M9 10v9M15 10v9",
+  map: "M9 4.5L3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8zM9 4.5v12.7M15 6.8v12.7",
   clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2",
   sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M7 14.5v5",
 };

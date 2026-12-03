@@ -322,6 +322,7 @@ export const api = {
     send<PurgeResult>(`/api/v1/admin/facilities/${facilityId}/delete`, "POST", { confirm }),
   resetData: (scope: "surveillance" | "everything", confirm: string) =>
     send<PurgeResult>("/api/v1/admin/data/reset", "POST", { scope, confirm }),
+  nationalOverview: () => request<NationalOverview>("/api/v1/admin/national"),
   users: () => request<AdminUser[]>("/api/v1/admin/users"),
   userScopeOptions: () => request<UserScopeOptions>("/api/v1/admin/users/options"),
   createUser: (payload: UserCreate) => send<AdminUser>("/api/v1/admin/users", "POST", payload),
@@ -415,6 +416,7 @@ export interface Profile {
   full_name: string;
   role: string;
   facility_id: string | null;
+  district_id: string | null;
   regional_block_id: string | null;
   permissions: string[];
 }
@@ -706,6 +708,32 @@ export interface AdminFacility {
   eqa_status: string;
   available_transitions: FacilityStatus[];
   blocking_activation: string[];
+}
+
+/** One region as national authority sees it: whether it is functioning, not
+ * what its organisms are doing. */
+export interface RegionOversight {
+  id: string;
+  code: string;
+  name: string;
+  governing_body: string;
+  status: string;
+  activated_on: string | null;
+  district_count: number;
+  districts_reporting: number;
+  facility_count: number;
+  active_facilities: number;
+  reporting_this_week: number;
+  overdue_facilities: number;
+  quality_noncompliant: number;
+  isolates_this_month: number;
+  last_submission_at: string | null;
+  account_count: number;
+}
+
+export interface NationalOverview {
+  regions: RegionOversight[];
+  unscoped_accounts: number;
 }
 
 export interface AdminUser {
