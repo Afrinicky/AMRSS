@@ -34,7 +34,7 @@ export function PublicShell({
         Skip to content
       </a>
 
-      <header className="brand-gradient brand-edge-bottom culture-field">
+      <header className="brand-gradient brand-edge-bottom culture-field relative z-40">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3 sm:px-6">
           <Link href="/" className="order-1 flex items-center gap-2.5">
             <CultureMark />
@@ -50,7 +50,7 @@ export function PublicShell({
 
           <nav
             aria-label="Main"
-            className="scroll-row order-3 -mx-1 flex w-full gap-1 overflow-x-auto px-1 lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:px-0"
+            className="scroll-row order-3 -mx-1 flex w-full items-center gap-0.5 overflow-x-auto px-1 lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:px-0"
           >
             {PUBLIC_NAV.map((item) => {
               const active = item.href === current;
@@ -59,7 +59,7 @@ export function PublicShell({
                   key={item.href}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  className={`flex h-11 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors ${
                     active
                       ? "bg-white/15 text-on-brand shadow-[inset_0_-2px_0_0_var(--color-accent)]"
                       : "text-on-brand-muted hover:bg-white/10 hover:text-on-brand"
@@ -74,7 +74,7 @@ export function PublicShell({
           <div className="order-2 ml-auto lg:order-3">
             <Link
               href="/console"
-              className="rounded-lg border border-white/25 px-3 py-2 text-sm font-medium text-on-brand transition-colors hover:bg-white/10"
+              className="flex h-11 items-center rounded-lg border border-white/25 px-3.5 text-sm font-medium text-on-brand transition-colors hover:bg-white/10"
             >
               Sign in
             </Link>
@@ -86,8 +86,8 @@ export function PublicShell({
         {children}
       </main>
 
-      <footer className="mx-auto max-w-[1440px] px-4 py-8 text-xs text-ink-muted sm:px-6">
-        <p className="border-t border-line pt-4">
+      <footer className="mx-auto max-w-[1440px] px-4 py-10 text-xs text-ink-muted sm:px-6">
+        <p className="measure-wide border-t border-line pt-4">
           Figures are the regional aggregate: pooled across every contributing laboratory,
           with combinations below the reporting threshold withheld. They cover the whole period
           held unless a narrower one is chosen. They describe surveillance, not an individual

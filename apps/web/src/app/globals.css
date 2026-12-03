@@ -19,6 +19,28 @@
 
   --color-brand-800: #124a30;
 
+  /* Chrome — the dark green band behind the header, hero and footer.
+   *
+   * Deliberately NOT built from --brand-700/800. Those two lighten in dark mode,
+   * because their job there is to be a readable accent on a dark page, and a
+   * gradient made from them inverts: the header ends up brighter than the page
+   * it sits on, and the muted text on it measured 2.4:1 against its own
+   * background. These four tokens give the chrome its own scale, which darkens
+   * in dark mode as a surface should. The uploader has carried the same four
+   * since its first release; this is the web half catching up, and it is what
+   * keeps the two products looking like one.
+   *
+   * Every pair below is verified against the rendered gradient, not against a
+   * flat swatch: --chrome-ink 10.0:1, --chrome-ink-muted 7.0:1. */
+  --color-chrome-from: #124a30;
+  --color-chrome-to: #0d3a26;
+  /* The far, lighter end of the chrome gradient. Separate from `from`/`to` so
+   * the band keeps its light-to-dark life in both themes: in light it lifts
+   * towards the mid green, in dark it lifts barely at all. */
+  --color-chrome-lift: #1f7a4c;
+  --color-chrome-ink: #eaf6ef;
+  --color-chrome-ink-muted: #a9cfba;
+
   --color-surface: #ffffff;
   /* The page ground carries a light green cast rather than neutral grey, so
    * white cards read as raised against it. A pure-white page behind white cards
@@ -85,15 +107,30 @@
     --color-brand-100: #14261b;
     --color-brand-300: #2e6b49;
     --color-brand-600: #39a16c;
-    --color-brand-700: #2e8a5b;
+    /* Lifted from #2e8a5b, which measured 4.22:1 as link text on the dark page
+     * and so missed AA by a hair on every "Explore agents →" and "sign in".
+     * #3f9e68 is 5.3:1 there and still reads as the pressed/secondary green
+     * beside --brand-600. */
+    --color-brand-700: #3f9e68;
     --color-brand-800: #2b7d55;
     --color-brand-900: #d6f0e1;
+
+    /* The chrome darkens as the page darkens. See the light-theme block: these
+     * exist precisely so the header does not invert into a light slab. */
+    --color-chrome-from: #0d2c1d;
+    --color-chrome-to: #071a11;
+    --color-chrome-lift: #123a25;
+    --color-chrome-ink: #e4f2ea;
+    --color-chrome-ink-muted: #8fb6a0;
+
     --color-surface: #0f1512;
     --color-surface-muted: #101814;
     --color-surface-tint: #16211b;
     --color-line: #26312c;
-    --color-on-brand: #eaf6ef;
-    --color-on-brand-muted: #9dc3ae;
+    /* Kept in step with --chrome-ink / --chrome-ink-muted above: these are the
+     * names the markup uses, and text on chrome must follow the chrome. */
+    --color-on-brand: #e4f2ea;
+    --color-on-brand-muted: #8fb6a0;
     --color-accent: #f0cf6b;
     --color-accent-strong: #e3b840;
     --color-accent-soft: #4a3c14;
@@ -141,22 +178,34 @@ body {
  * be used to encode a clinical value, which remains the job of the --sir-*
  * tokens alone. */
 
-/* Lighter and warmer than a flat deep green: the earlier band read as a heavy
- * slab. The gradient now runs mid-green with a warm gold wash at one corner, so
- * the mass is broken up and the block recedes behind the content on it. */
+/* Not a flat deep green: a plain slab reads as a heavy block the content has to
+ * sit on top of. The gradient runs across the chrome scale with a warm gold
+ * wash at one corner, so the mass is broken up and the band recedes behind what
+ * is written on it.
+ *
+ * Built from --chrome-* rather than --brand-*. That is the whole point of those
+ * tokens: the brand greens lighten in dark mode, and a gradient made from them
+ * turned this band into the brightest thing on a near-black page, with its own
+ * muted text at 2.4:1. The chrome scale darkens instead, and the measured
+ * contrast on the rendered gradient is the same in both themes. */
 .brand-gradient {
   background:
     radial-gradient(
       90% 120% at 96% 8%,
-      color-mix(in srgb, var(--color-accent-strong) 22%, transparent) 0%,
+      color-mix(in srgb, var(--color-accent-strong) 20%, transparent) 0%,
       transparent 55%
     ),
     radial-gradient(
       110% 130% at 82% -20%,
-      color-mix(in srgb, var(--color-brand-600) 65%, transparent) 0%,
+      color-mix(in srgb, var(--color-chrome-lift) 70%, transparent) 0%,
       transparent 62%
     ),
-    linear-gradient(135deg, var(--color-brand-800) 0%, var(--color-brand-700) 60%, var(--color-brand-600) 100%);
+    linear-gradient(
+      135deg,
+      var(--color-chrome-to) 0%,
+      var(--color-chrome-from) 58%,
+      var(--color-chrome-lift) 100%
+    );
   color: var(--color-on-brand);
 }
 
@@ -395,4 +444,158 @@ body {
   to {
     opacity: 1;
   }
+}
+
+/* --- The sign-in plate ----------------------------------------------------
+ *
+ * Styles for <CulturePlate>, the disk-diffusion graphic on the sign-in screen.
+ * The component file carries the reasoning; what matters here is that every
+ * final value is declared on the element and the animations only run *towards*
+ * it. `backwards` fill means the browser holds the first keyframe during the
+ * delay; if the animation never runs at all — a headless render, a tab that was
+ * never foregrounded, reduced motion — the plate is simply already finished.
+ * Nothing on this screen is gated behind a transition. */
+
+.culture-plate {
+  perspective: 1100px;
+  color: var(--color-on-brand);
+}
+
+.culture-plate svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* Clear agar: a darkening rather than a drawn fill, because a zone of
+ * inhibition is an absence of growth, not an object. */
+.plate-zone-fill {
+  fill: rgb(0 0 0 / 0.16);
+}
+
+.plate-zone-edge {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.25;
+  stroke-opacity: 0.42;
+  stroke-dasharray: 3 5;
+}
+
+.plate-disk-body {
+  fill: var(--color-accent);
+  fill-opacity: 0.9;
+}
+
+.plate-disk-rim {
+  fill: none;
+  stroke: var(--color-chrome-to);
+  stroke-opacity: 0.45;
+  stroke-width: 1;
+}
+
+/* The pointer response: the disk nearest the cursor opens a little wider and
+ * its edge brightens. A state change, so it survives reduced motion. */
+.plate-disk .plate-zone-fill,
+.plate-disk .plate-zone-edge {
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-opacity 320ms ease-out,
+    fill 320ms ease-out;
+}
+
+.plate-disk.is-near .plate-zone-edge {
+  stroke-opacity: 0.95;
+  transform: scale(1.055);
+}
+
+.plate-disk.is-near .plate-zone-fill {
+  fill: rgb(0 0 0 / 0.26);
+  transform: scale(1.055);
+}
+
+/* Arrival: the zones open out of their disks and the lawn settles around them,
+ * which is the overnight incubation played once at 1.4 seconds. */
+@keyframes plate-zone-open {
+  from {
+    transform: scale(0.08);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes plate-disk-place {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes plate-colony-settle {
+  from {
+    opacity: 0;
+  }
+}
+
+.plate-disk .plate-zone-fill,
+.plate-disk .plate-zone-edge {
+  animation: plate-zone-open 1150ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: inherit;
+}
+
+.plate-disk .plate-disk-body,
+.plate-disk .plate-disk-rim {
+  animation: plate-disk-place 460ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: inherit;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.plate-lawn circle {
+  animation: plate-colony-settle 620ms ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* No incubation and no tilt. The plate is drawn finished, the nearest-disk
+   * highlight still answers the pointer, and that is the whole interaction. */
+  .culture-plate svg {
+    transform: none;
+    transition: none;
+  }
+
+  .plate-disk .plate-zone-fill,
+  .plate-disk .plate-zone-edge,
+  .plate-disk .plate-disk-body,
+  .plate-disk .plate-disk-rim,
+  .plate-lawn circle {
+    animation: none;
+  }
+}
+
+/* --- Reading measure ------------------------------------------------------
+ *
+ * Running text is capped near 70 characters. The design language has said 65–75
+ * since the first draft, but nothing enforced it, and the footer, the clinical
+ * framing and several administrative notes were set to the full 1440px content
+ * width — about 160 characters, more than twice the measure at which the eye
+ * reliably finds the start of the next line.
+ *
+ * `ch` rather than a pixel width, so the cap tracks the font that is actually
+ * resolved from the system stack rather than the one assumed when it was
+ * written. */
+.measure {
+  max-width: 72ch;
+}
+
+.measure-wide {
+  max-width: 96ch;
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { NavOverflow } from "@/components/nav-overflow";
 import type { Profile } from "@/lib/api";
 
 /** Any one of these opens the surveillance views. Roles holding none of them —
@@ -42,16 +43,33 @@ export function landingPathFor(profile: Profile): string {
  * Accounts by different permissions, and previously the surveillance links
  * were shown unconditionally — so the two roles that hold no surveillance
  * permission at all were offered nine links that answer 403. */
-const NAV: Array<{ href: string; label: string; permission: string | string[] | null }> = [
-  { href: "/console", label: "Overview", permission: SURVEILLANCE },
-  { href: "/console/empiric", label: "Empiric guidance", permission: SURVEILLANCE },
-  { href: "/console/antibiogram", label: "Antibiogram", permission: SURVEILLANCE },
-  { href: "/console/organisms", label: "Organisms", permission: SURVEILLANCE },
-  { href: "/console/antibiotics", label: "Antibiotics", permission: SURVEILLANCE },
-  { href: "/console/specimens", label: "Specimens", permission: SURVEILLANCE },
-  { href: "/console/trends", label: "Trends", permission: SURVEILLANCE },
-  { href: "/console/comparison", label: "Comparison", permission: "surveillance:view_regional" },
+/** `primary` entries sit in the header row; the rest live behind "More".
+ *
+ * Thirteen destinations never fitted one row — at 1440px the header wrapped
+ * onto a second line under the brand mark. The split is by how often a view is
+ * opened rather than by who may open it: the daily surveillance reading is in
+ * the row, and the views someone goes to when something needs doing are one
+ * click away, Alerts first among them.
+ *
+ * Seven is not an aesthetic choice. Eight entries plus the account block came
+ * to about 1420px against 1392px of content width, and the overflow pushed the
+ * account block onto a line of its own. Permission filtering is applied first, so a role holding only
+ * the tail still sees a "More" control and a role holding none sees nothing. */
+const NAV: Array<{
+  href: string;
+  label: string;
+  permission: string | string[] | null;
+  primary?: boolean;
+}> = [
+  { href: "/console", label: "Overview", permission: SURVEILLANCE, primary: true },
+  { href: "/console/empiric", label: "Empiric guidance", permission: SURVEILLANCE, primary: true },
+  { href: "/console/antibiogram", label: "Antibiogram", permission: SURVEILLANCE, primary: true },
+  { href: "/console/organisms", label: "Organisms", permission: SURVEILLANCE, primary: true },
+  { href: "/console/antibiotics", label: "Antibiotics", permission: SURVEILLANCE, primary: true },
+  { href: "/console/specimens", label: "Specimens", permission: SURVEILLANCE, primary: true },
+  { href: "/console/trends", label: "Trends", permission: SURVEILLANCE, primary: true },
   { href: "/console/alerts", label: "Alerts", permission: SURVEILLANCE },
+  { href: "/console/comparison", label: "Comparison", permission: "surveillance:view_regional" },
   { href: "/console/coverage", label: "Coverage", permission: "surveillance:view_regional" },
   { href: "/console/reports", label: "Reports", permission: "surveillance:view_regional" },
   { href: "/console/admin", label: "Administration", permission: ADMIN_CONSOLE },
@@ -83,6 +101,10 @@ export function Shell({
     const needed = Array.isArray(item.permission) ? item.permission : [item.permission];
     return needed.some((permission) => profile.permissions.includes(permission));
   });
+  const inRow = visible.filter((item) => item.primary);
+  const inMenu = visible
+    .filter((item) => !item.primary)
+    .map((item) => ({ href: item.href, label: item.label, active: item.href === current }));
 
   return (
     <div className="min-h-screen">
@@ -96,15 +118,23 @@ export function Shell({
       {/* The header carries the brand green rather than sitting white on white.
           It is chrome only — no clinical value is ever encoded in it.
 
-          Below `lg`, the seven navigation entries would stack into a column
-          taller than the first screenful of content, so the row reorders: brand
-          and account sit on one line and the navigation becomes a single
-          horizontally scrollable row beneath them. `order` does the reordering
-          rather than duplicated markup, so there is one nav in the accessibility
-          tree, not two. */}
-      <header className="brand-gradient brand-edge-bottom culture-field">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3 sm:px-6">
-          <Link href="/console" className="order-1 flex items-center gap-2.5">
+          Below `lg`, the navigation would stack into a column taller than the
+          first screenful of content, so the row reorders: brand and account sit
+          on one line and the navigation becomes a single horizontally
+          scrollable row beneath them. `order` does the reordering rather than
+          duplicated markup, so there is one nav in the accessibility tree, not
+          two.
+
+          Above `lg` the navigation never wraps — the entries past the seventh
+          are behind the "More" control, which is what keeps this header one row
+          tall at every width instead of two. */}
+      {/* `z-40`: `.culture-field` sets `isolation: isolate`, so the header is
+          its own stacking context. Without an explicit z-index it paints in
+          document order, which put the page hero — also a `.culture-field` —
+          over the navigation menu. */}
+      <header className="brand-gradient brand-edge-bottom culture-field relative z-40">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-2.5 sm:px-6 lg:flex-nowrap">
+          <Link href="/console" className="order-1 flex shrink-0 items-center gap-2.5">
             <CultureMark />
             <span className="flex items-baseline gap-2">
               <span className="text-lg font-semibold tracking-tight text-on-brand">
@@ -121,16 +151,16 @@ export function Shell({
 
           <nav
             aria-label="Main"
-            className="scroll-row order-3 -mx-1 flex w-full gap-1 overflow-x-auto px-1 lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:flex-wrap lg:overflow-visible lg:px-0"
+            className="scroll-row order-3 -mx-1 flex w-full min-w-0 items-center gap-0.5 overflow-x-auto px-1 lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:px-0"
           >
-            {visible.map((item) => {
+            {inRow.map((item) => {
               const active = item.href === current;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                  className={`flex h-11 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors ${
                     active
                       ? "bg-white/15 text-on-brand shadow-[inset_0_-2px_0_0_var(--color-accent)]"
                       : "text-on-brand-muted hover:bg-white/10 hover:text-on-brand"
@@ -140,25 +170,26 @@ export function Shell({
                 </Link>
               );
             })}
+            <NavOverflow items={inMenu} />
           </nav>
 
-          <div className="order-2 ml-auto flex items-center gap-3 text-right lg:order-3 lg:ml-0">
-            <div className="hidden sm:block">
-              <div className="text-sm font-medium text-on-brand">{profile.full_name}</div>
-              <div className="text-xs text-on-brand-muted">
+          <div className="order-2 ml-auto flex shrink-0 items-center gap-2 text-right lg:order-3">
+            <div className="hidden min-w-0 sm:block">
+              <div className="truncate text-sm font-medium text-on-brand">{profile.full_name}</div>
+              <div className="truncate text-xs text-on-brand-muted">
                 {ROLE_LABELS[profile.role] ?? profile.role}
               </div>
             </div>
             <Link
               href="/console/account/password"
-              className="hidden rounded-lg border border-white/25 px-3 py-2 text-sm text-on-brand-muted transition-colors hover:bg-white/10 hover:text-on-brand sm:block"
+              className="hidden h-11 items-center rounded-lg border border-white/25 px-3.5 text-sm text-on-brand-muted transition-colors hover:bg-white/10 hover:text-on-brand sm:flex"
             >
               Password
             </Link>
             <form action="/api/signout" method="post">
               <button
                 type="submit"
-                className="rounded-lg border border-white/25 px-3 py-2 text-sm text-on-brand-muted transition-colors hover:bg-white/10 hover:text-on-brand"
+                className="flex h-11 items-center rounded-lg border border-white/25 px-3.5 text-sm text-on-brand-muted transition-colors hover:bg-white/10 hover:text-on-brand"
               >
                 Sign out
               </button>
@@ -173,7 +204,7 @@ export function Shell({
             own password is the window in which the audit trail cannot say who
             acted, and it should be short. */}
         {profile.must_change_password && current !== "/account/password" ? (
-          <p className="mb-6 rounded-[--radius-card] border border-accent-strong/45 bg-accent/10 px-4 py-3 text-sm text-ink">
+          <p className="measure-wide mb-6 rounded-[--radius-card] border border-accent-strong/45 bg-accent/10 px-4 py-3 text-sm text-ink">
             This account is using a password an administrator set.{" "}
             <Link href="/console/account/password" className="font-medium text-brand-700 underline">
               Choose your own
@@ -198,7 +229,7 @@ export function Shell({
               </div>
             </div>
           </div>
-          <p className="max-w-xl text-xs text-on-brand-muted">
+          <p className="measure text-xs text-on-brand-muted">
             AMRSS reports surveillance intelligence, not prescribing advice. Figures reflect
             de-identified data submitted by participating laboratories.
           </p>

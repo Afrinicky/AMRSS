@@ -25,6 +25,7 @@ import {
   select,
   subtabs,
   table,
+  tally,
   textInput,
   toast,
 } from "../ui.js";
@@ -186,7 +187,10 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
             const parts: Array<Node | null> = [
               notice(
                 "ok",
-                `Read ${chosen.detection.recordCount} rows and ${chosen.detection.agentColumns.length} antimicrobial columns from table "${chosen.detection.table}".`,
+                `Read ${tally(chosen.detection.recordCount, "row")} and ${tally(
+                  chosen.detection.agentColumns.length,
+                  "antimicrobial column",
+                )} from table "${chosen.detection.table}".`,
               ),
               definitionList([
                 ["File", chosen.path],
@@ -673,7 +677,9 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
       coverage && coverage.conflicts > 0
         ? notice(
             "warn",
-            `${coverage.conflicts} result(s) carry a category that differs from what this table gives for the same measurement. The laboratory's own category is kept and the disagreement is listed in Validation.`,
+            `${tally(coverage.conflicts, "result")} ${
+              coverage.conflicts === 1 ? "carries" : "carry"
+            } a category that differs from what this table gives for the same measurement. The laboratory's own category is kept and the disagreement is listed in Validation.`,
           )
         : null,
       el("div", {

@@ -53,7 +53,7 @@ export default async function ReportsPage() {
       />
 
       <div className="space-y-6">
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           A report never shows anything the dashboard would have withheld — the same reporting
           threshold, the same small-cell suppression and the same QC/EQA gating produced both.
           Each file carries its own coverage statement and the methodology versions in force

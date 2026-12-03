@@ -46,7 +46,7 @@ export default async function MappingsPage({
       />
 
       <div className="space-y-6">
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           A mapping is not a formality. Without this layer a future national antibiogram would
           silently combine incompatible local codes — one facility&rsquo;s{" "}
           <code className="rounded bg-surface px-1 text-xs">STA</code> meaning{" "}

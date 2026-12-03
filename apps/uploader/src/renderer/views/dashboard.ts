@@ -27,6 +27,7 @@ import {
   stat,
   statRow,
   table,
+  tally,
   toast,
 } from "../ui.js";
 
@@ -249,7 +250,12 @@ function readinessCard(status: Status, context: ViewContext): HTMLElement {
     body.append(
       notice(
         "bad",
-        `${validation.blocking} finding(s) across ${validation.blockedRowKeys.length} record(s) must be fixed before those records can be uploaded. The rest of the batch is unaffected.`,
+        `${tally(validation.blocking, "finding")} across ${tally(
+          validation.blockedRowKeys.length,
+          "record",
+        )} must be fixed before ${
+          validation.blockedRowKeys.length === 1 ? "that record" : "those records"
+        } can be uploaded. The rest of the batch is unaffected.`,
       ),
       button("Open validation", () => context.navigate("validation"), "primary"),
     );
@@ -265,7 +271,9 @@ function readinessCard(status: Status, context: ViewContext): HTMLElement {
     body.append(
       notice(
         "ok",
-        `${count(validation.recordsReady)} record(s) are ready to send. ${
+        `${tally(validation.recordsReady, "record")} ${
+          validation.recordsReady === 1 ? "is" : "are"
+        } ready to send. ${
           status.gate.allowed
             ? "You can upload now."
             : (status.gate.reason ?? "")
@@ -279,7 +287,10 @@ function readinessCard(status: Status, context: ViewContext): HTMLElement {
     body.append(
       el("p", {
         className: "small muted",
-        text: `${validation.advisory} advisory finding(s) — missing age, sex or care setting, duplicates and similar. These upload as recorded and do not hold anything back.`,
+        text: `${tally(
+          validation.advisory,
+          "advisory finding",
+        )} — missing age, sex or care setting, duplicates and similar. These upload as recorded and do not hold anything back.`,
       }),
     );
   }

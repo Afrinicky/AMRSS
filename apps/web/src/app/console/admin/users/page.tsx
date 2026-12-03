@@ -189,7 +189,7 @@ export default async function UsersPage({
           </>
         )}
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           There is no self-service password recovery: no email is held for anyone, and adding one
           would put a reset link into a mailbox this system does not control. A forgotten password
           is reset here instead, by a person who can confirm who is asking.

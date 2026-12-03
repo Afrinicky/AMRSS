@@ -84,6 +84,24 @@ export function count(value: number | null | undefined): string {
   return value.toLocaleString();
 }
 
+/** A quantity and the noun it counts, in agreement.
+ *
+ * "4818 record(s)" packs two defects into one phrase. The figure is printed
+ * without thousands separators, so the eye has to count digits to know whether
+ * it is four thousand or forty-eight thousand, and the parenthesised plural is
+ * a grammatical choice the writer declined to make and handed to the reader.
+ * Neither is expensive to avoid, and on a clinical workstation both read as
+ * software that was not finished.
+ *
+ * Pass `plural` only for nouns that do not take a bare -s. */
+export function tally(
+  value: number,
+  singular: string,
+  plural = `${singular}s`,
+): string {
+  return `${count(value)} ${value === 1 ? singular : plural}`;
+}
+
 export function dateTime(value: string | null | undefined): string {
   if (!value) return "—";
   const parsed = new Date(value);

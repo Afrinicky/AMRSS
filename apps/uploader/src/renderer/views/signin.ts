@@ -18,6 +18,7 @@
  */
 
 import { api } from "../api.js";
+import { culturePlate } from "../culture-plate.js";
 import { button, el, modal, notice, textInput, toast } from "../ui.js";
 
 export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>): void {
@@ -27,6 +28,7 @@ export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>)
     className: "signin-brand",
     children: [
       el("div", {
+        className: "signin-brand-head",
         children: [
           el("h1", {
             children: [
@@ -37,24 +39,11 @@ export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>)
           el("p", {
             text: "Antimicrobial Resistance Surveillance System — laboratory uploader",
           }),
-          el("ul", {
-            children: [
-              el("li", {
-                text: "Reads your WHONET database where it already sits, and follows it as you enter results.",
-              }),
-              el("li", {
-                text: "Shows your own data as S, I and R — antibiogram, trends, sites of infection — before anything is sent.",
-              }),
-              el("li", {
-                text: "Checks every record and holds back what is incomplete, so gaps are fixed here rather than argued about later.",
-              }),
-              el("li", {
-                text: "Patient names and hospital numbers never leave this computer. Only de-identified surveillance records are transmitted.",
-              }),
-            ],
-          }),
         ],
       }),
+      // The disk-diffusion plate: what this software measures, shown rather
+      // than listed. Decorative and marked so — it asserts no figure.
+      el("div", { className: "signin-plate", children: [culturePlate()] }),
       el("p", {
         className: "small",
         text: "Access is limited to authorised institutional users. All sign-in attempts are recorded.",

@@ -77,7 +77,7 @@ export default async function QualityPage() {
         {/* The rule, stated on the page rather than assumed. A regional officer
             looking at a facility with a lapsed attestation needs to know that
             its data is still in the figures. */}
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           {dashboard.gating_note}
         </p>
 

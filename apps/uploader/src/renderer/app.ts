@@ -16,7 +16,7 @@
  */
 
 import { api, type Status } from "./api.js";
-import { beep, button, el, icon, toast } from "./ui.js";
+import { beep, button, el, icon, tally, toast } from "./ui.js";
 import { defaultRoute, ICONS, visibleNav } from "./nav.js";
 import { openConnectionSettings, renderSignIn } from "./views/signin.js";
 import { renderDashboard } from "./views/dashboard.js";
@@ -164,7 +164,7 @@ function topbar(): HTMLElement {
               session.mode === "offline"
                 ? `${session.roleLabel} · offline${
                     session.offlineDaysRemaining !== null
-                      ? `, ${session.offlineDaysRemaining} day(s) left`
+                      ? `, ${tally(session.offlineDaysRemaining, "day")} left`
                       : ""
                   }`
                 : session.roleLabel,

@@ -76,7 +76,7 @@ export function ClinicalFraming({ text }: { text: string }) {
       role="note"
       className="rounded-[--radius-card] border border-line bg-surface px-4 py-3 text-sm text-ink-muted"
     >
-      {text}
+      <span className="measure-wide block">{text}</span>
     </p>
   );
 }

@@ -147,7 +147,7 @@ export default async function AntibioticDetailPage({
           </div>
         </section>
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           Want this agent over time?{" "}
           <Link
             href={`/trends?antibiotic_id=${detail.antibiotic.id}`}

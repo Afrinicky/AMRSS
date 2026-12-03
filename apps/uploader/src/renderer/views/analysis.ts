@@ -37,6 +37,7 @@ import {
   stat,
   statRow,
   table,
+  tally,
   textInput,
   toast,
 } from "../ui.js";
@@ -158,7 +159,7 @@ function filterBar(
             { value: "", label: "All organisms" },
             ...overview.available.organisms.map((organism) => ({
               value: organism.code,
-              label: `${organism.name} (${organism.count})`,
+              label: `${organism.name} (${count(organism.count)})`,
             })),
           ],
           filters.organismCode ?? "",
@@ -175,7 +176,7 @@ function filterBar(
             { value: "", label: "All specimens" },
             ...overview.available.specimens.map((specimen) => ({
               value: specimen.code,
-              label: `${specimen.name} (${specimen.count})`,
+              label: `${specimen.name} (${count(specimen.count)})`,
             })),
           ],
           filters.specimenTypeCode ?? "",
@@ -213,7 +214,7 @@ function filterBar(
   const scope = el("p", {
     className: "small muted",
     text:
-      `${count(overview.isolatesInScope)} isolate(s) in this selection · ` +
+      `${tally(overview.isolatesInScope, "isolate")} in this selection · ` +
       `${count(overview.isolatesAnalysed)} counted after ${
         overview.options.firstIsolateOnly
           ? "first-isolate deduplication"
@@ -276,7 +277,7 @@ function antibiogramTable(data: Antibiogram): HTMLElement {
         td.textContent = cell && cell.tested > 0 ? "·" : "";
         td.title =
           cell && cell.tested > 0
-            ? `${cell.tested} result(s), none interpretable yet — pending a breakpoint`
+            ? `${tally(cell.tested, "result")}, none interpretable yet — pending a breakpoint`
             : "not tested";
       } else {
         const value = percent(cell.susceptiblePercent, 0);
@@ -305,7 +306,7 @@ function antibiogramTable(data: Antibiogram): HTMLElement {
       }),
       el("p", {
         className: "small muted",
-        text: `${data.isolateCount} isolates · ${
+        text: `${tally(data.isolateCount, "isolate")} · ${
           data.firstIsolateOnly ? "first isolate per patient per organism" : "all isolates"
         } · hover a cell for its counts. Green ≥80% susceptible, amber 50–79%, red <50%, grey below the reporting threshold.`,
       }),

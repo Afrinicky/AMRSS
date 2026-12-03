@@ -163,7 +163,7 @@ export default async function ComparisonPage({
             and comparing those against each other is a different question from
             comparing districts. */}
         {canCompareFacilities && dimension === "district" ? (
-          <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+          <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
             Districts pool every laboratory inside them. To compare the hospitals within one
             district, choose that district above and switch <strong>Compare</strong> to
             facilities.
@@ -171,7 +171,7 @@ export default async function ComparisonPage({
         ) : null}
 
         {!comparison?.organism ? (
-          <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+          <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
             Every organism is pooled in this view, so a district that submits mostly urines will
             look different from one submitting mostly blood cultures whatever its resistance.
             Choose an organism above for a comparison that holds that constant.
@@ -195,7 +195,7 @@ export default async function ComparisonPage({
 
         {comparison ? (
           <>
-            <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+            <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
               A cell needs {comparison.minimum_isolates} interpretable results before it carries a
               percentage, and groups under {comparison.small_cell_threshold} isolates are withheld
               entirely. Splitting a regional total across geographies and agents makes most cells

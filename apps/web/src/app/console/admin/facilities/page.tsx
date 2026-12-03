@@ -251,7 +251,7 @@ export default async function FacilitiesPage({
           <DangerZone facilities={facilities} districts={districts} blocks={blocks} />
         ) : null}
 
-        <p className="rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-xs text-ink-muted">
+        <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           Only <strong className="font-medium text-ink">active</strong> facilities contribute to
           the regional antibiogram. Enrollment status is the one gate: QC attestation and EQA are
           recorded as compliance and followed up as such, but a lapse never removes data a
