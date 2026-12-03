@@ -128,17 +128,19 @@ def seed_reference_data(db: Session) -> dict[str, int]:
     return counts
 
 
-def seed_demo_block(db: Session) -> None:
+def seed_demo_block(db: Session) -> int:
     """Create a demo regional block with facilities and users.
 
     Refuses to run in production: it creates accounts with known passwords.
+    Returns the number of accounts created, which is how a re-run reports that
+    it added a role the deployment did not have before.
     """
     if get_settings().is_production:
         raise RuntimeError("Demo seed data must never be loaded into production")
 
     from amrss.seed.demo import build_demo_block
 
-    build_demo_block(db)
+    return build_demo_block(db)
 
 
 def main() -> None:
@@ -154,8 +156,8 @@ def main() -> None:
             f"{counts['methodology']} methodology versions."
         )
         if not settings.is_production:
-            seed_demo_block(db)
-            print("Demo regional block loaded.")
+            accounts = seed_demo_block(db)
+            print(f"Demo regional block loaded; {accounts} demo accounts created.")
 
 
 if __name__ == "__main__":

@@ -46,13 +46,28 @@ run against `AMRSS_ENVIRONMENT=production`. Password for all: `AmrssDemo!2026`.
 
 | Email | Role | Sees |
 |---|---|---|
+| `super.admin@amrss-demo.org` | Superadmin | Every region. Creates blocks, publishes the national breakpoint table, administers every account |
 | `clinician@amrss-demo.org` | Clinician | Regional antibiogram, trends, alerts. Read-only. |
-| `amr.admin@amrss-demo.org` | Regional AMR administrator | Full regional analytics, enrollment, alert configuration |
+| `amr.admin@amrss-demo.org` | Regional AMR administrator | Full regional analytics, enrollment, alert configuration — within one block |
+| `district.admin@amrss-demo.org` | District AMR administrator | One district (Tano North, three laboratories): its figures, its uploads, its accounts |
 | `steward@amrss-demo.org` | Data steward | Flagged batches, code mappings, quality dashboards |
 | `auditor@amrss-demo.org` | Auditor | Audit trail only — no operational access |
-| `sysadmin@amrss-demo.org` | System administrator | Users and infrastructure — no surveillance data |
 | `lab@amrss-demo.org` | Laboratory staff | Uploads and its own facility's un-suppressed data |
 | `facility.admin@amrss-demo.org` | Facility administrator | Own facility's reports; cannot upload or edit data |
+
+`sysadmin@amrss-demo.org` was listed here until the `system_administrator` role
+was retired and its authority folded into the administrator roles above. It is
+not seeded and signing in as it will fail.
+
+Signing in as the regional administrator, then as the district one, then as the
+superadmin shows the same screens bounded three different ways. That is the
+access-control model made visible rather than described, and it is worth doing
+once before changing anything in `amrss/security/scope.py`.
+
+Re-running the seed against a database that already holds the demo block does
+not rebuild the dataset, but it does create any demo account that is missing —
+so a deployment seeded before a role existed picks that account up rather than
+having no way to reach the role at all.
 
 The demo block deliberately contains conditions the platform must handle, not a
 uniformly clean dataset: a facility with lapsed EQA (excluded from the verified
@@ -116,7 +131,34 @@ Migrations are reviewed as migrations and excluded from lint formatting.
    defect, but it does need an operational backup routine.
 4. **Set `AMRSS_JWT_SECRET`.** The API refuses to start in production with the
    development default.
-5. **Create at least two accounts that can manage users.** The platform refuses
+5. **Create the first superadmin from the host.** Nothing in the application can
+   create one: appointing a superadmin is a role grant, and `outranks_or_equals`
+   correctly refuses every lesser role — a regional administrator that could
+   appoint one could promote itself. So the first one comes from a shell on the
+   deployment:
+
+   ```bash
+   python -m amrss.cli create-user you@example.org "Your Name" superadmin
+   ```
+
+   It prompts twice for a password, never echoes it, and refuses anything under
+   twelve characters, so the credential never reaches shell history or the
+   process list. The account is audited with the operating-system user recorded
+   as the actor. `python -m amrss.cli list-users` then shows every account with
+   the scope that bounds it.
+
+   Regional and district administrators are appointed from the console once a
+   superadmin exists, or from the same command:
+
+   ```bash
+   python -m amrss.cli create-user r@example.org "Name" regional_amr_administrator --block AHA
+   ```
+
+   ```bash
+   python -m amrss.cli create-user d@example.org "Name" district_amr_administrator --block AHA --district "Tano North"
+   ```
+
+6. **Create at least two accounts that can manage users.** The platform refuses
    to let the last one be deactivated or demoted, but a single administrator who
    is unreachable is still a single point of failure — a forgotten password then
    needs shell access to the database.

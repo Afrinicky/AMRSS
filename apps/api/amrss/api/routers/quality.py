@@ -23,11 +23,13 @@ from sqlalchemy import select
 from amrss import audit
 from amrss.analytics import methodology as methodology_engine
 from amrss.api.deps import CurrentPrincipal, DbSession, client_context, requires
+from amrss.api.scope_resolution import assert_block_in_scope, assert_facility_in_scope
 from amrss.audit import AuditAction
 from amrss.models import District, EqaRecord, Facility, QcAttestation
 from amrss.models.enums import EqaStatus, QcStatus
 from amrss.quality import gating
 from amrss.security.permissions import Permission
+from amrss.security.scope import resolve_block_id, scope_facility_ids
 
 router = APIRouter(prefix="/quality", tags=["quality"])
 
@@ -137,10 +139,21 @@ def _gate_response(facility: Facility, result: gating.GateResult) -> GateRespons
     )
 
 
-def _facility_or_404(db: DbSession, facility_id: uuid.UUID) -> Facility:
+def _facility_or_404(
+    db: DbSession, principal: CurrentPrincipal, facility_id: uuid.UUID
+) -> Facility:
+    """The facility this attestation is about, if the caller may attest for it.
+
+    ``QC_ATTEST`` is held by laboratory staff, by both administrator tiers above
+    them and by the national role, so the permission alone says only that the
+    caller may attest — not for whom. An attestation decides whether a
+    facility's data passes the quality gate, so attesting for a laboratory
+    outside one's scope would change what another facility's figures count for.
+    """
     facility = db.get(Facility, facility_id)
     if facility is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+    assert_facility_in_scope(db, principal, facility_id)
     return facility
 
 
@@ -163,7 +176,7 @@ def submit_attestation(
     contradictory attestations covering the same weeks, with the engine picking
     whichever it happened to read first. The audit trail keeps both.
     """
-    facility = _facility_or_404(db, payload.facility_id)
+    facility = _facility_or_404(db, principal, payload.facility_id)
 
     existing = db.scalar(
         select(QcAttestation).where(
@@ -232,7 +245,7 @@ def submit_eqa(
     Appended rather than replaced: EQA rounds are distinct events and a
     facility's participation history is itself the evidence of compliance.
     """
-    facility = _facility_or_404(db, payload.facility_id)
+    facility = _facility_or_404(db, principal, payload.facility_id)
 
     record = EqaRecord(
         facility_id=facility.id,
@@ -331,6 +344,7 @@ EXPIRY_WARNING_DAYS = 30
 )
 def quality_dashboard(
     db: DbSession,
+    principal: CurrentPrincipal,
     regional_block_id: uuid.UUID | None = None,
     as_of: date | None = None,
 ) -> QualityDashboard:
@@ -339,12 +353,24 @@ def quality_dashboard(
     Ordered by how much attention the facility needs: non-compliant first, then
     expiring, then current. A dashboard sorted alphabetically buries the two
     laboratories that need a phone call among the eight that do not.
+
+    Bounded by the caller. Without that, ``regional_block_id`` is a query
+    parameter that reads another region's compliance, and omitting it reads
+    every region's — a per-facility roster of which laboratories are failing
+    their quality checks, which is not a figure anyone outside the region is
+    owed.
     """
     query = select(Facility).join(District).order_by(District.name, Facility.name)
+    permitted = scope_facility_ids(db, principal)
+    if permitted is not None:
+        query = query.where(Facility.id.in_(permitted))
     if regional_block_id is not None:
+        assert_block_in_scope(db, principal, regional_block_id)
         query = query.where(District.regional_block_id == regional_block_id)
 
-    methodology = methodology_engine.resolve(db, regional_block_id=regional_block_id)
+    methodology = methodology_engine.resolve(
+        db, regional_block_id=regional_block_id or resolve_block_id(db, principal)
+    )
     profiles: list[QualityProfile] = []
 
     for facility in db.scalars(query):
@@ -419,8 +445,15 @@ def refresh_gating(request: Request, db: DbSession, principal: CurrentPrincipal)
     stale. This is what a scheduled job calls; it is exposed so the change is
     attributable and so an administrator can force it after correcting a record.
     """
-    facilities = list(db.scalars(select(Facility)))
-    methodology = methodology_engine.resolve(db)
+    # Bounded by the caller for the same reason the dashboard is: refreshing
+    # recomputes whether a facility's data passes the quality gate, and that
+    # decides what its region's aggregate contains.
+    facility_query = select(Facility)
+    permitted = scope_facility_ids(db, principal)
+    if permitted is not None:
+        facility_query = facility_query.where(Facility.id.in_(permitted))
+    facilities = list(db.scalars(facility_query))
+    methodology = methodology_engine.resolve(db, regional_block_id=resolve_block_id(db, principal))
 
     changed: list[dict] = []
     for facility in facilities:

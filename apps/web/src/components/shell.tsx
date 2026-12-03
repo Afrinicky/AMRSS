@@ -81,6 +81,7 @@ const ROLE_LABELS: Record<string, string> = {
   laboratory_staff: "Laboratory staff",
   facility_administrator: "Facility administrator",
   data_steward: "Data steward",
+  district_amr_administrator: "District AMR administrator",
   regional_amr_administrator: "Regional AMR administrator",
   superadmin: "Superadmin",
   auditor: "Auditor",

@@ -1,15 +1,21 @@
 """Account administration.
 
-Three kinds of administrator reach this module, and each reaches exactly as far
+Four kinds of administrator reach this module, and each reaches exactly as far
 as its authority runs:
 
 - a **superadmin** is national: every account on the platform, and the only role
   that can appoint another superadmin;
 - a **regional AMR administrator** manages every account belonging to its own
-  regional block — the block's own staff and every facility inside it — and
-  cannot see another region's accounts at all;
+  regional block — the block's own staff, its districts' administrators and
+  every facility inside it — and cannot see another region's accounts at all;
+- a **district AMR administrator** manages the accounts of its own district: its
+  laboratories' staff, and a successor at the district itself;
 - a **facility administrator** manages accounts at their own facility and
   nowhere else.
+
+Each reads the one below it and never the one above. A district administrator
+cannot edit its own region's administrator, which is what would otherwise let it
+promote itself by way of that account.
 
 Nobody else can create a user. A data steward or clinician holds no account
 authority; widening that here — because it would be convenient — would quietly
@@ -86,10 +92,27 @@ def _normalise_username(username: str | None) -> str | None:
 #: is out of reach — see rule 1.
 FACILITY_GRANTABLE_ROLES = frozenset({Role.LABORATORY_STAFF, Role.FACILITY_ADMINISTRATOR})
 
+#: What a district administrator may appoint: its laboratories' staff and
+#: administrators, and a successor at the district itself.
+#:
+#: Precedence alone is not enough here. A clinician, an auditor and a data
+#: steward all rank below a district administrator, so ``outranks_or_equals``
+#: would let it appoint one — but each of those is scoped to a *block*, and an
+#: account whose reach is wider than its appointer's is how authority leaks
+#: sideways. The same reasoning narrows a facility administrator above.
+DISTRICT_GRANTABLE_ROLES = frozenset(
+    {Role.LABORATORY_STAFF, Role.FACILITY_ADMINISTRATOR, Role.DISTRICT_AMR_ADMINISTRATOR}
+)
+
 #: Roles that require a facility, and roles that require a regional block. A
 #: facility-scoped user without a facility sees nothing; a regional user without
 #: a block sees every block. Both are configuration mistakes worth refusing.
 FACILITY_SCOPED_ROLES = frozenset({Role.LABORATORY_STAFF, Role.FACILITY_ADMINISTRATOR})
+#: The district tier. One role, and it needs a district for the same reason a
+#: regional role needs a block: without one it is bounded by nothing, and a
+#: district administrator bounded by nothing is a regional administrator nobody
+#: approved.
+DISTRICT_SCOPED_ROLES = frozenset({Role.DISTRICT_AMR_ADMINISTRATOR})
 BLOCK_SCOPED_ROLES = frozenset(
     {
         Role.DATA_STEWARD,
@@ -134,6 +157,8 @@ class UserResponse(BaseModel):
     role: Role
     facility_id: uuid.UUID | None
     facility_name: str | None
+    district_id: uuid.UUID | None
+    district_name: str | None
     regional_block_id: uuid.UUID | None
     is_active: bool
     last_login_at: datetime | None
@@ -158,6 +183,7 @@ class UserCreate(BaseModel):
     role: Role
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=256)
     facility_id: uuid.UUID | None = None
+    district_id: uuid.UUID | None = None
     regional_block_id: uuid.UUID | None = None
 
 
@@ -179,6 +205,7 @@ class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=256)
     role: Role | None = None
     facility_id: uuid.UUID | None = None
+    district_id: uuid.UUID | None = None
     regional_block_id: uuid.UUID | None = None
     is_active: bool | None = None
 
@@ -197,6 +224,8 @@ def _response(user: AppUser, *, editable: bool) -> UserResponse:
         role=user.role,
         facility_id=user.facility_id,
         facility_name=user.facility.name if user.facility_id and user.facility else None,
+        district_id=user.district_id,
+        district_name=user.district.name if user.district_id and user.district else None,
         regional_block_id=user.regional_block_id,
         is_active=user.is_active,
         last_login_at=user.last_login_at,
@@ -210,15 +239,17 @@ def _response(user: AppUser, *, editable: bool) -> UserResponse:
 def _may_manage(db: Session, principal: Principal, user: AppUser) -> bool:
     """Rule 1, first half: is this account inside the caller's reach?
 
-    Three answers, one per level of authority. The middle one is the one that
-    used to be missing — ``MANAGE_USERS`` alone was read as "every account
-    anywhere", which silently made every regional administrator a national one.
+    One answer per level of authority. The block case is the one that used to be
+    missing — ``MANAGE_USERS`` alone was read as "every account anywhere", which
+    silently made every regional administrator a national one.
     """
     breadth, boundary = administers_users_of(db, principal)
     if breadth == "national":
         return True
     if breadth == "block":
         return boundary is not None and _block_of(db, user) == boundary
+    if breadth == "district":
+        return boundary is not None and _district_of(db, user) == boundary
     if breadth == "facility":
         return user.facility_id is not None and user.facility_id == boundary
     return False
@@ -226,15 +257,18 @@ def _may_manage(db: Session, principal: Principal, user: AppUser) -> bool:
 
 def _block_of(db: Session, user: AppUser) -> uuid.UUID | None:
     """Which block an account belongs to, whether it says so or reaches it
-    through a facility.
+    through a district or a facility.
 
     A facility-scoped user carries no block of its own by design (see
     ``_resolve_scope``), so asking only ``user.regional_block_id`` would put
     every laboratory account outside every regional administrator's reach —
-    which is the opposite of the intent.
+    which is the opposite of the intent. A district-scoped user is the same
+    case one level up.
     """
     if user.regional_block_id is not None:
         return user.regional_block_id
+    if user.district_id is not None:
+        return db.scalar(select(District.regional_block_id).where(District.id == user.district_id))
     if user.facility_id is None:
         return None
     return db.scalar(
@@ -242,6 +276,22 @@ def _block_of(db: Session, user: AppUser) -> uuid.UUID | None:
         .join(Facility, Facility.district_id == District.id)
         .where(Facility.id == user.facility_id)
     )
+
+
+def _district_of(db: Session, user: AppUser) -> uuid.UUID | None:
+    """Which district an account belongs to, directly or through its facility.
+
+    A district administrator reaches the accounts of its own district and of
+    the laboratories inside it. An account with neither a district nor a
+    facility — a regional or national one — returns ``None`` and so falls
+    outside every district administrator's reach, which is correct: authority
+    runs downward only.
+    """
+    if user.district_id is not None:
+        return user.district_id
+    if user.facility_id is None:
+        return None
+    return db.scalar(select(Facility.district_id).where(Facility.id == user.facility_id))
 
 
 def _assert_may_manage(db: Session, principal: Principal, user: AppUser) -> None:
@@ -262,7 +312,8 @@ def _assert_may_grant(principal: Principal, role: Role) -> None:
 
     A facility administrator is then narrowed further to the two facility roles.
     Precedence alone would let it grant a data steward, which is not higher than
-    a facility administrator but is not a facility role either.
+    a facility administrator but is not a facility role either. A district
+    administrator is narrowed the same way and for the same reason.
     """
     if not outranks_or_equals(principal.role, role):
         raise HTTPException(
@@ -270,6 +321,15 @@ def _assert_may_grant(principal: Principal, role: Role) -> None:
             detail=(
                 f"A {principal.role.value} cannot grant the role {role.value}, "
                 "which carries authority above its own."
+            ),
+        )
+    if principal.home_district_id is not None and role not in DISTRICT_GRANTABLE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"A district administrator may grant only "
+                f"{', '.join(sorted(r.value for r in DISTRICT_GRANTABLE_ROLES))}. "
+                f"The role {role.value} is scoped to a whole region."
             ),
         )
     if principal.has(Permission.MANAGE_USERS):
@@ -304,15 +364,44 @@ def _resolve_scope(
     role: Role,
     facility_id: uuid.UUID | None,
     regional_block_id: uuid.UUID | None,
-) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    district_id: uuid.UUID | None = None,
+) -> tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]:
     """Validate and normalise a user's scope for their role.
 
+    Returns ``(facility_id, district_id, regional_block_id)``, each either set
+    or ``None`` according to what the role is bounded by. Exactly one is ever
+    the boundary; the others are empty, except for the national role, where any
+    of them may be recorded as a home and none of them bounds anything.
+
     A facility administrator's users always land at that administrator's own
-    facility, whatever the request said.
+    facility, and a district administrator's at its own district, whatever the
+    request said. The scope fields on the request are a convenience for an
+    administrator with a choice to make — for one without, they are a free-text
+    way out of their own scope, so they are overwritten rather than validated.
     """
+    own_district = principal.home_district_id
+
     if not principal.has(Permission.MANAGE_USERS):
         facility_id = principal.facility_id
+        district_id = None
         regional_block_id = None
+    elif own_district is not None:
+        # A district administrator creates accounts inside its own district.
+        # It may create a facility account at one of the district's
+        # laboratories, or a successor at the district itself; nothing else.
+        if role in DISTRICT_SCOPED_ROLES:
+            district_id = own_district
+        elif role in FACILITY_SCOPED_ROLES and facility_id is not None:
+            _assert_facility_in_district(db, facility_id, own_district)
+        elif role in BLOCK_SCOPED_ROLES:
+            # Unreachable through the API: _assert_may_grant narrows a district
+            # administrator to DISTRICT_GRANTABLE_ROLES first, and no
+            # block-scoped role is in it. Refused again here so the two rules
+            # cannot drift apart silently.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="A district administrator may not create accounts above its district.",
+            )
     elif not principal.is_national:
         # A regional administrator creates accounts in its own block, whatever
         # the request named. Without this, the block field is a free-text way
@@ -329,6 +418,8 @@ def _resolve_scope(
             )
         if role in BLOCK_SCOPED_ROLES:
             regional_block_id = own_block
+        elif role in DISTRICT_SCOPED_ROLES and district_id is not None:
+            _assert_district_in_block(db, district_id, own_block)
         elif role in FACILITY_SCOPED_ROLES and facility_id is not None:
             _assert_facility_in_block(db, facility_id, own_block)
 
@@ -339,9 +430,11 @@ def _resolve_scope(
         # not leave a dangling reference.
         if facility_id is not None and db.get(Facility, facility_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+        if district_id is not None and db.get(District, district_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
         if regional_block_id is not None and db.get(RegionalBlock, regional_block_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown block")
-        return facility_id, regional_block_id
+        return facility_id, district_id, regional_block_id
 
     if role in FACILITY_SCOPED_ROLES:
         if facility_id is None:
@@ -351,10 +444,22 @@ def _resolve_scope(
             )
         if db.get(Facility, facility_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
-        # A facility-scoped user inherits its block from the facility, so a
-        # facility moving district can never leave the user pointing at the
-        # wrong one (see security.scope.resolve_block_id).
-        return facility_id, None
+        # A facility-scoped user inherits its district and block from the
+        # facility, so a facility moving district can never leave the user
+        # pointing at the wrong one (see security.scope.resolve_block_id).
+        return facility_id, None, None
+
+    if role in DISTRICT_SCOPED_ROLES:
+        if district_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Role {role.value} is scoped to a district and needs one.",
+            )
+        if db.get(District, district_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
+        # The block is read from the district for the same reason: a district
+        # reassigned to another block must carry its administrator with it.
+        return None, district_id, None
 
     if role in BLOCK_SCOPED_ROLES:
         if regional_block_id is None:
@@ -364,12 +469,12 @@ def _resolve_scope(
             )
         if db.get(RegionalBlock, regional_block_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown block")
-        return None, regional_block_id
+        return None, None, regional_block_id
 
-    # No unscoped role remains; every role is either facility- or block-scoped.
-    # Kept as a safe default rather than an assertion so a future unscoped role
-    # lands somewhere sensible instead of raising.
-    return None, None
+    # No unscoped role remains; every role is facility-, district- or
+    # block-scoped. Kept as a safe default rather than an assertion so a future
+    # unscoped role lands somewhere sensible instead of raising.
+    return None, None, None
 
 
 def _assert_facility_in_block(db: Session, facility_id: uuid.UUID, block_id: uuid.UUID) -> None:
@@ -382,6 +487,20 @@ def _assert_facility_in_block(db: Session, facility_id: uuid.UUID, block_id: uui
         # 404 for the same reason as everywhere else here: another region's
         # facilities are not a list this administrator gets to probe.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+
+
+def _assert_facility_in_district(
+    db: Session, facility_id: uuid.UUID, district_id: uuid.UUID
+) -> None:
+    resolved = db.scalar(select(Facility.district_id).where(Facility.id == facility_id))
+    if resolved != district_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+
+
+def _assert_district_in_block(db: Session, district_id: uuid.UUID, block_id: uuid.UUID) -> None:
+    resolved = db.scalar(select(District.regional_block_id).where(District.id == district_id))
+    if resolved != block_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
 
 
 def _assert_email_free(db: Session, email: str, *, exclude_id: uuid.UUID | None = None) -> None:
@@ -466,15 +585,29 @@ def _visible(db: Session, principal: Principal) -> Select[tuple[AppUser]]:
     if breadth == "facility":
         return query.where(AppUser.facility_id == boundary)
     if breadth == "block" and boundary is not None:
-        # Either the account names the block itself, or it sits at a facility
-        # inside it. Both are "in the block"; only the first says so directly.
+        # An account is "in the block" three ways: it names the block, it names
+        # a district of the block, or it sits at a facility inside one. Only the
+        # first says so directly, and leaving out either of the others would
+        # hide staff from the administrator responsible for them.
+        in_block_districts = select(District.id).where(District.regional_block_id == boundary)
         in_block_facilities = (
             select(Facility.id)
             .join(District, District.id == Facility.district_id)
             .where(District.regional_block_id == boundary)
         )
         return query.where(
-            (AppUser.regional_block_id == boundary) | AppUser.facility_id.in_(in_block_facilities)
+            (AppUser.regional_block_id == boundary)
+            | AppUser.district_id.in_(in_block_districts)
+            | AppUser.facility_id.in_(in_block_facilities)
+        )
+    if breadth == "district" and boundary is not None:
+        # The district's own accounts, and those of its laboratories. Notably
+        # not the regional or national accounts that can also act here:
+        # authority runs downward, and a district administrator listing its
+        # region's staff would be reading upward.
+        in_district_facilities = select(Facility.id).where(Facility.district_id == boundary)
+        return query.where(
+            (AppUser.district_id == boundary) | AppUser.facility_id.in_(in_district_facilities)
         )
     # No account authority at all, or a block-scoped administrator with no block
     # resolved. Nothing, rather than everything.
@@ -499,15 +632,16 @@ class RoleOption(BaseModel):
 
     A bare enum value is a poor thing to put in front of somebody deciding who
     gets national authority. The console renders the label and the description;
-    ``scope`` tells it which of the facility / block selectors to show, so the
-    form asks for a facility for a laboratory account and for nothing at all for
-    a superadmin.
+    ``scope`` tells it which of the facility, district and block selectors to
+    show, so the form asks for a facility for a laboratory account, a district
+    for a district administrator, and for nothing at all for a superadmin.
     """
 
     value: str
     label: str
     description: str
-    #: "facility", "block" or "optional" — what geography this role needs.
+    #: "facility", "district", "block" or "optional" — what geography this
+    #: role needs, and therefore which selector the console shows.
     scope: str
 
 
@@ -516,6 +650,7 @@ class UserScopeOptions(BaseModel):
 
     roles: list[RoleOption]
     facilities: list[ScopeOption]
+    districts: list[ScopeOption]
     blocks: list[ScopeOption]
     #: The caller's own role, so a console can explain why the list stops where
     #: it does rather than simply appearing short.
@@ -534,6 +669,13 @@ ROLE_LABELS: dict[Role, tuple[str, str]] = {
         "Overall authority within one regional block: enrols its facilities, "
         "reviews its uploads, and administers its accounts. Sees nothing "
         "outside its own region.",
+    ),
+    Role.DISTRICT_AMR_ADMINISTRATOR: (
+        "District AMR administrator",
+        "Runs one district: enrols its laboratories, reviews and retracts what "
+        "they submit, and administers their accounts. Sees nothing outside its "
+        "own district, and does not set the region's alerting, methodology, "
+        "dictionary or quality gating.",
     ),
     Role.DATA_STEWARD: (
         "Data steward",
@@ -569,6 +711,8 @@ def _role_option(role: Role) -> RoleOption:
         if role in UNSCOPED_ROLES
         else "facility"
         if role in FACILITY_SCOPED_ROLES
+        else "district"
+        if role in DISTRICT_SCOPED_ROLES
         else "block"
         if role in BLOCK_SCOPED_ROLES
         else "optional"
@@ -580,10 +724,12 @@ def _grantable_roles(principal: Principal) -> list[Role]:
     """Every role this caller could hand out, by the same rules ``_assert_may_grant``
     enforces. Offering one the API would refuse is how a console teaches its
     rules by refusal instead of by its own shape."""
-    if principal.has(Permission.MANAGE_USERS):
-        candidates = list(Role)
-    else:
+    if not principal.has(Permission.MANAGE_USERS):
         candidates = sorted(FACILITY_GRANTABLE_ROLES, key=lambda r: r.value)
+    elif principal.home_district_id is not None:
+        candidates = sorted(DISTRICT_GRANTABLE_ROLES, key=lambda r: r.value)
+    else:
+        candidates = list(Role)
     return [role for role in candidates if outranks_or_equals(principal.role, role)]
 
 
@@ -591,9 +737,14 @@ def _grantable_roles(principal: Principal) -> list[Role]:
 def scope_options(db: DbSession, principal: Principal = Depends(manages_users)) -> UserScopeOptions:
     system_wide = principal.has(Permission.MANAGE_USERS)
 
+    own_district = principal.home_district_id
+
     facility_query = select(Facility).order_by(Facility.name)
     if not system_wide:
         facility_query = facility_query.where(Facility.id == principal.facility_id)
+    elif own_district is not None:
+        # A district administrator picks from its own district's laboratories.
+        facility_query = facility_query.where(Facility.district_id == own_district)
     else:
         block_id = resolve_block_id(db, principal)
         if block_id is not None:
@@ -601,20 +752,32 @@ def scope_options(db: DbSession, principal: Principal = Depends(manages_users)) 
                 District.regional_block_id == block_id
             )
 
-    # A regional administrator sees only its own block here, for the same reason
-    # it sees only its own block's facilities: the selector is a list of things
-    # it may act on, not a directory of the country.
-    block_query = select(RegionalBlock).order_by(RegionalBlock.name)
+    # Each selector lists what this caller may act on, not a directory of the
+    # country: a regional administrator sees its own block's districts, and a
+    # district administrator sees one district — its own — so that appointing a
+    # successor is possible and appointing a neighbour's is not.
+    district_query = select(District).order_by(District.name)
     own_block = resolve_block_id(db, principal)
+    if own_district is not None:
+        district_query = district_query.where(District.id == own_district)
+    elif own_block is not None:
+        district_query = district_query.where(District.regional_block_id == own_block)
+
+    block_query = select(RegionalBlock).order_by(RegionalBlock.name)
     if own_block is not None:
         block_query = block_query.where(RegionalBlock.id == own_block)
 
     return UserScopeOptions(
         roles=[_role_option(role) for role in _grantable_roles(principal)],
         facilities=[ScopeOption(id=f.id, name=f.name) for f in db.scalars(facility_query)],
+        districts=(
+            [ScopeOption(id=d.id, name=d.name) for d in db.scalars(district_query)]
+            if system_wide
+            else []
+        ),
         blocks=(
             [ScopeOption(id=b.id, name=b.name) for b in db.scalars(block_query)]
-            if system_wide
+            if system_wide and own_district is None
             else []
         ),
         granting_as=principal.role.value,
@@ -636,8 +799,13 @@ def create_user(
         _assert_username_free(db, username)
 
     _assert_may_grant(principal, payload.role)
-    facility_id, block_id = _resolve_scope(
-        db, principal, payload.role, payload.facility_id, payload.regional_block_id
+    facility_id, district_id, block_id = _resolve_scope(
+        db,
+        principal,
+        payload.role,
+        payload.facility_id,
+        payload.regional_block_id,
+        payload.district_id,
     )
 
     user = AppUser(
@@ -647,6 +815,7 @@ def create_user(
         password_hash=hash_password(payload.password),
         role=payload.role,
         facility_id=facility_id,
+        district_id=district_id,
         regional_block_id=block_id,
         is_active=True,
         # Rule 4: whoever typed this password knows it.
@@ -745,17 +914,24 @@ def update_user(
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()
 
-    if payload.role is not None or "facility_id" in changes or "regional_block_id" in changes:
+    if (
+        payload.role is not None
+        or "facility_id" in changes
+        or "district_id" in changes
+        or "regional_block_id" in changes
+    ):
         role = payload.role or user.role
-        facility_id, block_id = _resolve_scope(
+        facility_id, district_id, block_id = _resolve_scope(
             db,
             principal,
             role,
             changes.get("facility_id", user.facility_id),
             changes.get("regional_block_id", user.regional_block_id),
+            changes.get("district_id", user.district_id),
         )
         user.role = role
         user.facility_id = facility_id
+        user.district_id = district_id
         user.regional_block_id = block_id
 
     if payload.is_active is not None:
@@ -809,6 +985,7 @@ class RoleChange(BaseModel):
 
     role: Role
     facility_id: uuid.UUID | None = None
+    district_id: uuid.UUID | None = None
     regional_block_id: uuid.UUID | None = None
     #: Why. Optional, recorded in the audit trail. A promotion to national
     #: authority with a sentence attached is a great deal easier to review a
@@ -864,10 +1041,11 @@ def change_role(
     before = {
         "role": user.role.value,
         "facility_id": str(user.facility_id) if user.facility_id else None,
+        "district_id": str(user.district_id) if user.district_id else None,
         "regional_block_id": str(user.regional_block_id) if user.regional_block_id else None,
     }
 
-    facility_id, block_id = _resolve_scope(
+    facility_id, district_id, block_id = _resolve_scope(
         db,
         principal,
         payload.role,
@@ -877,9 +1055,11 @@ def change_role(
             if payload.regional_block_id is not None
             else user.regional_block_id
         ),
+        payload.district_id if payload.district_id is not None else user.district_id,
     )
     user.role = payload.role
     user.facility_id = facility_id
+    user.district_id = district_id
     user.regional_block_id = block_id
 
     ip, agent = client_context(request)

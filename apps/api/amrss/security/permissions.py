@@ -82,10 +82,16 @@ class Permission(StrEnum):
 #: **The Auditor** reads the trail but holds no operational permission, so
 #: accountability stays independent of the administration it examines.
 #:
-#: **National authority is not regional authority.** The Superadmin holds every
-#: permission there is; the Regional AMR Administrator holds nearly as many but
-#: is confined by scope resolution to its own block, and lacks outright the
-#: three that are national by nature — creating a regional block, publishing the
+#: **Authority is a ladder, and each rung is bounded by the one above.** The
+#: Superadmin holds every permission there is; the Regional AMR Administrator
+#: holds nearly as many but is confined by scope resolution to its own block;
+#: the District AMR Administrator holds the operational subset of that and is
+#: confined to one district. Permissions alone never express the boundary — two
+#: of these three roles would read identically from this table — so the table
+#: says what may be done and ``amrss.security.scope`` says to what.
+#:
+#: The regional role lacks outright the three permissions that are national by
+#: nature — creating a regional block, publishing the
 #: programme's breakpoint table, and permitting a facility to depart from it.
 #: A regional role that could create blocks could hand itself a second region;
 #: one that could publish breakpoints would put a second definition of
@@ -155,6 +161,37 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             # GRANT_BREAKPOINT_OVERRIDE. All three are national.
         }
     ),
+    Role.DISTRICT_AMR_ADMINISTRATOR: frozenset(
+        {
+            # The district's own surveillance picture, across its laboratories.
+            # Scope resolution — not this table — is what stops it being the
+            # region's: see amrss.security.scope.visible_facility_ids.
+            Permission.VIEW_REGIONAL,
+            Permission.VIEW_CROSS_FACILITY,
+            Permission.VIEW_OWN_FACILITY,
+            # Running the district's submissions: reviewing what arrives,
+            # pulling back what should not have, and entering data itself where
+            # a laboratory cannot.
+            Permission.REVIEW_BATCH,
+            Permission.RETRACT_BATCH,
+            Permission.UPLOAD_SUBMIT,
+            Permission.QC_ATTEST,
+            Permission.REVIEW_MAPPING,
+            Permission.ACKNOWLEDGE_SIGNAL,
+            # Enrolling a laboratory into its own district, and administering
+            # the accounts of the district's facilities.
+            Permission.ENROLL_FACILITY,
+            Permission.MANAGE_USERS,
+            # Deliberately absent, and each for the same reason: they decide how
+            # the *block* behaves, so a district holding one would move figures
+            # belonging to districts beside it. MANAGE_BLOCK, CONFIGURE_ALERTS,
+            # MANAGE_METHODOLOGY, MANAGE_DICTIONARY, MANAGE_QC_GATING.
+            #
+            # Also absent: SYSTEM_ADMIN and PURGE_DATA, which are irreversible;
+            # READ_AUDIT, which belongs to the auditor alone so accountability
+            # stays independent; and the three national acts.
+        }
+    ),
     Role.CLINICIAN: frozenset({Permission.VIEW_REGIONAL}),
     Role.AUDITOR: frozenset({Permission.READ_AUDIT}),
     # The national authority: everything, without exception. Written as "every
@@ -178,8 +215,9 @@ ROLE_RANK: dict[Role, int] = {
     Role.LABORATORY_STAFF: 0,
     Role.DATA_STEWARD: 1,
     Role.FACILITY_ADMINISTRATOR: 2,
-    Role.REGIONAL_AMR_ADMINISTRATOR: 3,
-    Role.SUPERADMIN: 4,
+    Role.DISTRICT_AMR_ADMINISTRATOR: 3,
+    Role.REGIONAL_AMR_ADMINISTRATOR: 4,
+    Role.SUPERADMIN: 5,
 }
 
 

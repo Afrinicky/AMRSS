@@ -9,7 +9,7 @@ from amrss.models.base import Base, TimestampMixin, pg_enum, pk_column
 from amrss.models.enums import Role
 
 if TYPE_CHECKING:
-    from amrss.models.region import Facility
+    from amrss.models.region import District, Facility
 
 
 class AppUser(Base, TimestampMixin):
@@ -27,10 +27,17 @@ class AppUser(Base, TimestampMixin):
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     role: Mapped[Role] = mapped_column(pg_enum(Role, "user_role"), nullable=False)
 
-    #: Scope. A facility-scoped role carries facility_id; a regional role carries
-    #: regional_block_id; a system-wide role carries neither. Enforced in
-    #: amrss.security.rbac, not left to callers.
+    #: Scope. A facility-scoped role carries facility_id; a district role
+    #: carries district_id; a regional role carries regional_block_id; a
+    #: national role carries none of them. Enforced in amrss.security.rbac and
+    #: amrss.security.scope, not left to callers.
+    #:
+    #: Only one is ever the *boundary*, and which one is decided by the role
+    #: rather than by which columns happen to be filled — a national account may
+    #: carry a facility because that is where its holder sits. See
+    #: ``Principal.home_facility_id`` and ``Principal.home_district_id``.
     facility_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("facility.id"), index=True)
+    district_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("district.id"), index=True)
     regional_block_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("regional_block.id"), index=True
     )
@@ -46,6 +53,7 @@ class AppUser(Base, TimestampMixin):
     #: attributable — which is the whole basis of the audit trail.
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
-    #: Read-only convenience for naming a user's facility in the console.
-    #: Lazy by default: most queries touching users never need it.
+    #: Read-only convenience for naming a user's facility or district in the
+    #: console. Lazy by default: most queries touching users never need either.
     facility: Mapped["Facility | None"] = relationship(viewonly=True)
+    district: Mapped["District | None"] = relationship(viewonly=True)

@@ -15,17 +15,30 @@ from amrss.api.routers import users as user_admin
 from amrss.models import AppUser
 from amrss.models.enums import Role
 from amrss.security.permissions import Permission, permissions_for
-from amrss.security.scope import Principal
+from amrss.security.scope import Principal, resolve_block_id, visible_facility_ids
 
 FACILITY_A = uuid.UUID("00000000-0000-0000-0000-0000000000c1")
 FACILITY_B = uuid.UUID("00000000-0000-0000-0000-0000000000c2")
+DISTRICT = uuid.UUID("00000000-0000-0000-0000-0000000000d1")
+OTHER_DISTRICT = uuid.UUID("00000000-0000-0000-0000-0000000000d2")
+SAME_BLOCK_DISTRICT = uuid.UUID("00000000-0000-0000-0000-0000000000d3")
 BLOCK = uuid.UUID("00000000-0000-0000-0000-0000000000f0")
 OTHER_BLOCK = uuid.UUID("00000000-0000-0000-0000-0000000000f1")
 
-#: Which block each facility sits in, for the stub session below. FACILITY_A is
-#: in BLOCK and FACILITY_B is not, so "another facility" and "another region"
-#: are the same pair of fixtures throughout.
+#: One geography, used throughout, so that "another facility", "another
+#: district" and "another region" are the same pair of fixtures everywhere.
+#: FACILITY_A sits in DISTRICT, which sits in BLOCK; FACILITY_B sits in
+#: OTHER_DISTRICT, which sits in OTHER_BLOCK. SAME_BLOCK_DISTRICT holds no
+#: facility and exists to separate "outside my district" from "outside my
+#: region" — the two cases a district administrator must be refused for
+#: different reasons.
 FACILITY_BLOCKS = {FACILITY_A: BLOCK, FACILITY_B: OTHER_BLOCK}
+FACILITY_DISTRICTS = {FACILITY_A: DISTRICT, FACILITY_B: OTHER_DISTRICT}
+DISTRICT_BLOCKS = {
+    DISTRICT: BLOCK,
+    SAME_BLOCK_DISTRICT: BLOCK,
+    OTHER_DISTRICT: OTHER_BLOCK,
+}
 
 
 class FakeDb:
@@ -43,20 +56,57 @@ class FakeDb:
         self.remaining = remaining
 
     def scalar(self, statement):
-        # _assert_not_last_user_admin counts accounts; everything else asks for
-        # a facility's block, with the facility id bound as a parameter.
-        if "count(" in str(statement):
+        # _assert_not_last_user_admin counts accounts; every other query here
+        # walks one step up the geography, with the id of the row below bound
+        # as a parameter. Which step is decided by the column being selected,
+        # not by the parameter — a facility id and a district id are both just
+        # a UUID, and reading "which block?" as "which district?" is exactly
+        # the confusion these tests exist to catch.
+        # Only the selected columns, never the FROM or the join condition: the
+        # query that reads a facility's block joins *through* district_id, so
+        # matching on the whole statement would read it as a district lookup.
+        text = str(statement).split(" \nFROM ")[0]
+        if "count(" in text:
             return self.remaining
+        if "facility.district_id" in text:
+            table = FACILITY_DISTRICTS
+        elif "district.regional_block_id" in text:
+            # Either from a district directly or from a facility through the
+            # join. The two key spaces are disjoint, so one merged table
+            # answers both without inspecting the FROM clause.
+            table = {**DISTRICT_BLOCKS, **self.facility_blocks}
+        else:
+            return None
         for value in statement.compile().params.values():
-            if value in self.facility_blocks:
-                return self.facility_blocks[value]
+            if value in table:
+                return table[value]
         return None
+
+    def scalars(self, statement):
+        """``visible_facility_ids`` asks for a district's facilities."""
+        wanted = [
+            value for value in statement.compile().params.values() if value in DISTRICT_BLOCKS
+        ]
+        found = [
+            facility for facility, district in FACILITY_DISTRICTS.items() if district in wanted
+        ]
+        return _Scalars(found)
 
     def get(self, _model, identifier=None):
         return object()
 
 
-def principal(role: Role, *, facility_id=None, block_id=None, user_id=None) -> Principal:
+class _Scalars:
+    def __init__(self, rows) -> None:
+        self.rows = rows
+
+    def all(self):
+        return self.rows
+
+
+def principal(
+    role: Role, *, facility_id=None, block_id=None, district_id=None, user_id=None
+) -> Principal:
     return Principal(
         user_id=user_id or uuid.uuid4(),
         email="admin@example.test",
@@ -64,10 +114,13 @@ def principal(role: Role, *, facility_id=None, block_id=None, user_id=None) -> P
         role=role,
         facility_id=facility_id,
         regional_block_id=block_id,
+        district_id=district_id,
     )
 
 
-def account(role: Role, *, facility_id=None, block_id=None, user_id=None) -> AppUser:
+def account(
+    role: Role, *, facility_id=None, block_id=None, district_id=None, user_id=None
+) -> AppUser:
     user = AppUser(
         email="user@example.test",
         full_name="Test User",
@@ -75,6 +128,7 @@ def account(role: Role, *, facility_id=None, block_id=None, user_id=None) -> App
         role=role,
         facility_id=facility_id,
         regional_block_id=block_id,
+        district_id=district_id,
         is_active=True,
     )
     user.id = user_id or uuid.uuid4()
@@ -85,23 +139,25 @@ def account(role: Role, *, facility_id=None, block_id=None, user_id=None) -> App
 #: absorbed the former system administrator, so these tests exercise it in that
 #: role.
 REGIONAL_ADMIN = Role.REGIONAL_AMR_ADMINISTRATOR
+DISTRICT_ADMIN = Role.DISTRICT_AMR_ADMINISTRATOR
 FACILITY_ADMIN = Role.FACILITY_ADMINISTRATOR
 SUPERADMIN = Role.SUPERADMIN
 
 
 class TestWhoMayAdministerAccounts:
-    def test_only_two_roles_can_reach_this_router(self):
+    def test_only_the_administrator_roles_can_reach_this_router(self):
         """Widening this is how account creation quietly leaks into a role that
-        should not hand out logins. Three roles manage accounts and no others:
-        the national authority, the regional one, and a facility administrator.
-        What separates them is reach, not this permission — see
-        ``TestAuthorityIsBoundedByRegion``."""
+        should not hand out logins. Four roles manage accounts and no others:
+        the national authority, the regional one, the district one, and a
+        facility administrator. What separates them is reach, not this
+        permission — see ``TestAuthorityIsBoundedByRegion`` and
+        ``TestAuthorityIsBoundedByDistrict``."""
         able = {
             role
             for role in Role
             if any(p in permissions_for(role) for p in user_admin.USER_ADMIN_PERMISSIONS)
         }
-        assert able == {SUPERADMIN, REGIONAL_ADMIN, FACILITY_ADMIN}
+        assert able == {SUPERADMIN, REGIONAL_ADMIN, DISTRICT_ADMIN, FACILITY_ADMIN}
 
     def test_the_regional_administrator_may_manage_accounts(self):
         """The merged authority manages every account; the guard lets it in."""
@@ -250,6 +306,160 @@ class TestAuthorityIsBoundedByRegion:
         )
 
 
+class TestAuthorityIsBoundedByDistrict:
+    """The rung below the region. A district administrator holds MANAGE_USERS
+    just as a regional one does — the permission map cannot tell them apart —
+    so every one of these tests is a test of scope, not of permissions."""
+
+    def test_it_reaches_an_account_at_its_own_district(self):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        successor = account(DISTRICT_ADMIN, district_id=DISTRICT)
+        assert user_admin._may_manage(FakeDb(), admin, successor)
+
+    def test_it_reaches_a_facility_account_inside_its_district(self):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        staff = account(Role.LABORATORY_STAFF, facility_id=FACILITY_A)
+        assert user_admin._may_manage(FakeDb(), admin, staff)
+
+    def test_it_does_not_reach_a_facility_outside_its_district(self):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        elsewhere = account(Role.LABORATORY_STAFF, facility_id=FACILITY_B)
+        assert not user_admin._may_manage(FakeDb(), admin, elsewhere)
+
+    def test_it_does_not_reach_another_district(self):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        elsewhere = account(DISTRICT_ADMIN, district_id=OTHER_DISTRICT)
+        assert not user_admin._may_manage(FakeDb(), admin, elsewhere)
+
+    def test_it_does_not_reach_its_own_regions_administrator(self):
+        """Authority runs downward only. The regional administrator above it
+        sits in the same block, and a district administrator that could edit it
+        would be able to promote itself by way of that account."""
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        above = account(REGIONAL_ADMIN, block_id=BLOCK)
+        assert not user_admin._may_manage(FakeDb(), admin, above)
+
+    def test_it_does_not_reach_a_national_account(self):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        assert not user_admin._may_manage(FakeDb(), admin, account(SUPERADMIN))
+
+    def test_a_regional_administrator_reaches_a_district_account_in_its_block(self):
+        """The reciprocal of the rule above, and the reason ``_block_of`` reads
+        through ``district_id``: a district-scoped account carries no block of
+        its own, so reading only ``regional_block_id`` would put every district
+        administrator outside its own region's reach."""
+        admin = principal(REGIONAL_ADMIN, block_id=BLOCK)
+        below = account(DISTRICT_ADMIN, district_id=DISTRICT)
+        assert user_admin._may_manage(FakeDb(), admin, below)
+
+    def test_a_regional_administrator_does_not_reach_another_blocks_district(self):
+        admin = principal(REGIONAL_ADMIN, block_id=BLOCK)
+        elsewhere = account(DISTRICT_ADMIN, district_id=OTHER_DISTRICT)
+        assert not user_admin._may_manage(FakeDb(), admin, elsewhere)
+
+    def test_it_may_appoint_its_own_successor_and_facility_roles(self):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        for role in (DISTRICT_ADMIN, Role.LABORATORY_STAFF, FACILITY_ADMIN):
+            user_admin._assert_may_grant(admin, role)
+
+    @pytest.mark.parametrize("role", [REGIONAL_ADMIN, SUPERADMIN])
+    def test_it_may_not_appoint_anything_above_itself(self, role):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        with pytest.raises(HTTPException) as caught:
+            user_admin._assert_may_grant(admin, role)
+        assert caught.value.status_code == 403
+
+    def test_its_accounts_land_in_its_own_district(self):
+        """Whatever the request said, for the same reason a facility
+        administrator's users land at their own facility."""
+        _, district, block = user_admin._resolve_scope(
+            FakeDb(),
+            principal(DISTRICT_ADMIN, district_id=DISTRICT),
+            DISTRICT_ADMIN,
+            None,
+            OTHER_BLOCK,
+            OTHER_DISTRICT,
+        )
+        assert district == DISTRICT
+        assert block is None
+
+    def test_a_district_account_carries_no_facility(self):
+        """A district administrator is bounded by its district alone. Were a
+        facility recorded as well, ``visible_facility_ids`` would narrow it to
+        that one laboratory, so the API never writes both."""
+        facility, district, block = user_admin._resolve_scope(
+            FakeDb(),
+            principal(SUPERADMIN),
+            DISTRICT_ADMIN,
+            FACILITY_A,
+            BLOCK,
+            DISTRICT,
+        )
+        assert (facility, district, block) == (None, DISTRICT, None)
+
+    def test_it_may_not_place_an_account_at_a_facility_outside_its_district(self):
+        with pytest.raises(HTTPException) as caught:
+            user_admin._resolve_scope(
+                FakeDb(),
+                principal(DISTRICT_ADMIN, district_id=DISTRICT),
+                Role.LABORATORY_STAFF,
+                FACILITY_B,
+                None,
+                None,
+            )
+        # 404, not 403: whether a facility exists in the next district is not a
+        # question this administrator gets to have answered.
+        assert caught.value.status_code == 404
+
+    def test_it_may_not_create_an_account_above_its_district(self):
+        with pytest.raises(HTTPException) as caught:
+            user_admin._resolve_scope(
+                FakeDb(),
+                principal(DISTRICT_ADMIN, district_id=DISTRICT),
+                REGIONAL_ADMIN,
+                None,
+                BLOCK,
+                None,
+            )
+        assert caught.value.status_code == 403
+
+
+class TestDistrictDataScope:
+    """The same boundary on the reading side. ``_may_manage`` guards accounts;
+    these guard the figures."""
+
+    def test_its_block_is_read_from_its_district(self):
+        """Not from the account. A district reassigned to another block has to
+        carry its administrator with it, or the administrator keeps reading the
+        region it left."""
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        assert resolve_block_id(FakeDb(), admin) == BLOCK
+
+    def test_it_sees_the_facilities_of_its_own_district_and_no_others(self):
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        assert visible_facility_ids(FakeDb(), admin) == [FACILITY_A]
+
+    def test_the_list_is_explicit_rather_than_unrestricted(self):
+        """``None`` means "every facility in the resolved block", and the block
+        is wider than the district. Returning it here — which the permission
+        map alone would invite, since a district administrator holds
+        VIEW_REGIONAL — hands over the whole region."""
+        admin = principal(DISTRICT_ADMIN, district_id=DISTRICT)
+        assert visible_facility_ids(FakeDb(), admin) is not None
+
+    def test_a_regional_administrator_is_still_unrestricted_within_its_block(self):
+        admin = principal(REGIONAL_ADMIN, block_id=BLOCK)
+        assert visible_facility_ids(FakeDb(), admin) is None
+
+    def test_a_district_is_not_read_from_an_account_of_another_role(self):
+        """The column exists on every row. Only the one role it bounds reads
+        it, or the boundary becomes a coincidence of which fields were filled
+        in rather than a rule."""
+        steward = principal(Role.DATA_STEWARD, block_id=BLOCK, district_id=DISTRICT)
+        assert steward.home_district_id is None
+        assert visible_facility_ids(FakeDb(), steward) is None
+
+
 class TestScopeMatchesRole:
     def test_a_facility_role_needs_a_facility(self):
         with pytest.raises(HTTPException) as caught:
@@ -263,18 +473,26 @@ class TestScopeMatchesRole:
             user_admin._resolve_scope(FakeDb(), principal(SUPERADMIN), Role.CLINICIAN, None, None)
         assert caught.value.status_code == 422
 
+    def test_a_district_role_needs_a_district(self):
+        with pytest.raises(HTTPException) as caught:
+            user_admin._resolve_scope(
+                FakeDb(), principal(SUPERADMIN), DISTRICT_ADMIN, None, None, None
+            )
+        assert caught.value.status_code == 422
+
     def test_the_national_role_needs_neither(self):
         """The point of the role. A national programme office is not a
         laboratory and does not sit in one region, and requiring it to name one
         would put national authority inside a single block's data."""
-        facility, block = user_admin._resolve_scope(
+        facility, district, block = user_admin._resolve_scope(
             FakeDb(), principal(SUPERADMIN), SUPERADMIN, None, None
         )
         assert facility is None
+        assert district is None
         assert block is None
 
     def test_the_national_role_may_still_record_a_home(self):
-        facility, block = user_admin._resolve_scope(
+        facility, _district, block = user_admin._resolve_scope(
             FakeDb(), principal(SUPERADMIN), SUPERADMIN, FACILITY_A, BLOCK
         )
         assert facility == FACILITY_A
@@ -283,7 +501,7 @@ class TestScopeMatchesRole:
     def test_a_regional_administrators_users_land_in_its_own_block(self):
         """Whatever the request said, for the same reason a facility
         administrator's users land at their own facility."""
-        _, block = user_admin._resolve_scope(
+        _, _district, block = user_admin._resolve_scope(
             FakeDb(),
             principal(REGIONAL_ADMIN, block_id=BLOCK),
             Role.DATA_STEWARD,
@@ -300,7 +518,7 @@ class TestScopeMatchesRole:
             def get(self, *_args):
                 return object()
 
-        facility, block = user_admin._resolve_scope(
+        facility, district, block = user_admin._resolve_scope(
             _Db(),
             principal(FACILITY_ADMIN, facility_id=FACILITY_A),
             Role.LABORATORY_STAFF,
@@ -308,6 +526,7 @@ class TestScopeMatchesRole:
             None,
         )
         assert facility == FACILITY_A
+        assert district is None
         assert block is None
 
 

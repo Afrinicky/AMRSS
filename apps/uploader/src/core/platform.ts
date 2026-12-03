@@ -36,6 +36,8 @@ export interface PlatformUser {
   role: string;
   facilityId: string | null;
   facilityName: string | null;
+  districtId: string | null;
+  districtName: string | null;
   regionalBlockId: string | null;
   isActive: boolean;
   isLocked: boolean;
@@ -52,8 +54,8 @@ export interface RoleOption {
   value: string;
   label: string;
   description: string;
-  /** "facility", "block" or "optional" — which selector the form should show. */
-  scope: "facility" | "block" | "optional";
+  /** Which selector the form should show; "optional" means none is required. */
+  scope: "facility" | "district" | "block" | "optional";
 }
 
 export interface ScopeOption {
@@ -64,6 +66,7 @@ export interface ScopeOption {
 export interface UserOptions {
   roles: RoleOption[];
   facilities: ScopeOption[];
+  districts: ScopeOption[];
   blocks: ScopeOption[];
   /** The caller's own role, so a console can say why the list stops where it
    * does rather than simply appearing short. */
@@ -219,6 +222,7 @@ export class PlatformClient {
       data: {
         roles: camelAll<RoleOption>(body.roles),
         facilities: camelAll<ScopeOption>(body.facilities),
+        districts: camelAll<ScopeOption>(body.districts),
         blocks: camelAll<ScopeOption>(body.blocks),
         grantingAs: String(body.granting_as ?? ""),
       },
@@ -232,6 +236,7 @@ export class PlatformClient {
     role: string;
     password: string;
     facilityId?: string | null;
+    districtId?: string | null;
     regionalBlockId?: string | null;
   }): Promise<PlatformResult<unknown>> {
     return this.send("POST", "/admin/users", {
@@ -241,6 +246,7 @@ export class PlatformClient {
       role: input.role,
       password: input.password,
       facility_id: input.facilityId || null,
+      district_id: input.districtId || null,
       regional_block_id: input.regionalBlockId || null,
     });
   }
@@ -275,6 +281,7 @@ export class PlatformClient {
     input: {
       role: string;
       facilityId?: string | null;
+      districtId?: string | null;
       regionalBlockId?: string | null;
       reason?: string;
     },
@@ -282,6 +289,7 @@ export class PlatformClient {
     return this.send("POST", `/admin/users/${userId}/role`, {
       role: input.role,
       facility_id: input.facilityId || null,
+      district_id: input.districtId || null,
       regional_block_id: input.regionalBlockId || null,
       reason: input.reason ?? "",
     });

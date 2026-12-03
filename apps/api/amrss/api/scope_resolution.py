@@ -22,7 +22,7 @@ from amrss.analytics.query import SurveillanceFilter
 from amrss.models import District, Facility, RegionalBlock
 from amrss.models.enums import CareSetting, OrganismKingdom
 from amrss.security.permissions import Permission
-from amrss.security.scope import Principal, resolve_block_id
+from amrss.security.scope import Principal, district_in_scope, facility_in_scope, resolve_block_id
 
 #: No default period. A surveillance record is cumulative: it spans months and
 #: years, and every figure defaults to the whole of it. A rolling default window
@@ -148,6 +148,23 @@ def resolve(
             detail="Requires permission: surveillance:view_cross_facility",
         )
 
+    # A district administrator is pinned to its district exactly as a laboratory
+    # account is pinned to its facility, and for the same reason: without this,
+    # omitting ``district_id`` would widen the answer to the whole block, so the
+    # default view would be the one thing the role must not see.
+    home_district = principal.home_district_id
+    if home_district is not None:
+        if district_id is not None and district_id != home_district:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Not found",
+            )
+        district_id = home_district
+        if facility_id is not None and not facility_in_scope(db, principal, facility_id):
+            # 404 rather than 403: confirming a facility exists in a district
+            # beside yours is itself a disclosure.
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
     if facility_id is not None:
         _assert_in_block(db, block_id, facility_id=facility_id)
         level = AggregationLevel.FACILITY
@@ -221,3 +238,51 @@ def _assert_in_block(
         # Deliberately 404, not 403: confirming that an identifier exists in
         # another block is itself a disclosure.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Not found: {target}")
+
+
+def assert_facility_in_scope(db: Session, principal: Principal, facility_id: uuid.UUID) -> None:
+    """Refuse an act aimed at a facility outside the caller's scope.
+
+    A permission says what kind of thing an administrator may do; it says
+    nothing about where. ``ENROLL_FACILITY`` and ``REVIEW_BATCH`` are held by a
+    regional administrator and by a district one alike, and without this every
+    endpoint that loads a facility by the identifier in its path would act on
+    any facility in the country for either of them.
+
+    404 rather than 403, as everywhere in this layer: confirming that a facility
+    exists in a region or a district beside yours is itself a disclosure.
+    """
+    if not facility_in_scope(db, principal, facility_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown facility")
+
+
+def assert_district_in_scope(db: Session, principal: Principal, district_id: uuid.UUID) -> None:
+    """The same rule one level up: a district the caller may act in.
+
+    Two boundaries, checked in order — a district administrator's own district,
+    then the block, which bounds everyone who is not national.
+    """
+    if not district_in_scope(db, principal, district_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
+    block_id = resolve_block_id(db, principal)
+    if block_id is None:
+        return
+    owner = db.scalar(select(District.regional_block_id).where(District.id == district_id))
+    if owner != block_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
+
+
+def assert_block_in_scope(db: Session, principal: Principal, regional_block_id: uuid.UUID) -> None:
+    """Refuse an act aimed at somebody else's region.
+
+    ``resolve_block_id`` returning ``None`` means national authority, which is
+    unbounded. Anything else is a boundary, and reaching past it is refused with
+    404 rather than 403: confirming that a block exists is itself a disclosure
+    to an administrator who has no business in it.
+    """
+    scope = resolve_block_id(db, principal)
+    if scope is not None and scope != regional_block_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Unknown regional block",
+        )

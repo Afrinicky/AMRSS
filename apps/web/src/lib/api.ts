@@ -716,6 +716,8 @@ export interface AdminUser {
   role: string;
   facility_id: string | null;
   facility_name: string | null;
+  district_id: string | null;
+  district_name: string | null;
   regional_block_id: string | null;
   is_active: boolean;
   last_login_at: string | null;
@@ -737,13 +739,14 @@ export interface RoleOption {
   value: string;
   label: string;
   description: string;
-  /** "facility", "block" or "optional" — which scope selector the form needs. */
-  scope: "facility" | "block" | "optional";
+  /** Which scope selector the form needs: "optional" means none is required. */
+  scope: "facility" | "district" | "block" | "optional";
 }
 
 export interface UserScopeOptions {
   roles: RoleOption[];
   facilities: Array<{ id: string; name: string }>;
+  districts: Array<{ id: string; name: string }>;
   blocks: Array<{ id: string; name: string }>;
   /** The caller's own role, so the page can say why the list stops where it
    * does rather than simply appearing short. */
@@ -757,6 +760,7 @@ export interface UserCreate {
   role: string;
   password: string;
   facility_id?: string | null;
+  district_id?: string | null;
   regional_block_id?: string | null;
 }
 
@@ -767,6 +771,7 @@ export interface UserUpdate {
   full_name?: string;
   role?: string;
   facility_id?: string | null;
+  district_id?: string | null;
   regional_block_id?: string | null;
   is_active?: boolean;
 }

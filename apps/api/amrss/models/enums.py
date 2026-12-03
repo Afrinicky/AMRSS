@@ -163,6 +163,13 @@ class Role(StrEnum):
       authority *within its own block* and nowhere else: it enrols the block's
       facilities, administers the block's accounts, and cannot see or touch
       another region. It previously created blocks; that is now national.
+    - ``district_amr_administrator`` is **district**. The same relationship to a
+      region that a region has to the country: it runs the laboratories of one
+      district, reviews what they submit, and administers their accounts. It
+      cannot see a neighbouring district, and the things that define how the
+      *block* operates — its alerting, its methodology, its dictionary, its
+      quality gating — stay with the region, because a district changing them
+      would change figures outside itself.
     - everything below is facility- or function-scoped as before.
 
     The old ``system_administrator`` value is retained in the database enum for
@@ -173,6 +180,7 @@ class Role(StrEnum):
     LABORATORY_STAFF = "laboratory_staff"
     FACILITY_ADMINISTRATOR = "facility_administrator"
     DATA_STEWARD = "data_steward"
+    DISTRICT_AMR_ADMINISTRATOR = "district_amr_administrator"
     REGIONAL_AMR_ADMINISTRATOR = "regional_amr_administrator"
     #: The national authority. Deliberately last in declaration order but first
     #: in precedence — see ``amrss.security.permissions.ROLE_RANK``.

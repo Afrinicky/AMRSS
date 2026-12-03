@@ -53,6 +53,10 @@ class ProfileResponse(BaseModel):
     full_name: str
     role: Role
     facility_id: str | None
+    #: The district this account is bounded to, which only a district
+    #: administrator has. Sent so a console can say which district it is
+    #: looking at without a second request.
+    district_id: str | None = None
     regional_block_id: str | None
     permissions: list[str]
     #: True while the account is using a password an administrator set. The
@@ -347,6 +351,7 @@ def me(principal: CurrentPrincipal, db: DbSession) -> ProfileResponse:
         full_name=principal.full_name,
         role=principal.role,
         facility_id=str(principal.facility_id) if principal.facility_id else None,
+        district_id=str(principal.district_id) if principal.district_id else None,
         regional_block_id=(
             str(principal.regional_block_id) if principal.regional_block_id else None
         ),

@@ -40,6 +40,7 @@ interprets against. Regions, districts and laboratories follow from
 |---|---|
 | `superadmin` | Everything, nationally. The only role that creates a regional block, publishes the national breakpoint table, or permits a facility to depart from it. Need belong to no facility or region. |
 | `regional_amr_administrator` | Everything within its own block: its facilities, its accounts, its uploads, its methodology. Nothing outside it. |
+| `district_amr_administrator` | One district of that block: its laboratories' uploads and accounts. It does not set the region's alerting, methodology, dictionary or quality gating — a district changing those would move the figures of the districts beside it. |
 | `data_steward` | Batch review and dictionary stewardship across the block. |
 | `facility_administrator` | One laboratory's accounts, and its local breakpoints where an override has been granted. |
 | `laboratory_staff` | Uploads and QC attestations for one laboratory. |
@@ -51,6 +52,14 @@ accounts inside its own scope, and may grant no role above its own. So a
 regional administrator can appoint its own successor and cannot appoint a
 superadmin — for a colleague or, since nobody may edit their own role, for
 itself.
+
+Those are two different rules, and both are needed. The first is *scope* and the
+second is *permission*: a district and a regional administrator read almost
+identically from the permission table and differ entirely in reach, so the
+boundary is enforced against the database on every request rather than looked up
+in a role. **ADR-0006** sets out the four tiers and why. Reaching past one gives
+404 rather than 403 throughout: that a facility exists in the next district is
+itself a disclosure.
 
 ---
 

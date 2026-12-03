@@ -4,7 +4,8 @@
     python -m amrss.cli bootstrap
     python -m amrss.cli gen-secret [--bytes 64]
     python -m amrss.cli create-block <code> <name> <governing-body> [--district NAME ...]
-    python -m amrss.cli create-user <email> <full-name> <role> [--block CODE] [--facility CODE]
+    python -m amrss.cli create-user <email> <full-name> <role>
+        [--block CODE] [--district NAME] [--facility CODE]
     python -m amrss.cli list-users
     python -m amrss.cli reset-password <email-or-username> [--require-change]
     python -m amrss.cli import-breakpoints <version> <source-edition> <file.csv>
@@ -31,7 +32,11 @@ import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover - import cost, not behaviour
+    import uuid
+
     from sqlalchemy.orm import Session
+
+    from amrss.models import AppUser
 
 MIN_PASSWORD_LENGTH = 12
 
@@ -156,27 +161,35 @@ def _cmd_create_block(args: argparse.Namespace) -> int:
     return 0
 
 
-def _resolve_scope(db: Session, args: argparse.Namespace) -> tuple[object, object] | None:
-    """Find the block or facility a user is scoped to.
+def _resolve_scope(db: Session, args: argparse.Namespace) -> tuple[object, object, object] | None:
+    """Find the block, district or facility a user is scoped to.
 
     Returns None on a failure that has already been reported.
     """
     from sqlalchemy import select
 
-    from amrss.models import Facility, RegionalBlock
+    from amrss.models import District, Facility, RegionalBlock
 
-    block = facility = None
+    block = district = facility = None
     if args.block:
         block = db.scalar(select(RegionalBlock).where(RegionalBlock.code == args.block))
         if block is None:
             print(f"No regional block with code {args.block!r}.", file=sys.stderr)
+            return None
+    if getattr(args, "district", None):
+        query = select(District).where(District.name == args.district)
+        if block is not None:
+            query = query.where(District.regional_block_id == block.id)
+        district = db.scalar(query)
+        if district is None:
+            print(f"No district named {args.district!r}.", file=sys.stderr)
             return None
     if args.facility:
         facility = db.scalar(select(Facility).where(Facility.code == args.facility))
         if facility is None:
             print(f"No facility with code {args.facility!r}.", file=sys.stderr)
             return None
-    return block, facility
+    return block, district, facility
 
 
 def _read_password() -> str | None:
@@ -224,6 +237,16 @@ def _cmd_create_user(args: argparse.Namespace) -> int:
         print(f"Role {role.value} is facility-scoped: pass --facility CODE.", file=sys.stderr)
         return 1
 
+    # Same rule one level up: a district administrator with no district is a
+    # regional administrator nobody approved.
+    if role is Role.DISTRICT_AMR_ADMINISTRATOR and not getattr(args, "district", None):
+        print(
+            f"Role {role.value} is scoped to a district: pass --district NAME "
+            "(and --block CODE if two regions share a district name).",
+            file=sys.stderr,
+        )
+        return 1
+
     # The national authority is the one role that needs no geography at all. It
     # may still be given one, and that is recorded as where the person sits
     # rather than as a limit on what they may reach.
@@ -244,7 +267,7 @@ def _cmd_create_user(args: argparse.Namespace) -> int:
         scope = _resolve_scope(db, args)
         if scope is None:
             return 1
-        block, facility = scope
+        block, district, facility = scope
 
         password = _read_password()
         if password is None:
@@ -256,6 +279,7 @@ def _cmd_create_user(args: argparse.Namespace) -> int:
             password_hash=hash_password(password),
             role=role,
             facility_id=getattr(facility, "id", None),
+            district_id=getattr(district, "id", None),
             regional_block_id=getattr(block, "id", None),
             is_active=True,
         )
@@ -277,14 +301,40 @@ def _cmd_create_user(args: argparse.Namespace) -> int:
     return 0
 
 
+def _scope_label(
+    user: AppUser,
+    facilities: dict[uuid.UUID, str],
+    districts: dict[uuid.UUID, str],
+    blocks: dict[uuid.UUID, str],
+) -> str:
+    """How far one account reaches, in one column.
+
+    A role on its own does not say: two district administrators differ only in
+    this, and a district administrator with no district reaches nothing at all.
+    Narrowest first, because that is the one that bounds the account.
+    """
+    from amrss.models.enums import Role
+
+    if user.facility_id is not None and user.facility_id in facilities:
+        return facilities[user.facility_id]
+    if user.district_id is not None and user.district_id in districts:
+        return districts[user.district_id]
+    if user.regional_block_id is not None and user.regional_block_id in blocks:
+        return blocks[user.regional_block_id]
+    return "national" if user.role is Role.SUPERADMIN else "unscoped"
+
+
 def _cmd_list_users(_: argparse.Namespace) -> int:
     from sqlalchemy import select
 
     from amrss.db import SessionLocal
-    from amrss.models import AppUser
+    from amrss.models import AppUser, District, Facility, RegionalBlock
 
     with SessionLocal() as db:
         users = list(db.scalars(select(AppUser).order_by(AppUser.email)))
+        facilities = {f.id: f.code for f in db.scalars(select(Facility))}
+        districts = {d.id: d.name for d in db.scalars(select(District))}
+        blocks = {b.id: b.code for b in db.scalars(select(RegionalBlock))}
 
     if not users:
         print("No users exist. Nobody can sign in to this deployment.")
@@ -292,7 +342,11 @@ def _cmd_list_users(_: argparse.Namespace) -> int:
 
     for user in users:
         state = "active" if user.is_active else "INACTIVE"
-        print(f"{user.email:40} {user.role.value:28} {state}")
+        # The scope, because a role on its own does not say how far an account
+        # reaches: two district administrators differ only in this column, and a
+        # district administrator with none reaches nothing at all.
+        scope = _scope_label(user, facilities, districts, blocks)
+        print(f"{user.email:40} {user.role.value:28} {scope:16} {state}")
     print(f"\n{len(users)} user(s).")
     return 0
 
@@ -477,6 +531,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("full_name")
     p.add_argument("role", help=", ".join(r for r in _role_names()))
     p.add_argument("--block", help="regional block code, for regionally scoped roles")
+    p.add_argument("--district", help="district name, for the district administrator")
     p.add_argument("--facility", help="facility code, for facility-scoped roles")
     p.set_defaults(func=_cmd_create_user)
 
