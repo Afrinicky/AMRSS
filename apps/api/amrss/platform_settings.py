@@ -43,6 +43,12 @@ RESISTANCE_BANDS = "map.resistance_bands"
 #: Which screening-level phenotypes make a facility's pin an alert colour
 #: regardless of its overall percentage.
 #:
+#: Read together with the watch list, never alone: an alert is one of these
+#: phenotypes *in an organism the programme watches*. Either half on its own
+#: fires on most of the country — the watch list holds Escherichia coli, and
+#: the phenotypes fire on organisms a programme may have decided not to
+#: follow — and a map where every pin is red is a map of nothing.
+#:
 #: One carbapenem-resistant Enterobacterales isolate is a public health event.
 #: Averaged into a facility's overall resistance proportion it disappears —
 #: one isolate in four hundred moves the percentage by a quarter of a point —
@@ -85,8 +91,8 @@ REGISTRY: dict[str, Setting] = {
         key=ALERT_PHENOTYPES,
         label="Alert phenotypes",
         description=(
-            "Screening-level phenotypes that colour a facility red on their own, "
-            "however few isolates carry them."
+            "Screening-level phenotypes that colour a facility red when reported "
+            "in a watched organism, however few isolates carry them."
         ),
         default={
             # Sorted, because `validate` sorts: a default that is not already

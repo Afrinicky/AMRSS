@@ -330,8 +330,8 @@ function WatchListPanel({
       <div className="border-b border-line px-4 py-3">
         <h2 className="text-sm font-medium text-ink">Organisms of public health importance</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          A facility reporting one of these is drawn in its alert colour whatever its overall
-          proportion. The same list drives below-threshold alerting.
+          A facility reporting one of these with an alert phenotype is drawn red whatever its
+          overall proportion. The same list drives below-threshold alerting.
         </p>
       </div>
 
