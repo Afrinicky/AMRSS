@@ -750,6 +750,10 @@ export interface AdminFacility {
   eqa_status: string;
   available_transitions: FacilityStatus[];
   blocking_activation: string[];
+  /** Decimal degrees, WGS 84. Null together — a facility either has a position
+   * or it does not; one without is drawn at its district's centroid. */
+  latitude: number | null;
+  longitude: number | null;
 }
 
 /** One region as national authority sees it: whether it is functioning, not
@@ -873,6 +877,8 @@ export interface FacilityEnrollment {
   mou_signed_on?: string | null;
   mou_reference?: string | null;
   enrollment_notes?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface CodeMapping {

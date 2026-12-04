@@ -32,6 +32,31 @@ function describe(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
 }
 
+/** A coordinate pair, or nothing, or a refusal.
+ *
+ * Both fields or neither — the API enforces the same rule, and so does the
+ * database, but catching it here means the person is told which field is
+ * missing rather than handed a validation error about a model they cannot
+ * see. A single empty field is the overwhelmingly common mistake: somebody
+ * reads a latitude off a handset, is interrupted, and saves. */
+function coordinates(form: FormData): { latitude: number | null; longitude: number | null } {
+  const latitude = text(form, "latitude");
+  const longitude = text(form, "longitude");
+  if (!latitude && !longitude) return { latitude: null, longitude: null };
+  if (!latitude || !longitude) {
+    back("Give both a latitude and a longitude, or leave both blank.");
+  }
+  const north = Number(latitude);
+  const east = Number(longitude);
+  if (!Number.isFinite(north) || north < -90 || north > 90) {
+    back("Latitude must be a number between -90 and 90.");
+  }
+  if (!Number.isFinite(east) || east < -180 || east > 180) {
+    back("Longitude must be a number between -180 and 180.");
+  }
+  return { latitude: north, longitude: east };
+}
+
 export async function enrollFacility(form: FormData): Promise<void> {
   const code = text(form, "code");
   const name = text(form, "name");
@@ -40,6 +65,11 @@ export async function enrollFacility(form: FormData): Promise<void> {
     back("A facility needs a code, a name and a district.");
   }
 
+  // Resolved before the try, deliberately. `back` redirects, and in Next a
+  // redirect is thrown — raise it inside the try and the catch below turns a
+  // precise "give both a latitude and a longitude" into the generic failure
+  // message, which is the opposite of helpful.
+  const position = coordinates(form);
   const interval = text(form, "upload_interval_days");
   try {
     await api.enrollFacility({
@@ -52,6 +82,7 @@ export async function enrollFacility(form: FormData): Promise<void> {
       mou_signed_on: text(form, "mou_signed_on") ?? null,
       mou_reference: text(form, "mou_reference") ?? null,
       enrollment_notes: text(form, "enrollment_notes") ?? null,
+      ...position,
     });
   } catch (error) {
     back(describe(error, "The facility could not be enrolled."));
@@ -65,6 +96,7 @@ export async function updateFacility(form: FormData): Promise<void> {
   const facilityId = text(form, "facility_id");
   if (!facilityId) back("No facility was identified.");
 
+  const position = coordinates(form);
   const interval = text(form, "upload_interval_days");
   try {
     await api.updateFacility(facilityId, {
@@ -74,6 +106,7 @@ export async function updateFacility(form: FormData): Promise<void> {
       upload_schedule: text(form, "upload_schedule"),
       upload_interval_days: interval ? Number(interval) : null,
       enrollment_notes: text(form, "enrollment_notes") ?? null,
+      ...position,
     });
   } catch (error) {
     back(describe(error, "The enrollment details could not be saved."));

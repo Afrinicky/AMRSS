@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import false, func, or_, select
 
 from amrss import audit
@@ -71,6 +71,8 @@ class BlockResponse(BaseModel):
     whonet_config_standard: str | None
     district_count: int
     facility_count: int
+    #: Which published administrative boundary this block is drawn as, if any.
+    boundary_code: str | None
 
 
 class BlockCreate(BaseModel):
@@ -78,6 +80,7 @@ class BlockCreate(BaseModel):
     name: str = Field(max_length=128)
     governing_body: str = Field(max_length=256)
     whonet_config_standard: str | None = Field(default=None, max_length=64)
+    boundary_code: str | None = Field(default=None, max_length=16)
     #: Districts to create alongside the block. A block with no districts cannot
     #: enrol anybody, and creating them in one call keeps onboarding a single
     #: administrative act rather than a checklist someone half-finishes.
@@ -89,6 +92,20 @@ class DistrictResponse(BaseModel):
     name: str
     regional_block_id: uuid.UUID
     facility_count: int
+    boundary_code: str | None
+
+
+class BoundaryLink(BaseModel):
+    """Which published shape a block or district is drawn as.
+
+    Separate from every other edit because it is a different kind of statement.
+    Renaming a district describes the programme; linking it to a boundary
+    asserts that this district *is* that polygon — and a wrong link is close to
+    undetectable, because the map still looks like a map. It gets its own
+    endpoint, its own audit entry, and null to unlink.
+    """
+
+    boundary_code: str | None = Field(default=None, max_length=64)
 
 
 def _block_response(db: DbSession, block: RegionalBlock) -> BlockResponse:
@@ -108,6 +125,7 @@ def _block_response(db: DbSession, block: RegionalBlock) -> BlockResponse:
         whonet_config_standard=block.whonet_config_standard,
         district_count=len(districts),
         facility_count=facilities,
+        boundary_code=block.boundary_code,
     )
 
 
@@ -277,6 +295,7 @@ def create_block(
         name=payload.name,
         governing_body=payload.governing_body,
         whonet_config_standard=payload.whonet_config_standard,
+        boundary_code=payload.boundary_code,
         status="active",
         activated_at=date.today(),
     )
@@ -347,6 +366,7 @@ def list_districts(
                 select(func.count(Facility.id)).where(Facility.district_id == district.id)
             )
             or 0,
+            boundary_code=district.boundary_code,
         )
         for district in db.scalars(query)
     ]
@@ -364,12 +384,15 @@ def create_district(
     principal: CurrentPrincipal,
     regional_block_id: Annotated[uuid.UUID, Query()],
     name: Annotated[str, Query(max_length=128)],
+    boundary_code: Annotated[str | None, Query(max_length=64)] = None,
 ) -> DistrictResponse:
     assert_block_in_scope(db, principal, regional_block_id)
     if db.get(RegionalBlock, regional_block_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown regional block")
 
-    district = District(regional_block_id=regional_block_id, name=name.strip())
+    district = District(
+        regional_block_id=regional_block_id, name=name.strip(), boundary_code=boundary_code
+    )
     db.add(district)
     db.flush()
 
@@ -380,7 +403,11 @@ def create_district(
         entity="district",
         entity_id=district.id,
         principal=principal,
-        after={"name": district.name, "regional_block_id": str(regional_block_id)},
+        after={
+            "name": district.name,
+            "regional_block_id": str(regional_block_id),
+            "boundary_code": district.boundary_code,
+        },
         source_ip=ip,
         user_agent=agent,
     )
@@ -390,6 +417,97 @@ def create_district(
         name=district.name,
         regional_block_id=district.regional_block_id,
         facility_count=0,
+        boundary_code=district.boundary_code,
+    )
+
+
+@router.patch(
+    "/blocks/{block_id}/boundary",
+    response_model=BlockResponse,
+    dependencies=[Depends(requires(Permission.MANAGE_BLOCK))],
+)
+def set_block_boundary(
+    request: Request,
+    db: DbSession,
+    principal: CurrentPrincipal,
+    block_id: uuid.UUID,
+    payload: BoundaryLink,
+) -> BlockResponse:
+    """Draw this block as a published administrative region, or stop doing so."""
+    assert_block_in_scope(db, principal, block_id)
+    block = db.get(RegionalBlock, block_id)
+    if block is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown regional block")
+
+    before = block.boundary_code
+    block.boundary_code = payload.boundary_code
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.BLOCK_UPDATED,
+        entity="regional_block",
+        entity_id=block.id,
+        principal=principal,
+        before={"boundary_code": before},
+        after={"boundary_code": block.boundary_code},
+        source_ip=ip,
+        user_agent=agent,
+        note="Map boundary link changed",
+    )
+    db.commit()
+    db.refresh(block)
+    return _block_response(db, block)
+
+
+@router.patch(
+    "/districts/{district_id}/boundary",
+    response_model=DistrictResponse,
+    dependencies=[Depends(requires(Permission.MANAGE_BLOCK))],
+)
+def set_district_boundary(
+    request: Request,
+    db: DbSession,
+    principal: CurrentPrincipal,
+    district_id: uuid.UUID,
+    payload: BoundaryLink,
+) -> DistrictResponse:
+    """Draw this district as a published administrative district, or stop.
+
+    Gated on block management rather than facility enrollment, so a district
+    administrator cannot redraw its own district. Where a district sits is a
+    statement about the region's shape, and the region's administrator owns it.
+    """
+    district = db.get(District, district_id)
+    if district is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown district")
+    assert_block_in_scope(db, principal, district.regional_block_id)
+
+    before = district.boundary_code
+    district.boundary_code = payload.boundary_code
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.BLOCK_UPDATED,
+        entity="district",
+        entity_id=district.id,
+        principal=principal,
+        before={"boundary_code": before},
+        after={"boundary_code": district.boundary_code},
+        source_ip=ip,
+        user_agent=agent,
+        note="Map boundary link changed",
+    )
+    db.commit()
+    db.refresh(district)
+    return DistrictResponse(
+        id=district.id,
+        name=district.name,
+        regional_block_id=district.regional_block_id,
+        facility_count=db.scalar(
+            select(func.count(Facility.id)).where(Facility.district_id == district.id)
+        )
+        or 0,
+        boundary_code=district.boundary_code,
     )
 
 
@@ -424,9 +542,32 @@ class FacilityResponse(BaseModel):
     breakpoint_override_granted: bool
     breakpoint_override_note: str | None
     breakpoint_override_granted_at: datetime | None
+    #: Where the laboratory is, in decimal degrees. Both null together: a
+    #: facility either has a position or it does not.
+    latitude: float | None
+    longitude: float | None
 
 
-class FacilityCreate(BaseModel):
+class Coordinates(BaseModel):
+    """A position, validated as a pair.
+
+    Declared once and reused by create and update so the pairing rule cannot
+    hold on one path and not the other — which is how a facility ends up at
+    latitude 6.8, longitude nothing, drawn on the prime meridian in the Gulf of
+    Guinea with nobody able to say why.
+    """
+
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def _both_or_neither(self) -> "Coordinates":
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Give both a latitude and a longitude, or neither.")
+        return self
+
+
+class FacilityCreate(Coordinates):
     code: str = Field(max_length=32)
     name: str = Field(max_length=256)
     district_id: uuid.UUID
@@ -438,7 +579,7 @@ class FacilityCreate(BaseModel):
     enrollment_notes: str | None = None
 
 
-class FacilityUpdate(BaseModel):
+class FacilityUpdate(Coordinates):
     """Enrollment detail only. Status moves through /transition, which enforces
     the lifecycle; allowing it here would make the graph bypassable."""
 
@@ -479,6 +620,8 @@ def _facility_response(facility: Facility) -> FacilityResponse:
         breakpoint_override_granted=facility.breakpoint_override_granted,
         breakpoint_override_note=facility.breakpoint_override_note,
         breakpoint_override_granted_at=facility.breakpoint_override_granted_at,
+        latitude=facility.latitude,
+        longitude=facility.longitude,
         available_transitions=sorted(
             enrollment.ALLOWED_TRANSITIONS[facility.status], key=lambda s: s.value
         ),

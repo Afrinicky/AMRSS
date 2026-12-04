@@ -392,13 +392,14 @@ function RegistrationForms({
               className={FIELD}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <Position idPrefix="new" />
+          <div className="sm:col-span-2">
             <label htmlFor="enrollment_notes" className={LABEL}>
               Notes
             </label>
             <textarea id="enrollment_notes" name="enrollment_notes" rows={2} className={FIELD} />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="sm:col-span-2">
             <button
               type="submit"
               className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
@@ -450,6 +451,73 @@ function RegistrationForms({
     </div>
   );
 }
+
+/** Latitude and longitude, as one field.
+ *
+ * One grid cell holding two inputs, rather than two cells, because the grid
+ * would otherwise be free to break the pair across a row — and a latitude
+ * sitting alone at the end of one line with its longitude at the start of the
+ * next is how somebody fills in half a position and saves. The database
+ * refuses that, but refusing it is a worse outcome than never inviting it.
+ */
+function Position({
+  idPrefix,
+  latitude = null,
+  longitude = null,
+  fallbackTo,
+}: {
+  idPrefix: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  fallbackTo?: string;
+}) {
+  return (
+    <div className="sm:col-span-2">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor={`lat-${idPrefix}`} className={LABEL}>
+            Latitude
+          </label>
+          <input
+            id={`lat-${idPrefix}`}
+            name="latitude"
+            type="number"
+            step="any"
+            min={-90}
+            max={90}
+            defaultValue={latitude ?? ""}
+            placeholder="7.2150"
+            className={FIELD}
+          />
+        </div>
+        <div>
+          <label htmlFor={`lon-${idPrefix}`} className={LABEL}>
+            Longitude
+          </label>
+          <input
+            id={`lon-${idPrefix}`}
+            name="longitude"
+            type="number"
+            step="any"
+            min={-180}
+            max={180}
+            defaultValue={longitude ?? ""}
+            placeholder="-2.2079"
+            className={FIELD}
+          />
+        </div>
+      </div>
+      {latitude === null ? (
+        <p className="mt-1 text-xs text-ink-muted">
+          {fallbackTo
+            ? `Drawn at the centre of ${fallbackTo} until set.`
+            : "Optional. Without one, the laboratory is drawn at its district centre."}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 
 function ManageFacility({
   facility,
@@ -541,7 +609,13 @@ function ManageFacility({
               className={FIELD}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <Position
+            idPrefix={facility.id}
+            latitude={facility.latitude}
+            longitude={facility.longitude}
+            fallbackTo={facility.district_name}
+          />
+          <div className="sm:col-span-2">
             <label htmlFor={`notes-${facility.id}`} className={LABEL}>
               Notes
             </label>
@@ -553,7 +627,7 @@ function ManageFacility({
               className={FIELD}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="sm:col-span-2">
             <button
               type="submit"
               className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-surface-muted"

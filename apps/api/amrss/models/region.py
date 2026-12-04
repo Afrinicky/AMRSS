@@ -9,8 +9,10 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     String,
     Text,
@@ -41,6 +43,16 @@ class RegionalBlock(Base, TimestampMixin):
     #: accepted or rejected.
     whonet_config_standard: Mapped[str | None] = mapped_column(String(64))
 
+    #: Which published boundary this block is drawn as on the map, by ISO 3166-2
+    #: code — the key in the bundled geography file, not a name (ADR-0002).
+    #:
+    #: Nullable, and that is the point: a block with no boundary linked is still
+    #: a working block. It simply does not appear on the map, which is honest —
+    #: a surveillance block need not be coterminous with an administrative
+    #: region, and inventing a shape for one that is not would be a worse
+    #: failure than leaving it off.
+    boundary_code: Mapped[str | None] = mapped_column(String(16), index=True)
+
     districts: Mapped[list["District"]] = relationship(back_populates="regional_block")
 
 
@@ -54,12 +66,32 @@ class District(Base, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
 
+    #: The district's shape in the bundled geography file, e.g. ``GH-AF.tano-north``.
+    #: Nullable for the same reason as the block's, and additionally because a
+    #: programme may run a district the national boundary set has not caught up
+    #: with — districts are created and split by legislative instrument more
+    #: often than boundary data is republished.
+    boundary_code: Mapped[str | None] = mapped_column(String(64), index=True)
+
     regional_block: Mapped[RegionalBlock] = relationship(back_populates="districts")
     facilities: Mapped[list["Facility"]] = relationship(back_populates="district")
 
 
 class Facility(Base, TimestampMixin):
     __tablename__ = "facility"
+    __table_args__ = (
+        # A coordinate pair is one value. Half of one would place a laboratory
+        # on the equator or the prime meridian — a plausible-looking lie, which
+        # is worse than a visible gap.
+        CheckConstraint(
+            "(latitude IS NULL) = (longitude IS NULL)",
+            name="coordinates_are_a_pair",
+        ),
+        CheckConstraint(
+            "latitude IS NULL OR (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)",
+            name="coordinates_in_range",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = pk_column()
     district_id: Mapped[uuid.UUID] = mapped_column(
@@ -112,6 +144,21 @@ class Facility(Base, TimestampMixin):
     #: an exception nobody wrote a reason for is one nobody can review later.
     breakpoint_override_note: Mapped[str | None] = mapped_column(Text)
     breakpoint_override_granted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    #: Where the laboratory is, in decimal degrees, WGS 84.
+    #:
+    #: Both nullable and both meaningless alone, so the API treats them as one
+    #: value: a facility either has a position or it does not. One without is
+    #: not dropped from the map — it is drawn at its district's centroid, with
+    #: the map saying so — because a laboratory missing from the national
+    #: picture because nobody typed its coordinates is a reporting gap that
+    #: looks like a coverage gap.
+    #:
+    #: This is a building, not a patient. It is the one piece of location data
+    #: in AMRSS that is deliberately precise, and it is published to anyone who
+    #: may see the facility at all.
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
 
     mou_signed_on: Mapped[date | None] = mapped_column(Date)
     mou_reference: Mapped[str | None] = mapped_column(String(128))

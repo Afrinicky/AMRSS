@@ -189,9 +189,7 @@ def facility_in_issuing_scope(
     return facility
 
 
-@router.post(
-    "/enrollment/codes", response_model=MintedCode, status_code=status.HTTP_201_CREATED
-)
+@router.post("/enrollment/codes", response_model=MintedCode, status_code=status.HTTP_201_CREATED)
 def mint_code(
     payload: MintRequest,
     request: Request,
