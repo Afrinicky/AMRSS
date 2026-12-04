@@ -28,7 +28,12 @@ from amrss.models.enums import ReportPeriod
 from amrss.reports import build as report_builder
 from amrss.reports import excel, pdf
 from amrss.security.permissions import Permission
-from amrss.security.scope import Principal, resolve_block_id, scope_facility_ids
+from amrss.security.scope import (
+    Principal,
+    read_block_id,
+    read_district_id,
+    visible_facility_ids,
+)
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -125,10 +130,15 @@ def _bound_to_caller(
     if district_id is not None:
         assert_district_in_scope(db, principal, district_id)
 
-    if principal.home_facility_id is not None:
-        return None, principal.facility_id
-    if principal.home_district_id is not None and facility_id is None:
-        return principal.home_district_id, None
+    # The caller's read boundary, so a report covers exactly what the screens
+    # beside it do. A scientist with a district view asks for the district's
+    # report; one left at facility view asks for their laboratory's.
+    pinned_facility = principal.read_facility_id
+    if pinned_facility is not None:
+        return None, pinned_facility
+    view_district = read_district_id(db, principal)
+    if view_district is not None and facility_id is None:
+        return view_district, None
     return district_id, facility_id
 
 
@@ -139,23 +149,23 @@ def _readable(db: DbSession, principal: Principal, report: GeneratedReport) -> b
     a facility may read a report of that scope, or of something narrower inside
     it, and not the block-wide report its own figures contributed to.
     """
-    block_id = resolve_block_id(db, principal)
+    block_id = read_block_id(db, principal)
     if block_id is not None and report.regional_block_id not in (None, block_id):
         return False
 
-    own_facility = principal.home_facility_id
+    own_facility = principal.read_facility_id
     if own_facility is not None:
         return report.facility_id == own_facility
 
-    own_district = principal.home_district_id
-    if own_district is None:
+    view_district = read_district_id(db, principal)
+    if view_district is None:
         return True
     if report.district_id is not None:
-        return report.district_id == own_district
+        return report.district_id == view_district
     if report.facility_id is not None:
-        permitted = scope_facility_ids(db, principal) or []
-        return report.facility_id in permitted
-    # A block-wide report. Not this administrator's to read.
+        permitted = visible_facility_ids(db, principal)
+        return permitted is None or report.facility_id in permitted
+    # A block-wide report. Wider than this caller reads.
     return False
 
 
@@ -170,7 +180,7 @@ def list_reports(db: DbSession, principal: CurrentPrincipal) -> list[ReportSumma
     Scoped to the caller's regional block. A report is a snapshot of one block's
     surveillance and carries no meaning outside it.
     """
-    block_id = resolve_block_id(db, principal)
+    block_id = read_block_id(db, principal)
     query = select(GeneratedReport).order_by(
         GeneratedReport.period_start.desc(), GeneratedReport.generated_at.desc()
     )
@@ -198,7 +208,7 @@ def generate_report(
     produce two documents with the same title that disagree.
     """
     period_start, period_end = payload.bounds()
-    block_id = resolve_block_id(db, principal)
+    block_id = read_block_id(db, principal)
     district_id, facility_id = _bound_to_caller(
         db, principal, payload.district_id, payload.facility_id
     )

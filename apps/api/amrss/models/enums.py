@@ -172,21 +172,67 @@ class Role(StrEnum):
       would change figures outside itself.
     - everything below is facility- or function-scoped as before.
 
-    The old ``system_administrator`` value is retained in the database enum for
-    historical audit rows but is no longer assignable; the 20260817 migration
-    reassigned any account that held it.
+    Three values are retained in the database enum for historical audit rows but
+    are no longer assignable: ``system_administrator``, reassigned by the
+    20260817 migration, and ``data_steward`` and ``auditor``, reassigned by the
+    20261205 one. The data steward's powers now sit with the two administrator
+    tiers, which already held most of them; the audit trail is read by the
+    national authority alone.
+
+    What an account may *read* is no longer implied by its role — see
+    ``ViewScope`` — and what it may do is its role's permissions plus whatever
+    an administrator has granted or revoked for it individually.
     """
 
     LABORATORY_STAFF = "laboratory_staff"
     FACILITY_ADMINISTRATOR = "facility_administrator"
-    DATA_STEWARD = "data_steward"
     DISTRICT_AMR_ADMINISTRATOR = "district_amr_administrator"
     REGIONAL_AMR_ADMINISTRATOR = "regional_amr_administrator"
     #: The national authority. Deliberately last in declaration order but first
     #: in precedence — see ``amrss.security.permissions.ROLE_RANK``.
     SUPERADMIN = "superadmin"
     CLINICIAN = "clinician"
-    AUDITOR = "auditor"
+
+
+class ViewScope(StrEnum):
+    """How far an account may *read*, as distinct from how far it may act.
+
+    The two were one thing until they could not be. A laboratory scientist
+    contributes to one laboratory and must not touch another; but reading only
+    their own facility's figures tells them nothing about the district they
+    prescribe into, and a resistance pattern is only a pattern across
+    laboratories. So the write boundary stays at the facility and the read
+    boundary becomes a separate, grantable property of the account.
+
+    Stored on ``app_user.view_scope``. ``NULL`` there means "whatever this role
+    defaults to" (see ``amrss.security.permissions.DEFAULT_VIEW_SCOPE``) rather
+    than a scope of its own, so changing a role's default moves every account
+    that never had one set explicitly.
+
+    The order of the members is the order of width, and
+    ``amrss.security.permissions.SCOPE_RANK`` depends on it: an administrator
+    may never grant a scope wider than its own.
+    """
+
+    FACILITY = "facility"
+    DISTRICT = "district"
+    REGIONAL = "regional"
+    NATIONAL = "national"
+
+
+class GrantEffect(StrEnum):
+    """Whether a per-user permission entry adds a permission or takes one away.
+
+    Both directions are needed and neither is the other's absence. A grant is
+    how a named scientist gets ``REVIEW_MAPPING`` without being made an
+    administrator; a revocation is how one loses ``UPLOAD_SUBMIT`` without being
+    moved out of the role that defines their job. Deleting the row is a third
+    thing — "no opinion, follow the role" — and it must stay distinguishable
+    from an explicit refusal.
+    """
+
+    GRANT = "grant"
+    REVOKE = "revoke"
 
 
 class MethodologyComponent(StrEnum):

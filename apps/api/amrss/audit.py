@@ -41,6 +41,22 @@ class AuditAction(StrEnum):
 
     FACILITY_ENROLLED = "facility.enrolled"
     FACILITY_STATUS_CHANGED = "facility.status_changed"
+
+    #: An enrollment code — the short string that tells a fresh installation
+    #: which facility it is — being issued, used, refused or withdrawn.
+    #:
+    #: Redemption is the one event in this vocabulary with no authenticated
+    #: actor, because a machine learning which laboratory it is necessarily
+    #: happens before anybody signs in. The trail records the address it came
+    #: from instead, which is what makes a code used from somewhere unexpected
+    #: visible after the fact. REFUSED is kept separate from REDEEMED on
+    #: purpose: a real code presented after it stopped working is either a
+    #: laboratory reading a stale email or somebody trying a code they should
+    #: not hold, and those are worth being able to search for apart.
+    ENROLLMENT_CODE_ISSUED = "enrollment.code_issued"
+    ENROLLMENT_CODE_REDEEMED = "enrollment.code_redeemed"
+    ENROLLMENT_CODE_REFUSED = "enrollment.code_refused"
+    ENROLLMENT_CODE_REVOKED = "enrollment.code_revoked"
     #: Irreversible removal of a facility and everything it submitted, or of the
     #: whole surveillance dataset to start a block over. Recorded with the row
     #: counts it removed; the trail itself is never part of what is deleted.
@@ -59,6 +75,11 @@ class AuditAction(StrEnum):
     BREAKPOINTS_IMPORTED = "breakpoints.imported"
     RESULTS_INTERPRETED = "results.interpreted"
     ALERT_LIST_CONFIGURED = "alert.list_configured"
+    #: A platform setting was changed. Recorded with the value in force before
+    #: and after, not with the stored row — the first edit is almost always
+    #: against no row at all, and an entry reading "before: nothing" would be
+    #: true about the table and useless to whoever is reading the trail.
+    SETTING_CHANGED = "setting.changed"
 
     SIGNAL_ACKNOWLEDGED = "signal.acknowledged"
     REPORT_GENERATED = "report.generated"

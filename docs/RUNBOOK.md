@@ -47,17 +47,17 @@ run against `AMRSS_ENVIRONMENT=production`. Password for all: `AmrssDemo!2026`.
 | Email | Role | Sees |
 |---|---|---|
 | `super.admin@amrss-demo.org` | Superadmin | Every region, including the National oversight screen. Creates blocks, publishes the national breakpoint table, administers every account |
-| `clinician@amrss-demo.org` | Clinician | Regional antibiogram, trends, alerts. Read-only. |
+| `clinician@amrss-demo.org` | Clinician | Antibiogram, trends, alerts for the district it sits in. Reads and filters only — contributes nothing. |
 | `amr.admin@amrss-demo.org` | Regional AMR administrator | Full regional analytics, enrollment, alert configuration — within one block |
 | `district.admin@amrss-demo.org` | District AMR administrator | One district (Tano North, three laboratories): its figures, its uploads, its accounts |
-| `steward@amrss-demo.org` | Data steward | Flagged batches, code mappings, quality dashboards |
-| `auditor@amrss-demo.org` | Auditor | Audit trail only — no operational access |
-| `lab@amrss-demo.org` | Laboratory staff | Uploads and its own facility's un-suppressed data |
+| `lab@amrss-demo.org` | Laboratory scientist | Reads its district; uploads and modifies for its own laboratory only |
 | `facility.admin@amrss-demo.org` | Facility administrator | Own facility's reports; cannot upload or edit data |
 
-`sysadmin@amrss-demo.org` was listed here until the `system_administrator` role
-was retired and its authority folded into the administrator roles above. It is
-not seeded and signing in as it will fail.
+`sysadmin@amrss-demo.org`, `steward@amrss-demo.org` and `auditor@amrss-demo.org`
+were listed here until the `system_administrator`, `data_steward` and `auditor`
+roles were retired. Their work is now held by the administrator tiers above, and
+the audit trail is read by the national authority. None of the three is seeded,
+and signing in as one will fail.
 
 Signing in as the regional administrator, then as the district one, then as the
 superadmin shows the same screens bounded three different ways. That is the

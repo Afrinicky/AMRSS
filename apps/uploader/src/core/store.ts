@@ -58,6 +58,14 @@ export interface RealtimeSettings {
   pollSeconds: number;
 }
 
+/** Which layer of `deployment.ts`'s ladder supplied the address in force. */
+export type ConnectionSource =
+  | "unset"
+  | "administrator"
+  | "installer"
+  | "discovery"
+  | "enrollment-code";
+
 export interface ConnectivitySettings {
   pollSeconds: number;
   /** Sound the periodic alert while offline. On by default: a laboratory that
@@ -73,6 +81,27 @@ export interface UploaderState {
   apiUrl: string;
   /** The web console, for the "open the dashboard" handoff. */
   webUrl: string;
+  /**
+   * Where this installation asks which address to use.
+   *
+   * Kept separately from `apiUrl` because they answer different questions and
+   * change at different rates: `apiUrl` is where data goes and the programme
+   * may redirect it at any time, while this is the fixed home that answers
+   * "where should it be going now". Carried into state rather than read from
+   * the deployment file on every call so that an administrator can correct it
+   * on the machine, the same way they can correct the API address.
+   */
+  discoveryUrl: string;
+  /**
+   * How this installation learned its address, for the connection panel.
+   *
+   * A laboratory ringing IT about a connection problem needs to know which of
+   * the four layers is in force before anything can be diagnosed: a machine an
+   * administrator pointed somewhere by hand and a machine following the
+   * programme's discovery document fail in different ways and are fixed in
+   * different places.
+   */
+  connectionSource: ConnectionSource;
   saltFingerprint: string | null;
   profile: ColumnProfile | null;
   whonetDatabasePath: string | null;
@@ -112,6 +141,8 @@ const EMPTY_STATE: UploaderState = {
   // for the address.
   apiUrl: "",
   webUrl: "",
+  discoveryUrl: "",
+  connectionSource: "unset",
   saltFingerprint: null,
   profile: null,
   whonetDatabasePath: null,
@@ -160,13 +191,7 @@ export class LocalStore {
 
   read(): UploaderState {
     if (!existsSync(this.statePath)) {
-      return {
-        ...EMPTY_STATE,
-        apiUrl: this.defaults.apiUrl,
-        webUrl: this.defaults.webUrl,
-        facilityCode: this.defaults.facilityCode,
-        facilityName: this.defaults.facilityName,
-      };
+      return this.fromDeployment();
     }
     let stored: Partial<UploaderState> = {};
     try {
@@ -175,13 +200,7 @@ export class LocalStore {
       // A settings file damaged by a crash or a full disk must not stop the
       // application from opening: the deployment defaults are usable and the
       // setup screen asks for the rest.
-      return {
-        ...EMPTY_STATE,
-        apiUrl: this.defaults.apiUrl,
-        webUrl: this.defaults.webUrl,
-        facilityCode: this.defaults.facilityCode,
-        facilityName: this.defaults.facilityName,
-      };
+      return this.fromDeployment();
     }
 
     return migrate({
@@ -191,6 +210,13 @@ export class LocalStore {
       // has pointed this installation somewhere else keeps that setting.
       apiUrl: (stored.apiUrl ?? "").trim() || this.defaults.apiUrl,
       webUrl: (stored.webUrl ?? "").trim() || this.defaults.webUrl,
+      // The discovery address is the one value the deployment file OUTRANKS
+      // what is stored. It is how the programme reaches an installation to
+      // redirect it, so a stale copy in state would defeat the mechanism
+      // exactly when it was needed — an upgrade that moves the discovery home
+      // has to take effect.
+      discoveryUrl: this.defaults.discoveryUrl || (stored.discoveryUrl ?? "").trim(),
+      connectionSource: stored.connectionSource ?? (stored.apiUrl ? "administrator" : "unset"),
       facilityCode: stored.facilityCode ?? this.defaults.facilityCode,
       facilityName: stored.facilityName ?? this.defaults.facilityName,
       // Nested objects are merged rather than replaced, so a file written by an
@@ -200,6 +226,20 @@ export class LocalStore {
       connectivity: { ...EMPTY_STATE.connectivity, ...(stored.connectivity ?? {}) },
       analysis: { ...DEFAULT_ANALYSIS_OPTIONS, ...(stored.analysis ?? {}) },
     });
+  }
+
+  /** A state built from the deployment file alone, for a machine with nothing
+   * stored yet or whose settings file is unreadable. */
+  private fromDeployment(): UploaderState {
+    return {
+      ...EMPTY_STATE,
+      apiUrl: this.defaults.apiUrl,
+      webUrl: this.defaults.webUrl,
+      discoveryUrl: this.defaults.discoveryUrl,
+      connectionSource: this.defaults.apiUrl ? "installer" : "unset",
+      facilityCode: this.defaults.facilityCode,
+      facilityName: this.defaults.facilityName,
+    };
   }
 
   write(state: UploaderState): void {

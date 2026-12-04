@@ -38,7 +38,12 @@ from amrss.models import (
 )
 from amrss.models.enums import AgeBand, CareSetting, FacilityStatus, OrganismKingdom
 from amrss.security.permissions import Permission
-from amrss.security.scope import resolve_block_id, scope_facility_ids
+from amrss.security.scope import (
+    read_block_id,
+    read_district_id,
+    resolve_block_id,
+    scope_facility_ids,
+)
 
 router = APIRouter(prefix="/surveillance", tags=["surveillance"])
 
@@ -737,7 +742,7 @@ def get_scope(db: DbSession, principal: CurrentPrincipal) -> ScopeResponse:
     user nothing, and hiding one it would accept makes the data unreachable
     except by editing a URL.
     """
-    block_id = resolve_block_id(db, principal)
+    block_id = read_block_id(db, principal)
 
     district_query = select(District).order_by(District.name)
     if block_id is not None:
@@ -747,12 +752,12 @@ def get_scope(db: DbSession, principal: CurrentPrincipal) -> ScopeResponse:
     # would put the names and facility counts of neighbouring districts on a
     # screen the role is bounded out of — the selector itself becomes the
     # disclosure, before any figure is requested.
-    pinned_district = principal.home_district_id
+    pinned_district = read_district_id(db, principal)
     if pinned_district is not None:
         district_query = district_query.where(District.id == pinned_district)
     districts = list(db.scalars(district_query))
 
-    pinned = principal.home_facility_id
+    pinned = principal.read_facility_id
     can_select_facility = pinned is not None or principal.has(Permission.VIEW_CROSS_FACILITY)
 
     facilities: list[Facility] = []

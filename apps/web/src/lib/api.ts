@@ -303,10 +303,21 @@ export const api = {
     effective_from: string;
     description?: string;
   }) => send<BreakpointPublished>("/api/v1/breakpoints/draft/publish", "POST", payload),
+  settings: () => request<PlatformSettings>("/api/v1/settings"),
+  saveSetting: (key: string, value: Record<string, unknown>) =>
+    send<PlatformSettings>(`/api/v1/settings/${key}`, "PUT", { value }),
+  watchList: () => request<WatchList>("/api/v1/settings/watch-list"),
+  map: () => request<MapPayload>("/api/v1/map"),
+  saveWatchList: (organismIds: string[]) =>
+    send<WatchList>("/api/v1/settings/watch-list", "PUT", { organism_ids: organismIds }),
   dictionarySummary: () => request<DictionarySummary>("/api/v1/admin/dictionary/summary"),
-  createDistrict: (regionalBlockId: string, name: string) =>
+  createDistrict: (regionalBlockId: string, name: string, boundaryCode?: string) =>
     send<DistrictRef>(
-      `/api/v1/admin/districts${queryString({ regional_block_id: regionalBlockId, name })}`,
+      `/api/v1/admin/districts${queryString({
+        regional_block_id: regionalBlockId,
+        name,
+        boundary_code: boundaryCode || undefined,
+      })}`,
       "POST",
     ),
   enrollFacility: (payload: FacilityEnrollment) =>
@@ -318,6 +329,16 @@ export const api = {
       target,
       reason,
     }),
+  /** Codes for facilities in the caller's scope. The plaintext is never
+   * returned here — only at the moment of minting, and never again. */
+  enrollmentCodes: (includeSpent = false) =>
+    request<EnrollmentCode[]>(
+      `/api/v1/enrollment/codes?include_spent=${includeSpent ? "true" : "false"}`,
+    ),
+  mintEnrollmentCode: (payload: { facility_id: string; label: string; max_redemptions?: number }) =>
+    send<MintedEnrollmentCode>("/api/v1/enrollment/codes", "POST", payload),
+  revokeEnrollmentCode: (codeId: string, reason: string) =>
+    send<EnrollmentCode>(`/api/v1/enrollment/codes/${codeId}/revoke`, "POST", { reason }),
   deleteFacility: (facilityId: string, confirm: string) =>
     send<PurgeResult>(`/api/v1/admin/facilities/${facilityId}/delete`, "POST", { confirm }),
   resetData: (scope: "surveillance" | "everything", confirm: string) =>
@@ -334,6 +355,29 @@ export const api = {
     send<AdminUser>(`/api/v1/admin/users/${userId}/unlock`, "POST"),
   deleteUser: (userId: string, confirm: string) =>
     send<PurgeResult>(`/api/v1/admin/users/${userId}/delete`, "POST", { confirm }),
+  setUserViewScope: (userId: string, view_scope: string | null, reason = "") =>
+    send<AdminUser>(`/api/v1/admin/users/${userId}/view-scope`, "POST", { view_scope, reason }),
+  setUserGrant: (
+    userId: string,
+    permission: string,
+    effect: "grant" | "revoke" | null,
+    reason = "",
+  ) =>
+    send<AdminUser>(`/api/v1/admin/users/${userId}/grants`, "POST", {
+      permission,
+      effect,
+      reason,
+    }),
+  accessCatalogue: () => request<AccessCatalogue>("/api/v1/admin/access"),
+  createRole: (payload: RoleWrite) =>
+    send<RoleInfo>("/api/v1/admin/access/roles", "POST", payload),
+  editRole: (roleId: string, payload: RoleEdit) =>
+    send<RoleInfo>(`/api/v1/admin/access/roles/${roleId}`, "PATCH", payload),
+  deleteRole: (roleId: string, confirm: string) =>
+    send<{ message: string }>(`/api/v1/admin/access/roles/${roleId}/delete`, "POST", { confirm }),
+  createBlock: (payload: BlockCreate) =>
+    send<Block>("/api/v1/admin/blocks", "POST", payload),
+
   deleteDistrict: (districtId: string, confirm: string) =>
     send<PurgeResult>(`/api/v1/admin/districts/${districtId}/delete`, "POST", { confirm }),
   deleteBlock: (blockId: string, confirm: string) =>
@@ -689,6 +733,52 @@ export interface Block {
   facility_count: number;
 }
 
+/** A new regional block, and the districts it starts with.
+ *
+ * `districts` is part of the same call on purpose: a block with no districts
+ * cannot enrol anybody, so creating them together keeps onboarding one
+ * administrative act rather than a checklist somebody half-finishes. */
+export interface BlockCreate {
+  code: string;
+  name: string;
+  governing_body: string;
+  whonet_config_standard?: string | null;
+  boundary_code?: string | null;
+  districts: string[];
+}
+
+/** An outstanding or spent enrollment code, as its issuer sees it.
+ *
+ * Note what is absent: the code. Only its hash was kept, so it cannot be shown
+ * again — the same reason a password cannot be, applied to a thing that names a
+ * facility. `code_hint` is the one group that makes a list tellable apart. */
+export interface EnrollmentCode {
+  id: string;
+  facility_id: string;
+  facility_code: string;
+  facility_name: string;
+  code_hint: string;
+  label: string | null;
+  issued_by_label: string;
+  issued_at: string;
+  expires_at: string;
+  max_redemptions: number;
+  redemption_count: number;
+  last_redeemed_at: string | null;
+  revoked_at: string | null;
+  revoked_reason: string | null;
+  /** outstanding | spent | expired | revoked. Computed from the clock, because
+   * "spent" and "expired" are different answers to "why will this not work". */
+  state: string;
+}
+
+/** The one response that carries the code itself, returned once at minting. */
+export interface MintedEnrollmentCode {
+  code: string;
+  shown_once: boolean;
+  summary: EnrollmentCode;
+}
+
 export interface AdminFacility {
   id: string;
   code: string;
@@ -708,6 +798,10 @@ export interface AdminFacility {
   eqa_status: string;
   available_transitions: FacilityStatus[];
   blocking_activation: string[];
+  /** Decimal degrees, WGS 84. Null together — a facility either has a position
+   * or it does not; one without is drawn at its district's centroid. */
+  latitude: number | null;
+  longitude: number | null;
 }
 
 /** One region as national authority sees it: whether it is functioning, not
@@ -753,9 +847,27 @@ export interface AdminUser {
    * decision somebody made. */
   is_locked: boolean;
   must_change_password: boolean;
+  /** What the account actually holds: its role's permissions (or its custom
+   * role's), plus what has been granted to it, minus what has been revoked.
+   * What the API will enforce, not what the role table says in the abstract. */
   permissions: string[];
+  /** The role's own set, before the per-account adjustments, so the page can
+   * show which of the two a permission comes from. */
+  role_permissions: string[];
+  granted: string[];
+  revoked: string[];
+  /** How far the account reads, already resolved, and whether that was set on
+   * the account or inherited from its role. */
+  view_scope: string;
+  view_scope_is_explicit: boolean;
+  role_definition_id: string | null;
+  role_definition_name: string | null;
   /** Whether this caller may act on this account at all. */
   editable: boolean;
+  /** What this caller may grant or revoke on this account, and the widest view
+   * it may give it. Per row, because it depends on both parties. */
+  grantable_permissions: string[];
+  grantable_scopes: string[];
 }
 
 /** One assignable role, described well enough to be chosen from.
@@ -771,14 +883,89 @@ export interface RoleOption {
   scope: "facility" | "district" | "block" | "optional";
 }
 
+export interface CustomRoleOption {
+  id: string;
+  name: string;
+  description: string;
+  /** The tier it is defined on, so the page offers it only beside that tier. */
+  base_role: string;
+}
+
 export interface UserScopeOptions {
   roles: RoleOption[];
   facilities: Array<{ id: string; name: string }>;
   districts: Array<{ id: string; name: string }>;
   blocks: Array<{ id: string; name: string }>;
+  /** Empty for everyone but the national authority, which is the only tier
+   * that defines or assigns custom roles. */
+  custom_roles: CustomRoleOption[];
+  /** The view scopes this caller may set, narrowest first. */
+  view_scopes: string[];
   /** The caller's own role, so the page can say why the list stops where it
    * does rather than simply appearing short. */
   granting_as: string;
+}
+
+/** One permission, described well enough to be handed out deliberately.
+ *
+ * `grantable` is per caller: false either because they do not hold it, or
+ * because it belongs to national authority alone. The page draws its controls
+ * from this, so anything marked grantable here is accepted by the grant
+ * endpoint and anything not is refused by it — the two are asserted equal in
+ * the API's own tests. */
+export interface PermissionInfo {
+  value: string;
+  label: string;
+  description: string;
+  group: string;
+  grantable: boolean;
+  national_only: boolean;
+}
+
+export interface ViewScopeInfo {
+  value: string;
+  label: string;
+  description: string;
+  grantable: boolean;
+}
+
+export interface RoleInfo {
+  id: string | null;
+  key: string;
+  name: string;
+  description: string;
+  is_builtin: boolean;
+  is_active: boolean;
+  base_role: string;
+  permissions: string[];
+  default_view_scope: string;
+  account_count: number;
+  editable: boolean;
+}
+
+export interface AccessCatalogue {
+  permissions: PermissionInfo[];
+  groups: string[];
+  scopes: ViewScopeInfo[];
+  roles: RoleInfo[];
+  acting_as: string;
+  may_define_roles: boolean;
+}
+
+export interface RoleWrite {
+  name: string;
+  description?: string;
+  base_role: string;
+  permissions: string[];
+  default_view_scope?: string | null;
+}
+
+export interface RoleEdit {
+  name?: string;
+  description?: string;
+  permissions?: string[];
+  default_view_scope?: string | null;
+  is_active?: boolean;
 }
 
 export interface UserCreate {
@@ -790,6 +977,8 @@ export interface UserCreate {
   facility_id?: string | null;
   district_id?: string | null;
   regional_block_id?: string | null;
+  role_definition_id?: string | null;
+  view_scope?: string | null;
 }
 
 export interface UserUpdate {
@@ -802,6 +991,9 @@ export interface UserUpdate {
   district_id?: string | null;
   regional_block_id?: string | null;
   is_active?: boolean;
+  /** Explicitly nullable: null returns the account to its tier's own
+   * permission set. National authority only. */
+  role_definition_id?: string | null;
 }
 
 /** What a delete or reset removed, echoed back so the console can report it. */
@@ -818,6 +1010,109 @@ export interface DistrictRef {
   facility_count: number;
 }
 
+
+/** A platform setting as the console sees it: the value in force, plus whether
+ * anybody has ever changed it. ``is_default`` matters — presenting a shipped
+ * guess as a decision somebody made is how a provisional threshold becomes
+ * policy by accident. */
+export interface PlatformSetting {
+  key: string;
+  label: string;
+  description: string;
+  value: Record<string, number | string | string[]>;
+  is_default: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface PlatformSettings {
+  settings: PlatformSetting[];
+  can_edit: boolean;
+}
+
+/** An organism and whether the programme watches it.
+ *
+ * ``is_watched`` is the editable decision; ``tier`` and ``source`` are facts
+ * about the published lists, shown beside it so a decision to stop watching
+ * something is made with the evidence in view. */
+export interface WatchedOrganism {
+  id: string;
+  code: string;
+  name: string;
+  kingdom: string;
+  is_watched: boolean;
+  tier: string | null;
+  source: string | null;
+}
+
+export interface WatchList {
+  organisms: WatchedOrganism[];
+  can_edit: boolean;
+}
+
+/* --- The surveillance map ------------------------------------------------
+ *
+ * Mirrors `amrss/api/routers/mapview.py`. Counts and tones are computed
+ * server-side against the caller's scope and the configured bands; the client
+ * draws what it is given and decides nothing about what a colour means.
+ */
+
+export interface MapBands {
+  amber_at: number;
+  red_at: number;
+  minimum_isolates: number;
+}
+
+export interface MapAlert {
+  code: string;
+  label: string;
+  count: number;
+  organisms: string[];
+}
+
+interface MapPlace {
+  isolate_count: number;
+  interpretable: number;
+  resistant_percent: number | null;
+  tone: string;
+  alerts: MapAlert[];
+  is_syncing: boolean;
+}
+
+export interface MapArea extends MapPlace {
+  id: string;
+  name: string;
+  /** Key into the bundled geometry; null until an administrator links it. */
+  boundary_code: string | null;
+  region_boundary_code: string | null;
+  facilities: number;
+  reporting_facilities: number;
+}
+
+export interface MapFacility extends MapPlace {
+  id: string;
+  code: string;
+  name: string;
+  district_id: string;
+  district_boundary_code: string | null;
+  region_boundary_code: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  last_upload_at: string | null;
+}
+
+export interface MapPayload {
+  /** The widest level this caller may view: national, region, district or facility. */
+  ceiling: string;
+  home_region_boundary_code: string | null;
+  home_district_boundary_code: string | null;
+  home_facility_id: string | null;
+  bands: MapBands;
+  regions: MapArea[];
+  districts: MapArea[];
+  facilities: MapFacility[];
+}
+
 /** What a laboratory supplies when it enrols. Everything past the first three
  * fields can arrive later — but a facility cannot be activated without an MOU
  * date and a WHONET configuration version, and the console says so. */
@@ -831,6 +1126,8 @@ export interface FacilityEnrollment {
   mou_signed_on?: string | null;
   mou_reference?: string | null;
   enrollment_notes?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface CodeMapping {

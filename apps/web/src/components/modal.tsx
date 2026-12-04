@@ -62,7 +62,11 @@ export function Modal({
         onClick={(event) => {
           if (event.target === ref.current) close();
         }}
-        className="w-[min(44rem,92vw)] max-w-none rounded-[--radius-card] border border-line bg-surface p-0 text-ink shadow-xl backdrop:bg-black/40"
+        // `m-auto` is not decoration: Tailwind's preflight zeroes the margin on
+        // every element, including the `margin: auto` the user-agent stylesheet
+        // gives an open `<dialog>` — without it the panel pins to the top-left
+        // corner of the viewport instead of centring.
+        className="m-auto w-[min(44rem,92vw)] max-w-none rounded-[--radius-card] border border-line bg-surface p-0 text-ink shadow-xl backdrop:bg-black/40"
       >
         <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-3">
           <h2 className="text-base font-semibold text-ink">{title ?? label}</h2>

@@ -49,7 +49,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, select
 from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Session
 
@@ -57,11 +57,33 @@ from amrss import audit
 from amrss.admin import purge
 from amrss.api.deps import CurrentPrincipal, DbSession, client_context
 from amrss.audit import AuditAction
-from amrss.models import AppUser, District, Facility, RegionalBlock
-from amrss.models.enums import Role
+from amrss.models import (
+    AppUser,
+    District,
+    Facility,
+    RegionalBlock,
+    RoleDefinition,
+    UserPermissionGrant,
+)
+from amrss.models.enums import GrantEffect, Role, ViewScope
 from amrss.security.passwords import hash_password
-from amrss.security.permissions import Permission, outranks_or_equals, permissions_for
-from amrss.security.scope import Principal, administers_users_of, resolve_block_id
+from amrss.security.permissions import (
+    Permission,
+    default_view_scope,
+    effective_permissions,
+    grantable_permissions,
+    max_grantable_scope,
+    may_grant_permission,
+    outranks_or_equals,
+    permissions_for,
+    scope_at_most,
+)
+from amrss.security.scope import (
+    Principal,
+    administers_users_of,
+    principal_from_user,
+    resolve_block_id,
+)
 
 router = APIRouter(prefix="/admin/users", tags=["administration"])
 
@@ -95,11 +117,11 @@ FACILITY_GRANTABLE_ROLES = frozenset({Role.LABORATORY_STAFF, Role.FACILITY_ADMIN
 #: What a district administrator may appoint: its laboratories' staff and
 #: administrators, and a successor at the district itself.
 #:
-#: Precedence alone is not enough here. A clinician, an auditor and a data
-#: steward all rank below a district administrator, so ``outranks_or_equals``
-#: would let it appoint one — but each of those is scoped to a *block*, and an
-#: account whose reach is wider than its appointer's is how authority leaks
-#: sideways. The same reasoning narrows a facility administrator above.
+#: Precedence alone is not enough here. A clinician ranks below a district
+#: administrator, so ``outranks_or_equals`` would let it appoint one — but a
+#: clinician is scoped to a *block*, and an account whose reach is wider than
+#: its appointer's is how authority leaks sideways. The same reasoning narrows a
+#: facility administrator above.
 DISTRICT_GRANTABLE_ROLES = frozenset(
     {Role.LABORATORY_STAFF, Role.FACILITY_ADMINISTRATOR, Role.DISTRICT_AMR_ADMINISTRATOR}
 )
@@ -113,14 +135,7 @@ FACILITY_SCOPED_ROLES = frozenset({Role.LABORATORY_STAFF, Role.FACILITY_ADMINIST
 #: district administrator bounded by nothing is a regional administrator nobody
 #: approved.
 DISTRICT_SCOPED_ROLES = frozenset({Role.DISTRICT_AMR_ADMINISTRATOR})
-BLOCK_SCOPED_ROLES = frozenset(
-    {
-        Role.DATA_STEWARD,
-        Role.REGIONAL_AMR_ADMINISTRATOR,
-        Role.CLINICIAN,
-        Role.AUDITOR,
-    }
-)
+BLOCK_SCOPED_ROLES = frozenset({Role.REGIONAL_AMR_ADMINISTRATOR, Role.CLINICIAN})
 
 #: Roles that may be created without any geography at all.
 #:
@@ -167,10 +182,31 @@ class UserResponse(BaseModel):
     #: decision someone made.
     is_locked: bool
     must_change_password: bool
+    #: The permissions this account actually holds: its role's (or its custom
+    #: role's), plus what has been granted to it, minus what has been revoked.
+    #: What the API will enforce, not what the role table says in the abstract.
     permissions: list[str]
+    #: The role's own permissions, before the per-account adjustments, so a
+    #: screen can show which of the two a given permission comes from.
+    role_permissions: list[str]
+    #: Permissions added to, and taken from, this one account.
+    granted: list[str]
+    revoked: list[str]
+    #: How far the account reads, already resolved, and whether that was set on
+    #: the account or inherited from its role.
+    view_scope: str
+    view_scope_is_explicit: bool
+    #: The custom role, when the account has one.
+    role_definition_id: uuid.UUID | None
+    role_definition_name: str | None
     #: What this caller may do to this user, so the console offers the actions
     #: that will succeed rather than teaching the rules by refusal.
     editable: bool
+    #: Which permissions this caller may grant or revoke on this account, and
+    #: the widest view it may give it. Computed per row because it depends on
+    #: both parties: the caller's own permissions and the subject's tier.
+    grantable_permissions: list[str]
+    grantable_scopes: list[str]
 
 
 class UserCreate(BaseModel):
@@ -185,6 +221,11 @@ class UserCreate(BaseModel):
     facility_id: uuid.UUID | None = None
     district_id: uuid.UUID | None = None
     regional_block_id: uuid.UUID | None = None
+    #: A custom role, replacing the tier's default permission set. National
+    #: authority only, and it must be defined on the tier named in ``role``.
+    role_definition_id: uuid.UUID | None = None
+    #: How far the account reads. Omitted means the role's default.
+    view_scope: ViewScope | None = None
 
 
 class UserUpdate(BaseModel):
@@ -208,14 +249,40 @@ class UserUpdate(BaseModel):
     district_id: uuid.UUID | None = None
     regional_block_id: uuid.UUID | None = None
     is_active: bool | None = None
+    #: Explicitly nullable: sending ``null`` returns the account to its tier's
+    #: own permission set. National authority only.
+    role_definition_id: uuid.UUID | None = None
 
 
 class PasswordReset(BaseModel):
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=256)
 
 
-def _response(user: AppUser, *, editable: bool) -> UserResponse:
+def _response(user: AppUser, *, editable: bool, actor: Principal | None = None) -> UserResponse:
+    """One account, described as the API will actually treat it.
+
+    ``permissions`` is the *effective* set — role, custom role, grants,
+    revocations — resolved by the same code the request path uses
+    (``principal_from_user``), so a screen cannot show one answer while the API
+    enforces another. That was the failure worth designing out: a console
+    listing a role's table entry while the account itself had a permission
+    revoked would be wrong in the one direction nobody checks.
+    """
     now = datetime.now(UTC)
+    subject = principal_from_user(user)
+    grantable: frozenset[Permission] = frozenset()
+    scopes: list[str] = []
+    if actor is not None and editable:
+        grantable = frozenset(
+            permission
+            for permission in grantable_permissions(actor.role, actor.permissions)
+            # Only within the subject's own tier: granting a laboratory account
+            # a permission its tier does not carry makes the tier a lie, and
+            # every scope rule reads the tier.
+            if permission in permissions_for(user.role) or actor.is_national
+        )
+        ceiling = max_grantable_scope(actor.role)
+        scopes = [scope.value for scope in ViewScope if scope_at_most(scope, ceiling)]
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -231,8 +298,19 @@ def _response(user: AppUser, *, editable: bool) -> UserResponse:
         last_login_at=user.last_login_at,
         is_locked=user.locked_until is not None and user.locked_until > now,
         must_change_password=user.must_change_password,
-        permissions=sorted(p.value for p in permissions_for(user.role)),
+        permissions=sorted(p.value for p in subject.permissions),
+        role_permissions=sorted(p.value for p in subject.base_permissions),
+        granted=sorted(p.value for p in subject.granted),
+        revoked=sorted(p.value for p in subject.revoked),
+        view_scope=subject.view_scope.value,
+        view_scope_is_explicit=user.view_scope is not None,
+        role_definition_id=user.role_definition_id,
+        role_definition_name=(
+            user.role_definition.name if user.role_definition is not None else None
+        ),
         editable=editable,
+        grantable_permissions=sorted(p.value for p in grantable),
+        grantable_scopes=scopes,
     )
 
 
@@ -342,6 +420,52 @@ def _assert_may_grant(principal: Principal, role: Role) -> None:
                 f"{', '.join(sorted(r.value for r in FACILITY_GRANTABLE_ROLES))}."
             ),
         )
+
+
+def _resolve_role_definition(
+    db: Session, principal: Principal, role: Role, role_definition_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    """Validate a custom-role assignment, or refuse it.
+
+    Two rules. **National only**, because a role is a statement about how the
+    programme is organised and a region inventing its own would mean two
+    regions using one job title for different authority. And **the definition's
+    tier must match the role being set**, because every scope rule in the
+    system reads the tier: a definition built on the laboratory tier assigned to
+    a regional account would be bounded by a facility it does not have.
+    """
+    if role_definition_id is None:
+        return None
+    if not principal.is_national:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Custom roles are assigned by the national authority.",
+        )
+    definition = db.get(RoleDefinition, role_definition_id)
+    if definition is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown role")
+    if definition.is_builtin:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"{definition.name} is a built-in role: set it in the role field "
+                "rather than as a custom role."
+            ),
+        )
+    if definition.base_role is not role:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"{definition.name} is defined on the {definition.base_role.value} "
+                f"tier, so it cannot be given to a {role.value}."
+            ),
+        )
+    if not definition.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{definition.name} is not active.",
+        )
+    return definition.id
 
 
 def _assert_not_self(principal: Principal, user: AppUser, action: str) -> None:
@@ -537,26 +661,45 @@ def _assert_not_last_user_admin(
     shell access to its database — which is a recovery procedure, not an
     operating model.
     """
-    keeps_authority = not deactivating and any(
-        p in permissions_for(becoming or user.role) for p in USER_ADMIN_PERMISSIONS
+    current = principal_from_user(user).permissions
+    after = (
+        effective_permissions(
+            permissions_for(becoming),
+            principal_from_user(user).granted,
+            principal_from_user(user).revoked,
+        )
+        if becoming is not None
+        else current
     )
+    keeps_authority = not deactivating and any(p in after for p in USER_ADMIN_PERMISSIONS)
     if keeps_authority:
         return
-    if not any(p in permissions_for(user.role) for p in USER_ADMIN_PERMISSIONS):
+    if not any(p in current for p in USER_ADMIN_PERMISSIONS):
         return  # This account never had the authority; nothing is being lost.
 
-    remaining = db.scalar(
-        select(func.count(AppUser.id)).where(
+    # Candidates by role *or* by an individual grant, then filtered through the
+    # same resolution the request path uses. Counting roles alone would miss an
+    # account that holds user administration only because it was granted — and
+    # would count one that had it revoked, which is the dangerous direction:
+    # it would allow the last real administrator to be switched off.
+    granted_to = select(UserPermissionGrant.user_id).where(
+        UserPermissionGrant.permission.in_([p.value for p in USER_ADMIN_PERMISSIONS]),
+        UserPermissionGrant.effect == GrantEffect.GRANT,
+    )
+    by_role = [
+        role for role in Role if any(p in permissions_for(role) for p in USER_ADMIN_PERMISSIONS)
+    ]
+    candidates = db.scalars(
+        select(AppUser).where(
             AppUser.is_active.is_(True),
             AppUser.id != user.id,
-            AppUser.role.in_(
-                [
-                    role
-                    for role in Role
-                    if any(p in permissions_for(role) for p in USER_ADMIN_PERMISSIONS)
-                ]
-            ),
+            AppUser.role.in_(by_role) | AppUser.id.in_(granted_to),
         )
+    ).all()
+    remaining = sum(
+        1
+        for candidate in candidates
+        if any(p in principal_from_user(candidate).permissions for p in USER_ADMIN_PERMISSIONS)
     )
     if not remaining:
         raise HTTPException(
@@ -617,7 +760,7 @@ def _visible(db: Session, principal: Principal) -> Select[tuple[AppUser]]:
 @router.get("", response_model=list[UserResponse])
 def list_users(db: DbSession, principal: Principal = Depends(manages_users)) -> list[UserResponse]:
     return [
-        _response(user, editable=_may_manage(db, principal, user))
+        _response(user, editable=_may_manage(db, principal, user), actor=principal)
         for user in db.scalars(_visible(db, principal))
     ]
 
@@ -645,6 +788,15 @@ class RoleOption(BaseModel):
     scope: str
 
 
+class CustomRoleOption(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    #: The tier it is defined on. The console pairs it with the role select, so
+    #: a custom role is only offered once the matching tier is chosen.
+    base_role: str
+
+
 class UserScopeOptions(BaseModel):
     """What a caller may assign, so the console offers only what will be accepted."""
 
@@ -652,6 +804,11 @@ class UserScopeOptions(BaseModel):
     facilities: list[ScopeOption]
     districts: list[ScopeOption]
     blocks: list[ScopeOption]
+    #: Custom roles this caller may assign. Empty for everyone but the national
+    #: authority, which is the only tier that defines or assigns them.
+    custom_roles: list[CustomRoleOption]
+    #: The view scopes this caller may set, widest last.
+    view_scopes: list[str]
     #: The caller's own role, so a console can explain why the list stops where
     #: it does rather than simply appearing short.
     granting_as: str
@@ -677,29 +834,22 @@ ROLE_LABELS: dict[Role, tuple[str, str]] = {
         "own district, and does not set the region's alerting, methodology, "
         "dictionary or quality gating.",
     ),
-    Role.DATA_STEWARD: (
-        "Data steward",
-        "Reviews and retracts batches, curates the dictionary, approves code "
-        "mappings and sets quality gating across the block.",
-    ),
     Role.FACILITY_ADMINISTRATOR: (
         "Facility administrator",
         "Manages the accounts at one laboratory, and — where the superadmin has "
         "granted an override — that laboratory's local breakpoints.",
     ),
     Role.LABORATORY_STAFF: (
-        "Laboratory staff",
-        "Uploads results and attests quality control for one laboratory.",
+        "Laboratory scientist",
+        "Uploads results and attests quality control for one laboratory — its "
+        "own, and never another's. Reads as far as the view scope on the "
+        "account allows, a district by default.",
     ),
     Role.CLINICIAN: (
         "Clinician",
-        "Reads the regional antibiogram and empiric guidance. No administrative "
-        "authority and no access to identifiers.",
-    ),
-    Role.AUDITOR: (
-        "Auditor",
-        "Reads the audit trail and nothing else, so accountability stays "
-        "independent of the administration it examines.",
+        "Reads and filters surveillance: the antibiogram, the empiric guidance "
+        "and the patterns behind them. Contributes nothing and modifies "
+        "nothing. Reads a district by default; an administrator can widen that.",
     ),
 }
 
@@ -780,6 +930,31 @@ def scope_options(db: DbSession, principal: Principal = Depends(manages_users)) 
             if system_wide and own_district is None
             else []
         ),
+        custom_roles=(
+            [
+                CustomRoleOption(
+                    id=definition.id,
+                    name=definition.name,
+                    description=definition.description,
+                    base_role=definition.base_role.value,
+                )
+                for definition in db.scalars(
+                    select(RoleDefinition)
+                    .where(
+                        RoleDefinition.is_builtin.is_(False),
+                        RoleDefinition.is_active.is_(True),
+                    )
+                    .order_by(RoleDefinition.name)
+                )
+            ]
+            if principal.is_national
+            else []
+        ),
+        view_scopes=[
+            scope.value
+            for scope in ViewScope
+            if scope_at_most(scope, max_grantable_scope(principal.role))
+        ],
         granting_as=principal.role.value,
     )
 
@@ -808,12 +983,28 @@ def create_user(
         payload.district_id,
     )
 
+    definition_id = _resolve_role_definition(
+        db, principal, payload.role, payload.role_definition_id
+    )
+    if payload.view_scope is not None and not scope_at_most(
+        payload.view_scope, max_grantable_scope(principal.role)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"A {principal.role.value} may grant a view scope no wider than "
+                f"{max_grantable_scope(principal.role).value}."
+            ),
+        )
+
     user = AppUser(
         email=email,
         username=username,
         full_name=payload.full_name.strip(),
         password_hash=hash_password(payload.password),
         role=payload.role,
+        role_definition_id=definition_id,
+        view_scope=payload.view_scope,
         facility_id=facility_id,
         district_id=district_id,
         regional_block_id=block_id,
@@ -838,7 +1029,7 @@ def create_user(
     )
     db.commit()
     db.refresh(user)
-    return _response(user, editable=True)
+    return _response(user, editable=True, actor=principal)
 
 
 @router.patch("/{user_id}", response_model=UserResponse)
@@ -934,6 +1125,15 @@ def update_user(
         user.district_id = district_id
         user.regional_block_id = block_id
 
+    if "role_definition_id" in changes:
+        user.role_definition_id = _resolve_role_definition(
+            db, principal, payload.role or user.role, payload.role_definition_id
+        )
+    elif payload.role is not None and payload.role != user.role:
+        # Moving tiers drops a custom role defined on the old one rather than
+        # carrying a definition whose tier no longer matches the account.
+        user.role_definition_id = None
+
     if payload.is_active is not None:
         user.is_active = payload.is_active
         if payload.is_active:
@@ -970,7 +1170,7 @@ def update_user(
     )
     db.commit()
     db.refresh(user)
-    return _response(user, editable=True)
+    return _response(user, editable=True, actor=principal)
 
 
 class RoleChange(BaseModel):
@@ -1027,7 +1227,7 @@ def change_role(
     if unchanged:
         # Not an error — the console can submit the form unchanged — but there is
         # nothing to audit, so say so rather than writing a no-op entry.
-        return _response(user, editable=True)
+        return _response(user, editable=True, actor=principal)
 
     _assert_not_self(principal, user, "change the role of")
     _assert_may_grant(principal, payload.role)
@@ -1057,6 +1257,10 @@ def change_role(
         ),
         payload.district_id if payload.district_id is not None else user.district_id,
     )
+    if payload.role is not user.role:
+        # A definition built on the tier being left does not belong on the tier
+        # being entered; every scope rule reads the tier.
+        user.role_definition_id = None
     user.role = payload.role
     user.facility_id = facility_id
     user.district_id = district_id
@@ -1085,7 +1289,7 @@ def change_role(
     )
     db.commit()
     db.refresh(user)
-    return _response(user, editable=True)
+    return _response(user, editable=True, actor=principal)
 
 
 @router.post("/{user_id}/reset-password", response_model=UserResponse)
@@ -1129,7 +1333,7 @@ def reset_password(
     )
     db.commit()
     db.refresh(user)
-    return _response(user, editable=True)
+    return _response(user, editable=True, actor=principal)
 
 
 @router.post("/{user_id}/unlock", response_model=UserResponse)
@@ -1167,7 +1371,7 @@ def unlock(
     )
     db.commit()
     db.refresh(user)
-    return _response(user, editable=True)
+    return _response(user, editable=True, actor=principal)
 
 
 class UserDeletion(BaseModel):
@@ -1225,3 +1429,242 @@ def delete_user(
     )
     db.commit()
     return {"deleted": counts, "message": f"{before['email']} deleted."}
+
+
+class ViewScopeChange(BaseModel):
+    """How far one account reads.
+
+    ``None`` clears the override, returning the account to its role's default —
+    a third state, distinct from setting it to whatever that default currently
+    is, because changing the role's default should then move this account with
+    it.
+    """
+
+    view_scope: ViewScope | None = None
+    reason: str = Field(default="", max_length=512)
+
+
+@router.post("/{user_id}/view-scope", response_model=UserResponse)
+def set_view_scope(
+    request: Request,
+    db: DbSession,
+    user_id: uuid.UUID,
+    payload: ViewScopeChange,
+    principal: Principal = Depends(manages_users),
+) -> UserResponse:
+    """Widen or narrow what one account may read.
+
+    This is the whole of "the superadmin can grant specific users a regional
+    view, or a national one, while the role stays what it is". It changes
+    nothing about what the account may *do*: a scientist lifted to a regional
+    view still submits for one laboratory, because the write boundary is
+    resolved from the facility and never from here.
+
+    Three guards, in order:
+
+    1. **Reach.** The account must be inside the caller's administrative scope
+       (rule 1a), or it 404s like everything else here.
+    2. **No wider than your own.** A regional administrator may lift one of its
+       people to a regional view and no further; a district administrator may
+       move its own between facility and district. Only the national authority
+       grants a national view — otherwise a region could appoint itself a second
+       pair of eyes over the country.
+    3. **Not yourself.** Widening your own reading is the same act as widening
+       your own role, and needs the same second person.
+    """
+    user = db.get(AppUser, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown user")
+    _assert_may_manage(db, principal, user)
+    _assert_not_self(principal, user, "change the view scope of")
+    # The account being changed must itself be one this caller could appoint.
+    # Without this, a facility administrator could narrow a superadmin posted to
+    # its laboratory down to that one laboratory.
+    _assert_may_grant(principal, user.role)
+
+    ceiling = max_grantable_scope(principal.role)
+    requested = payload.view_scope
+    if requested is not None and not scope_at_most(requested, ceiling):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"A {principal.role.value} may grant a view scope no wider than {ceiling.value}."
+            ),
+        )
+
+    before = user.view_scope.value if user.view_scope else None
+    user.view_scope = requested
+    resolved = requested or default_view_scope(user.role)
+
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.PERMISSION_CHANGED,
+        entity="app_user",
+        entity_id=user.id,
+        principal=principal,
+        before={"view_scope": before},
+        after={"view_scope": requested.value if requested else None, "resolved": resolved.value},
+        source_ip=ip,
+        user_agent=agent,
+        note=(
+            f"{user.email}: view scope {before or 'role default'} → "
+            f"{requested.value if requested else 'role default'}"
+            + (f" ({payload.reason})" if payload.reason else "")
+        ),
+    )
+    db.commit()
+    db.refresh(user)
+    return _response(user, editable=True, actor=principal)
+
+
+class PermissionGrant(BaseModel):
+    """One permission, added to or taken from one account.
+
+    ``effect`` of ``None`` removes the entry, returning the permission to
+    whatever the role says. Three states, because "follow the role" is a real
+    answer and not the same as either an explicit grant or an explicit refusal.
+    """
+
+    permission: str = Field(min_length=1, max_length=64)
+    effect: GrantEffect | None = None
+    reason: str = Field(default="", max_length=512)
+
+
+@router.post("/{user_id}/grants", response_model=UserResponse)
+def set_permission_grant(
+    request: Request,
+    db: DbSession,
+    user_id: uuid.UUID,
+    payload: PermissionGrant,
+    principal: Principal = Depends(manages_users),
+) -> UserResponse:
+    """Grant a permission to one account, revoke one from it, or clear the entry.
+
+    The rules, and why each exists:
+
+    1. **Reach**, as everywhere here: the account must be inside the caller's
+       scope, or 404.
+    2. **Precedence**: the caller must be able to appoint the subject's role.
+       Without it, a facility administrator could strip a superadmin posted to
+       its laboratory.
+    3. **You cannot give what you do not hold.** The rule stated as "what you
+       cannot do cannot be seen and or done by you", applied to granting: an
+       administrator able to grant a permission it lacks *has* that permission,
+       by way of one disposable account.
+    4. **National acts stay national.** Creating regions, publishing
+       breakpoints, permitting departures from them, reading the audit trail and
+       purging data are not a region's to hand out, however senior its
+       administrator.
+    5. **Within the subject's tier**, unless the caller is national. A
+       laboratory account granted a regional permission makes its tier a lie,
+       and every scope rule in the system reads the tier.
+    6. **Not yourself**, for the same reason as a role change.
+    """
+    user = db.get(AppUser, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown user")
+    _assert_may_manage(db, principal, user)
+    _assert_not_self(principal, user, "change the permissions of")
+    _assert_may_grant(principal, user.role)
+
+    known = {p.value: p for p in Permission}
+    permission = known.get(payload.permission)
+    if permission is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{payload.permission!r} is not a permission.",
+        )
+    if not may_grant_permission(principal.role, principal.permissions, permission):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"You cannot grant or revoke {permission.value}: it is either "
+                "not a permission you hold, or one that belongs to national "
+                "authority alone."
+            ),
+        )
+    if (
+        payload.effect is GrantEffect.GRANT
+        and not principal.is_national
+        and permission not in permissions_for(user.role)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"The {user.role.value} tier does not carry {permission.value}. "
+                "Moving the account to a role that does is the change you want, "
+                "and it is reviewable as one."
+            ),
+        )
+    if user.role_definition_id is not None and not principal.is_national:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "This account holds a custom role. Only the national authority "
+                "that defined the role adjusts permissions on it."
+            ),
+        )
+
+    existing = db.scalar(
+        select(UserPermissionGrant).where(
+            UserPermissionGrant.user_id == user.id,
+            UserPermissionGrant.permission == permission.value,
+        )
+    )
+    before = existing.effect.value if existing is not None else None
+
+    # Rule 3, applied to the *outcome* rather than to the row: revoking user
+    # administration from the last account that has it leaves the platform
+    # administrable only from its database.
+    if (
+        permission in USER_ADMIN_PERMISSIONS
+        and payload.effect is GrantEffect.REVOKE
+        and any(p in principal_from_user(user).permissions for p in USER_ADMIN_PERMISSIONS)
+    ):
+        _assert_not_last_user_admin(db, user, deactivating=True)
+
+    if payload.effect is None:
+        if existing is not None:
+            db.delete(existing)
+    elif existing is not None:
+        existing.effect = payload.effect
+        existing.reason = payload.reason
+        existing.granted_by_id = principal.user_id
+        existing.granted_by_label = principal.label
+    else:
+        db.add(
+            UserPermissionGrant(
+                user_id=user.id,
+                permission=permission.value,
+                effect=payload.effect,
+                reason=payload.reason,
+                granted_by_id=principal.user_id,
+                granted_by_label=principal.label,
+            )
+        )
+
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.PERMISSION_CHANGED,
+        entity="app_user",
+        entity_id=user.id,
+        principal=principal,
+        before={"permission": permission.value, "effect": before},
+        after={
+            "permission": permission.value,
+            "effect": payload.effect.value if payload.effect else None,
+            "reason": payload.reason or None,
+        },
+        source_ip=ip,
+        user_agent=agent,
+        note=(
+            f"{user.email}: {permission.value} "
+            f"{payload.effect.value if payload.effect else 'follows the role'}"
+            + (f" ({payload.reason})" if payload.reason else "")
+        ),
+    )
+    db.commit()
+    db.refresh(user)
+    return _response(user, editable=True, actor=principal)

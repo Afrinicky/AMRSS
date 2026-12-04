@@ -22,7 +22,15 @@ from amrss.analytics.query import SurveillanceFilter
 from amrss.models import District, Facility, RegionalBlock
 from amrss.models.enums import CareSetting, OrganismKingdom
 from amrss.security.permissions import Permission
-from amrss.security.scope import Principal, district_in_scope, facility_in_scope, resolve_block_id
+from amrss.security.scope import (
+    Principal,
+    district_in_scope,
+    facility_in_scope,
+    facility_readable,
+    read_block_id,
+    read_district_id,
+    resolve_block_id,
+)
 
 #: No default period. A surveillance record is cumulative: it spans months and
 #: years, and every figure defaults to the whole of it. A rolling default window
@@ -126,41 +134,48 @@ def resolve(
             detail="This role has no surveillance data access.",
         )
 
-    block_id = resolve_block_id(db, principal)
+    # The *read* boundary, which is the account's view scope and not its role.
+    # ``read_block_id`` returns None for a national view, so an account granted
+    # one is not silently re-bounded by the block it happens to sit in.
+    block_id = read_block_id(db, principal)
 
-    # A facility-scoped user is pinned to their own facility whatever they ask
-    # for. Honouring the parameter would let a laboratory account read a
-    # neighbouring facility by editing a URL.
+    # A facility-wide view is pinned to its own facility whatever the request
+    # asks for. Honouring the parameter would let it read a neighbouring
+    # laboratory by editing a URL.
     #
-    # ``home_facility_id`` rather than ``facility_id``: a national account may be
-    # recorded at a facility without being confined to it, and pinning it there
-    # would make the superadmin the only role that cannot see the whole country.
-    if principal.home_facility_id is not None:
-        if facility_id is not None and facility_id != principal.facility_id:
+    # ``read_facility_id`` rather than ``facility_id``: an account with a wider
+    # view still *sits* at a facility, and pinning it there would undo the
+    # widening — which is the whole reason a scientist can read their district.
+    pinned_facility = principal.read_facility_id
+    if pinned_facility is not None:
+        if facility_id is not None and facility_id != pinned_facility:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You may only view your own facility's data.",
             )
-        facility_id = principal.facility_id
+        facility_id = pinned_facility
     elif facility_id is not None and not principal.has(Permission.VIEW_CROSS_FACILITY):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Requires permission: surveillance:view_cross_facility",
         )
 
-    # A district administrator is pinned to its district exactly as a laboratory
-    # account is pinned to its facility, and for the same reason: without this,
+    # A district-wide view is pinned to its district exactly as a facility-wide
+    # one is pinned to its facility, and for the same reason: without this,
     # omitting ``district_id`` would widen the answer to the whole block, so the
-    # default view would be the one thing the role must not see.
-    home_district = principal.home_district_id
-    if home_district is not None:
-        if district_id is not None and district_id != home_district:
+    # default view would be the one thing the account must not see.
+    #
+    # Resolved from the view scope, so it now covers a laboratory scientist and
+    # a clinician with a district view as well as a district administrator.
+    view_district = read_district_id(db, principal)
+    if view_district is not None:
+        if district_id is not None and district_id != view_district:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Not found",
             )
-        district_id = home_district
-        if facility_id is not None and not facility_in_scope(db, principal, facility_id):
+        district_id = view_district
+        if facility_id is not None and not facility_readable(db, principal, facility_id):
             # 404 rather than 403: confirming a facility exists in a district
             # beside yours is itself a disclosure.
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")

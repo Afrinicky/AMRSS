@@ -149,6 +149,18 @@ export default async function AdminPage() {
               }
             />
             <ConsoleCard
+              href="/console/admin/roles"
+              title="Roles"
+              body="The six tiers the programme's authority is built out of, and any role defined on top of one. Define a role when a group needs a different set of its tier's permissions."
+              available={profile.role === "superadmin"}
+            />
+            <ConsoleCard
+              href="/console/admin/settings"
+              title="Settings"
+              body="Where resistance turns amber and red on the map, and which organisms the programme watches. Set nationally so a colour means the same thing everywhere."
+              available
+            />
+            <ConsoleCard
               href="/console/admin/audit"
               title="Audit trail"
               body="Every consequential action, append-only. Who did what, when, and what the value was before."

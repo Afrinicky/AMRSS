@@ -6,6 +6,7 @@ import {
   FreshnessBanner,
   formatPeriod,
 } from "@/components/context-panels";
+import { MapPanel } from "@/components/map-panel";
 import { Shell, landingPathFor } from "@/components/shell";
 import { Ring } from "@/components/statistic";
 import { api } from "@/lib/api";
@@ -29,7 +30,16 @@ export default async function OverviewPage() {
   const landing = landingPathFor(profile);
   if (landing !== "/console") redirect(landing);
 
-  const [antibiogram, alerts] = await Promise.all([api.antibiogram(), api.alerts()]);
+  // The map is fetched alongside rather than inside its own Suspense boundary:
+  // it shares the loaded isolate set with the antibiogram, so the second call
+  // is a cache hit at the API and a boundary would buy a spinner and nothing
+  // else. It is allowed to fail on its own, though — a map that cannot be
+  // drawn must not take the overview's figures down with it.
+  const [antibiogram, alerts, map] = await Promise.all([
+    api.antibiogram(),
+    api.alerts(),
+    api.map().catch(() => null),
+  ]);
 
   // The heading has to name the scope that was actually computed. A superadmin's
   // request carries no block, so the figures below it are the whole country's —
@@ -55,7 +65,7 @@ export default async function OverviewPage() {
       <div className="space-y-6">
         {/* Green hero: the "what are we seeing now?" answer, with coverage as a
             ring because it is a true proportion of a whole. */}
-        <section className="brand-gradient brand-edge-bottom culture-field overflow-hidden rounded-[--radius-card]">
+        <section className="enter brand-gradient brand-edge-bottom overflow-hidden rounded-[--radius-card]">
           <div className="flex flex-wrap items-center justify-between gap-8 px-4 py-6 sm:px-6">
             <div className="min-w-[16rem] flex-1">
               <h1 className="text-2xl font-semibold tracking-tight text-on-brand">
@@ -106,6 +116,24 @@ export default async function OverviewPage() {
 
         <FreshnessBanner freshness={antibiogram.freshness} />
 
+        {map ? (
+          <section
+            aria-labelledby="map-heading"
+            className="enter"
+            style={{ animationDelay: "60ms" }}
+          >
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h2 id="map-heading" className="heading-rule text-lg font-semibold text-ink">
+                Where results are coming from
+              </h2>
+              <Link href="/console/coverage" className="text-sm font-medium text-brand-700">
+                Coverage detail →
+              </Link>
+            </div>
+            <MapPanel data={map} />
+          </section>
+        ) : null}
+
         {alerts.emerging_signals.length > 0 ? (
           <section aria-labelledby="signals-heading">
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -155,7 +183,7 @@ export default async function OverviewPage() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {topOrganisms.map((row) => {
+            {topOrganisms.map((row, position) => {
               // Agents are shown in the antibiogram's own dictionary order, never
               // ranked by susceptibility. Leading with "highest susceptibility"
               // would make a broad-spectrum agent the headline for most organisms
@@ -167,7 +195,11 @@ export default async function OverviewPage() {
               return (
                 <article
                   key={row.organism.id}
-                  className="min-w-0 rounded-[--radius-card] border border-line bg-surface p-4"
+                  className="enter min-w-0 rounded-[--radius-card] border border-line bg-surface p-4"
+                  // 40ms apart: enough that the cards read as arriving in order
+                  // rather than together, short enough that the last one is on
+                  // screen inside half a second.
+                  style={{ animationDelay: `${position * 40}ms` }}
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="font-medium italic text-ink">{row.organism.name}</h3>

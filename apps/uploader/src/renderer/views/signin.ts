@@ -17,7 +17,7 @@
  * under "Details for IT support", not in the way.
  */
 
-import { api } from "../api.js";
+import { api, type Status } from "../api.js";
 import { culturePlate } from "../culture-plate.js";
 import { button, el, modal, notice, textInput, toast } from "../ui.js";
 
@@ -70,7 +70,18 @@ export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>)
   // so an unconfigured installation says so plainly instead of failing at the
   // first sign-in attempt.
   void api.status().then((status) => {
-    if (!status.apiUrl) {
+    if (status.apiUrl) {
+      identifier.focus();
+      return;
+    }
+    // Nothing to sign in against yet. Which of the two things to say depends
+    // entirely on whether there is anywhere to redeem a code: offering a code
+    // box to a machine with no discovery address would be a dead end dressed
+    // up as a form, and sending a scientist to IT when they are holding a
+    // code that would work in four seconds is just as wrong.
+    if (status.connection?.needsEnrollment) {
+      feedback.replaceChildren(enrollmentPrompt(onSignedIn));
+    } else {
       feedback.replaceChildren(
         notice(
           "info",
@@ -178,6 +189,59 @@ function technicalDetail(detail: string): HTMLElement {
   return block;
 }
 
+/** Where the address in force came from, and the button to ask again. */
+function connectionProvenance(status: Status): HTMLElement {
+  const refreshed = el("div");
+  const children: HTMLElement[] = [
+    el("div", {
+      className: "provenance-row",
+      children: [
+        el("span", { className: "provenance-label", text: "Address source" }),
+        el("span", { className: "provenance-value", text: status.connection.sourceLabel }),
+      ],
+    }),
+  ];
+
+  if (status.connection.discoveryUrl) {
+    children.push(
+      el("div", {
+        className: "provenance-row",
+        children: [
+          el("span", { className: "provenance-label", text: "Asks for updates at" }),
+          el("span", { className: "provenance-value", text: status.connection.discoveryUrl }),
+        ],
+      }),
+    );
+  }
+
+  if (status.connection.note) {
+    children.push(el("p", { className: "small muted", text: status.connection.note }));
+  }
+
+  children.push(
+    el("div", {
+      children: [
+        button(
+          "Ask the programme again",
+          async () => {
+            refreshed.replaceChildren(notice("info", "Asking…"));
+            const outcome = await api.refreshConnection();
+            refreshed.replaceChildren(notice(outcome.ok ? "ok" : "warn", outcome.message));
+          },
+          "ghost",
+          {
+            small: true,
+            title: "Re-read the address the programme publishes for this installation",
+          },
+        ),
+      ],
+    }),
+    refreshed,
+  );
+
+  return el("div", { className: "provenance", children });
+}
+
 /**
  * Where the addresses live.
  *
@@ -200,6 +264,12 @@ export async function openConnectionSettings(onSaved?: () => void): Promise<void
       className: "small muted",
       text: "For IT support. Laboratory staff never need these — they are set once, when the software is installed on a computer, and stay set.",
     }),
+    // Which of the four layers supplied the address in force. A laboratory
+    // ringing IT about a connection problem cannot be helped until this is
+    // known: a machine somebody pointed somewhere by hand and a machine
+    // following the programme's discovery document fail in different ways and
+    // are fixed in different places.
+    connectionProvenance(status),
     el("div", {
       className: "field",
       children: [
@@ -249,4 +319,84 @@ export async function openConnectionSettings(onSaved?: () => void): Promise<void
       "primary",
     ),
   ]);
+}
+
+
+/**
+ * First launch: the one question a laboratory scientist is asked.
+ *
+ * Not a server address — they did not choose it and cannot verify it. A code
+ * their administrator sent with the installer, which names this laboratory and
+ * carries nothing else. Redeeming it tells the machine which facility it is and
+ * where the programme lives; it signs nobody in, so the ordinary username and
+ * password box above stays exactly where it was.
+ *
+ * The input accepts the code however it arrives — with or without the AMRSS
+ * prefix, in any case, with spaces or hyphens or neither — because the server
+ * folds all of that before looking it up, and a form stricter than the thing it
+ * posts to is a form that rejects correct answers.
+ */
+function enrollmentPrompt(onSignedIn: () => Promise<void>): HTMLElement {
+  const code = textInput(null, { placeholder: "AMRSS-XXXXX-XXXXX-XXXXX" });
+  code.autocapitalize = "characters";
+  code.spellcheck = false;
+  code.setAttribute("aria-label", "Enrollment code");
+
+  const connect = button("Connect", () => void submit(), "primary", { small: true });
+  const result = el("div");
+
+  async function submit(): Promise<void> {
+    const typed = code.value.trim();
+    if (!typed) {
+      result.replaceChildren(notice("warn", "Enter the code your administrator sent you."));
+      return;
+    }
+    connect.disabled = true;
+    connect.textContent = "Connecting…";
+    const outcome = await api.redeemEnrollmentCode({ code: typed });
+    connect.disabled = false;
+    connect.textContent = "Connect";
+
+    if (!outcome.ok) {
+      // "Wrong code" and "no network" are different problems with different
+      // remedies, and telling a laboratory the first when it is the second
+      // sends them chasing their administrator over a firewall rule.
+      result.replaceChildren(
+        notice(
+          outcome.reachable === false ? "warn" : "bad",
+          outcome.reachable === false
+            ? `${outcome.message} Check this computer's internet connection and try again.`
+            : outcome.message,
+        ),
+      );
+      return;
+    }
+
+    const where = outcome.facility ? `${outcome.facility.name} (${outcome.facility.code})` : "";
+    result.replaceChildren(
+      notice("ok", `Connected${where ? ` as ${where}` : ""}. Sign in with your AMRSS account.`),
+    );
+    code.disabled = true;
+    connect.disabled = true;
+    await onSignedIn();
+  }
+
+  code.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void submit();
+    }
+  });
+
+  return el("div", {
+    className: "enrollment-prompt",
+    children: [
+      el("p", {
+        className: "small",
+        text: "This computer has not been connected yet. Enter the code your AMR administrator sent with the installer.",
+      }),
+      el("div", { className: "enrollment-row", children: [code, connect] }),
+      result,
+    ],
+  });
 }

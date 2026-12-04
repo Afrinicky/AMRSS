@@ -27,7 +27,7 @@ export default async function EmpiricIndexPage() {
   return (
     <PublicShell current="/empiric">
       <div className="space-y-6">
-        <section className="brand-gradient brand-edge-bottom culture-field overflow-hidden rounded-[--radius-card]">
+        <section className="brand-gradient brand-edge-bottom overflow-hidden rounded-[--radius-card]">
           <div className="px-4 py-8 sm:px-8">
             <h1 className="max-w-3xl text-2xl font-semibold tracking-tight text-on-brand sm:text-3xl">
               Empiric guidance by infection site

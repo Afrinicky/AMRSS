@@ -14,6 +14,7 @@ is rolled back, so a shared database is left as it was found.
 
 import os
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -50,6 +51,7 @@ from amrss.models.enums import (
     MappingStatus,
     ReportPeriod,
     Role,
+    ViewScope,
 )
 from amrss.security.passwords import hash_password
 from amrss.security.scope import (
@@ -476,12 +478,25 @@ class TestReportsAreBoundedByDistrict:
             reports_router._bound_to_caller(db, geo.principal("district"), geo.far.id, None)
         assert caught.value.status_code == 404
 
-    def test_a_laboratory_account_is_pinned_to_its_own_facility(
+    def test_a_laboratory_account_gets_the_report_its_view_scope_covers(
         self, db: Session, geo: Geography
     ) -> None:
+        """A scientist reads a district by default, so the report they get is
+        the district's. A report is a view, and one that covered less than the
+        screens beside it would be a second, quieter answer to the same
+        question."""
         district_id, facility_id = reports_router._bound_to_caller(
             db, geo.principal("lab"), None, None
         )
+        assert (district_id, facility_id) == (geo.near.id, None)
+
+    def test_a_laboratory_account_narrowed_to_its_facility_gets_its_own_report(
+        self, db: Session, geo: Geography
+    ) -> None:
+        """The other half of the same rule. Narrowing the view scope narrows the
+        report with it, because both read the same boundary."""
+        lab = replace(geo.principal("lab"), declared_view_scope=ViewScope.FACILITY)
+        district_id, facility_id = reports_router._bound_to_caller(db, lab, None, None)
         assert (district_id, facility_id) == (None, geo.lab_one.id)
 
     def test_the_national_role_may_ask_for_anything(self, db: Session, geo: Geography) -> None:

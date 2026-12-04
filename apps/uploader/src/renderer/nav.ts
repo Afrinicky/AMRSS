@@ -18,8 +18,9 @@
  * the session rather than inferred from the role name. That matters for one
  * specific reason: the role list is not closed. A permission moved between
  * roles on the server changes this menu on the next sign-in, with nothing here
- * to update — whereas a menu written as `if (role === "data_steward")` would go
- * quietly wrong.
+ * to update — whereas a menu written as `if (role === "laboratory_staff")` would
+ * go quietly wrong, and a role defined on the server after this build shipped
+ * would get no menu at all.
  *
  * Hiding is a courtesy, never a control. Everything behind these entries is
  * refused at the API for an account that should not reach it, exactly as it is

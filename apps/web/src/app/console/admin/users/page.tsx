@@ -4,13 +4,15 @@ import { PasswordField } from "@/components/password-field";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { api } from "@/lib/api";
 import { requireProfile } from "@/lib/session";
-import type { AdminUser, UserScopeOptions } from "@/lib/api";
+import type { AccessCatalogue, AdminUser, UserScopeOptions } from "@/lib/api";
 
 import {
   createUser,
   deleteUser,
   resetUserPassword,
   setUserActive,
+  setUserGrant,
+  setUserViewScope,
   unlockUser,
   updateUser,
 } from "./actions";
@@ -25,23 +27,26 @@ export const metadata = { title: "Accounts" };
  * such a row would show a raw enum string. */
 const ROLE_LABEL: Record<string, string> = {
   clinician: "Clinician",
-  laboratory_staff: "Laboratory staff",
+  laboratory_staff: "Laboratory scientist",
   facility_administrator: "Facility administrator",
-  data_steward: "Data steward",
   district_amr_administrator: "District AMR administrator",
   regional_amr_administrator: "Regional AMR administrator",
   superadmin: "Superadmin",
-  auditor: "Auditor",
-  // Retained so an account still carrying the retired role (before the merge
-  // migration runs) is labelled rather than shown as a raw string.
+  // Retained so an account still carrying a retired role — before the
+  // migration that reassigns it runs — is labelled rather than shown as a raw
+  // string.
+  data_steward: "Data steward (retired)",
+  auditor: "Auditor (retired)",
   system_administrator: "System administrator (retired)",
 };
 
 const ROLE_NOTE: Record<string, string> = {
-  clinician: "Reads regional surveillance. No administrative authority.",
-  laboratory_staff: "Submits uploads and QC attestations for one laboratory.",
+  clinician:
+    "Reads and filters surveillance. Contributes nothing and modifies nothing. Reads a district by default.",
+  laboratory_staff:
+    "Submits uploads and QC attestations for one laboratory — its own, and never another's. Reads a district by default.",
   facility_administrator: "Manages accounts at their own laboratory, and nothing beyond it.",
-  data_steward: "Reviews batches and dictionary mappings across the block.",
+  data_steward: "Retired — its powers are now held by the two administrator tiers.",
   district_amr_administrator:
     "Runs one district: reviews what its laboratories submit and manages their accounts. Sees nothing outside its own district, and cannot change how the region operates — its alerting, methodology or dictionary.",
   regional_amr_administrator:
@@ -51,8 +56,19 @@ const ROLE_NOTE: Record<string, string> = {
     "National authority over the whole programme. The only role that can create a regional " +
     "block, publish the breakpoint table every facility interprets against, or permit a " +
     "facility to depart from it. Need not belong to any facility or region.",
-  auditor: "Reads the audit trail and holds no operational permission.",
+  auditor: "Retired — the audit trail is read by the national authority.",
   system_administrator: "Retired — its authority is now held by the regional AMR administrator.",
+};
+
+/** How far an account reads, in a word and a sentence.
+ *
+ * The catalogue carries the same text, but this page already has the account
+ * list and does not need a second round trip to label a select. */
+const SCOPE_LABEL: Record<string, string> = {
+  facility: "Own laboratory",
+  district: "District",
+  regional: "Region",
+  national: "National",
 };
 
 const FIELD = "mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink";
@@ -82,7 +98,11 @@ export default async function UsersPage({
   const profile = await requireProfile();
   const params = await searchParams;
 
-  const [users, options] = await Promise.all([api.users(), api.userScopeOptions()]);
+  const [users, options, catalogue] = await Promise.all([
+    api.users(),
+    api.userScopeOptions(),
+    api.accessCatalogue(),
+  ]);
 
   const active = users.filter((u) => u.is_active);
   const locked = users.filter((u) => u.is_locked);
@@ -149,6 +169,7 @@ export default async function UsersPage({
                   <th scope="col" className="px-3 py-2 font-medium">Email</th>
                   <th scope="col" className="px-3 py-2 font-medium">Role</th>
                   <th scope="col" className="px-3 py-2 font-medium">Scope</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Reads</th>
                   <th scope="col" className="px-3 py-2 font-medium">Last sign-in</th>
                   <th scope="col" className="px-3 py-2 font-medium">State</th>
                 </tr>
@@ -158,7 +179,12 @@ export default async function UsersPage({
                   <tr key={user.id} className="border-b border-line last:border-0">
                     <th scope="row" className="px-3 py-2 text-left font-medium text-ink">
                       {user.editable ? (
-                        <ManageAccount user={user} options={options} profile={profile} />
+                        <ManageAccount
+                          user={user}
+                          options={options}
+                          catalogue={catalogue}
+                          profile={profile}
+                        />
                       ) : (
                         user.full_name
                       )}
@@ -170,12 +196,26 @@ export default async function UsersPage({
                       ) : null}
                     </td>
                     <td className="px-3 py-2 text-ink-muted">
-                      {ROLE_LABEL[user.role] ?? user.role}
+                      {user.role_definition_name ?? ROLE_LABEL[user.role] ?? user.role}
+                      {user.role_definition_name ? (
+                        <span className="block text-xs text-ink-muted">
+                          on {ROLE_LABEL[user.role] ?? user.role}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-3 py-2 text-ink-muted">
                       {user.facility_name ??
                         user.district_name ??
                         (user.regional_block_id ? "Regional" : "National")}
+                    </td>
+                    <td className="px-3 py-2 text-ink-muted">
+                      {SCOPE_LABEL[user.view_scope] ?? user.view_scope}
+                      {/* Marked when somebody set it, because an account that
+                          reads wider than its role does is the thing an
+                          administrator scanning this list wants to spot. */}
+                      {user.view_scope_is_explicit ? (
+                        <span className="ml-1.5 text-xs text-accent-strong">set</span>
+                      ) : null}
                     </td>
                     <td className="tabular px-3 py-2 text-ink-muted">
                       {user.last_login_at ? formatDateTime(user.last_login_at) : "Never"}
@@ -445,10 +485,12 @@ function CreateAccount({ options }: { options: UserScopeOptions }) {
 function ManageAccount({
   user,
   options,
+  catalogue,
   profile,
 }: {
   user: AdminUser;
   options: UserScopeOptions;
+  catalogue: AccessCatalogue;
   profile: { email: string };
 }) {
   const isSelf = user.email === profile.email;
@@ -564,6 +606,33 @@ function ManageAccount({
             blockId={user.regional_block_id}
           />
 
+          {options.custom_roles.length > 0 ? (
+            <div className="sm:col-span-2">
+              <label htmlFor={`custom-${user.id}`} className={LABEL}>
+                Custom role <span className="font-normal normal-case">(optional)</span>
+              </label>
+              <select
+                id={`custom-${user.id}`}
+                name="role_definition_id"
+                defaultValue={user.role_definition_id ?? ""}
+                className={FIELD}
+              >
+                <option value="">Use the role&rsquo;s own permissions</option>
+                {options.custom_roles
+                  .filter((custom) => custom.base_role === user.role)
+                  .map((custom) => (
+                    <option key={custom.id} value={custom.id}>
+                      {custom.name}
+                    </option>
+                  ))}
+              </select>
+              <p className="mt-1 text-xs text-ink-muted">
+                A custom role replaces the permissions the role above carries, within what that
+                role could hold. Only roles defined on this account&rsquo;s role are offered.
+              </p>
+            </div>
+          ) : null}
+
           <div className="sm:col-span-2">
             <button
               type="submit"
@@ -573,6 +642,8 @@ function ManageAccount({
             </button>
           </div>
         </form>
+
+        {!isSelf ? <AccessPanel user={user} catalogue={catalogue} /> : null}
 
         <div className="grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
           <form action={resetUserPassword} className="space-y-2">
@@ -671,6 +742,163 @@ function ManageAccount({
         ) : null}
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Access control for one account: how far it reads, and which single
+ * permissions have been added to or taken from it.
+ *
+ * Two things are deliberate about the shape.
+ *
+ * The permission list is drawn from the catalogue, which marks per caller what
+ * they may hand out — so a control that appears here is one the API will accept,
+ * and one it would refuse is simply not drawn. That is the rule the user stated
+ * as "what you cannot do cannot be seen and or done by you", and it holds in
+ * both directions: the API refuses it too, which is tested, so hiding it is a
+ * courtesy rather than the enforcement.
+ *
+ * Each permission has three states, not two. "Follows the role" is a real
+ * answer, distinct from an explicit grant and from an explicit refusal — and
+ * keeping it distinct is what makes changing a role's permissions move the
+ * accounts that never had an opinion recorded.
+ */
+function AccessPanel({
+  user,
+  catalogue,
+}: {
+  user: AdminUser;
+  catalogue: AccessCatalogue;
+}) {
+  const grantable = new Set(user.grantable_permissions);
+  const granted = new Set(user.granted);
+  const revoked = new Set(user.revoked);
+  const fromRole = new Set(user.role_permissions);
+  const scopes = catalogue.scopes.filter(
+    (scope) => user.grantable_scopes.includes(scope.value) || scope.value === user.view_scope,
+  );
+
+  // Only the groups that hold something this caller may act on, so an
+  // administrator is not shown four empty headings.
+  const groups = catalogue.groups
+    .map((group) => ({
+      group,
+      members: catalogue.permissions.filter(
+        (permission) => permission.group === group && grantable.has(permission.value),
+      ),
+    }))
+    .filter((entry) => entry.members.length > 0);
+
+  return (
+    <details className="rounded-lg border border-line bg-surface-tint">
+      <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-ink">
+        Access control
+        <span className="ml-2 font-normal text-ink-muted">
+          reads {SCOPE_LABEL[user.view_scope] ?? user.view_scope}
+          {user.granted.length > 0 ? `, ${user.granted.length} granted` : ""}
+          {user.revoked.length > 0 ? `, ${user.revoked.length} revoked` : ""}
+        </span>
+      </summary>
+
+      <div className="space-y-5 border-t border-line p-3">
+        <form action={setUserViewScope} className="space-y-2">
+          <input type="hidden" name="user_id" value={user.id} />
+          <label htmlFor={`scope-${user.id}`} className={LABEL}>
+            How far this account reads
+          </label>
+          <select
+            id={`scope-${user.id}`}
+            name="view_scope"
+            defaultValue={user.view_scope_is_explicit ? user.view_scope : ""}
+            className={FIELD}
+          >
+            <option value="">Follow the role&rsquo;s default</option>
+            {scopes.map((scope) => (
+              <option key={scope.value} value={scope.value} disabled={!scope.grantable}>
+                {scope.label}
+                {scope.grantable ? "" : " — above your own"}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-ink-muted">
+            Reading only. What this account may submit or modify stays at its own laboratory
+            whatever is chosen here.
+          </p>
+          <input
+            name="reason"
+            maxLength={512}
+            placeholder="Why (recorded in the audit trail)"
+            className={FIELD}
+          />
+          <button
+            type="submit"
+            className="rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
+          >
+            Save view scope
+          </button>
+        </form>
+
+        {groups.length === 0 ? (
+          <p className="text-xs text-ink-muted">
+            There is no permission on this account you can change.
+          </p>
+        ) : (
+          <div className="space-y-4 border-t border-line pt-4">
+            {groups.map(({ group, members }) => (
+              <div key={group}>
+                <h4 className={LABEL}>{group}</h4>
+                <ul className="mt-2 space-y-2">
+                  {members.map((permission) => {
+                    const state = granted.has(permission.value)
+                      ? "grant"
+                      : revoked.has(permission.value)
+                        ? "revoke"
+                        : "";
+                    return (
+                      <li key={permission.value}>
+                        <form
+                          action={setUserGrant}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2"
+                        >
+                          <input type="hidden" name="user_id" value={user.id} />
+                          <input type="hidden" name="permission" value={permission.value} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm text-ink">{permission.label}</span>
+                            <span className="block text-xs text-ink-muted">
+                              {permission.description}
+                            </span>
+                          </span>
+                          <select
+                            name="effect"
+                            aria-label={`${permission.label} for this account`}
+                            defaultValue={state}
+                            className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink"
+                          >
+                            <option value="">
+                              {fromRole.has(permission.value)
+                                ? "Role grants it"
+                                : "Role does not"}
+                            </option>
+                            <option value="grant">Grant</option>
+                            <option value="revoke">Revoke</option>
+                          </select>
+                          <button
+                            type="submit"
+                            className="rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-muted"
+                          >
+                            Apply
+                          </button>
+                        </form>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 

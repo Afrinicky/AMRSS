@@ -43,11 +43,29 @@ class CanonicalOrganism(Base, TimestampMixin):
     #: reorganises a table, and would bake one region's dictionary into the
     #: engine. It is seeded, and editable by the regional AMR team.
     clsi_organism_groups: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    #: Whether this organism is under below-threshold alert surveillance (SDD 5.2).
+    #: Whether this organism is under below-threshold alert surveillance (SDD 5.2),
+    #: and the same list the map treats as organisms of public health importance.
     #: Configurable by the regional AMR team, never hardcoded.
     is_organism_of_special_importance: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+
+    #: Which published priority group this organism sits in: ``critical``,
+    #: ``high``, ``medium``, or null for one no published list names.
+    #:
+    #: A *fact about the literature*, not a programme decision, and that is why
+    #: it is a separate column from the flag above rather than the same one.
+    #: The flag says "this programme watches it" and an administrator owns it.
+    #: This says "WHO put it in the critical group", which an administrator
+    #: cannot make untrue by unticking a box — but which they need to see while
+    #: deciding, because taking carbapenem-resistant Enterobacterales off the
+    #: watch list should feel different from taking off a commensal.
+    surveillance_tier: Mapped[str | None] = mapped_column(String(16))
+
+    #: Where that tier comes from, shown beside it, e.g.
+    #: "WHO Bacterial Priority Pathogens List 2024". An unattributed priority
+    #: ranking is one nobody can check or argue with.
+    surveillance_source: Mapped[str | None] = mapped_column(String(128))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 

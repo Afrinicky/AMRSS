@@ -14,8 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from amrss.models import AppUser, District, Facility
-from amrss.models.enums import Role
-from amrss.security.permissions import Permission, permissions_for
+from amrss.models.enums import GrantEffect, Role, ViewScope
+from amrss.security.permissions import (
+    Permission,
+    default_view_scope,
+    effective_permissions,
+    permissions_for,
+)
 
 
 @dataclass(frozen=True)
@@ -28,9 +33,39 @@ class Principal:
     regional_block_id: uuid.UUID | None
     district_id: uuid.UUID | None = None
 
+    #: Three layers over the role's own permissions, resolved once here so that
+    #: every endpoint keeps asking one question — ``principal.has(X)`` — and
+    #: gets an answer that already accounts for all of them.
+    #:
+    #: ``role_permissions`` replaces the role's table entry outright when the
+    #: account carries a custom role; ``granted`` adds and ``revoked``
+    #: subtracts, per account, by somebody named in the audit trail.
+    role_permissions: frozenset[Permission] | None = None
+    granted: frozenset[Permission] = frozenset()
+    revoked: frozenset[Permission] = frozenset()
+
+    #: The view scope set *on the account*, if any. ``None`` means the role's
+    #: default, which ``view_scope`` below resolves.
+    #:
+    #: Stored as the override rather than as the resolved value on purpose: a
+    #: principal built by hand — in a test, or by a future caller — then
+    #: behaves as its role says instead of silently becoming the narrowest
+    #: thing the dataclass could default to. A default of ``FACILITY`` here
+    #: would have made every such principal a one-laboratory account, which
+    #: fails in the direction nobody notices: it refuses rather than leaks, so
+    #: it survives review and surfaces as a bug months later.
+    declared_view_scope: ViewScope | None = None
+
+    @property
+    def base_permissions(self) -> frozenset[Permission]:
+        """What the role alone says, before per-account adjustment."""
+        if self.role_permissions is not None:
+            return self.role_permissions
+        return permissions_for(self.role)
+
     @property
     def permissions(self) -> frozenset[Permission]:
-        return permissions_for(self.role)
+        return effective_permissions(self.base_permissions, self.granted, self.revoked)
 
     def has(self, permission: Permission) -> bool:
         return permission in self.permissions
@@ -72,6 +107,35 @@ class Principal:
         return self.district_id
 
     @property
+    def view_scope(self) -> ViewScope:
+        """How far this account reads: what was set on it, else its role's default."""
+        return self.declared_view_scope or default_view_scope(self.role)
+
+    @property
+    def reads_nationally(self) -> bool:
+        """Whether this account's *reading* is unbounded by geography.
+
+        Distinct from ``is_national``, which is about authority. A clinician
+        granted a national view reads the whole country and administers
+        nothing; the superadmin does both. Keeping them apart is what lets the
+        first exist without becoming the second.
+        """
+        return self.view_scope is ViewScope.NATIONAL
+
+    @property
+    def read_facility_id(self) -> uuid.UUID | None:
+        """The one facility this account may read, if it is pinned to one.
+
+        Only a facility-scoped *view* pins it. ``home_facility_id`` is the write
+        boundary and stays at the facility whatever the view scope says — which
+        is the whole arrangement: a scientist reads a district and contributes
+        to one laboratory.
+        """
+        if self.view_scope is not ViewScope.FACILITY:
+            return None
+        return self.facility_id
+
+    @property
     def label(self) -> str:
         return f"{self.full_name} <{self.email}>"
 
@@ -86,24 +150,69 @@ class Principal:
         return facility_id is not None and facility_id == self.facility_id
 
     def may_read_facility(self, facility_id: uuid.UUID) -> bool:
-        """Whether this principal may read one named facility.
+        """Whether this principal may read one named facility, from the account alone.
 
-        Note what this cannot answer on its own: a district administrator's
-        boundary is a set of facilities, and knowing the set needs the database.
-        Callers that hold a session must use ``facility_in_scope`` below; this
-        stays for the checks that have no session to hand, and deliberately
-        refuses a district administrator rather than guessing in its favour.
+        Note what this cannot answer: a district-wide view is a *set* of
+        facilities, and knowing the set needs the database. Callers that hold a
+        session must use ``facility_readable`` below; this stays for the checks
+        that have no session to hand, and deliberately refuses a district-wide
+        view for a facility other than its own rather than guessing in its
+        favour.
         """
-        if self.is_national:
+        if self.reads_nationally:
             return True
-        if self.facility_id is not None:
+        if self.view_scope is ViewScope.FACILITY:
             return facility_id == self.facility_id
-        if self.home_district_id is not None:
-            return False
+        if self.view_scope is ViewScope.DISTRICT:
+            return facility_id == self.facility_id
         return self.has(Permission.VIEW_CROSS_FACILITY) or self.has(Permission.VIEW_REGIONAL)
 
 
+def _declared_permissions(values: list[str]) -> frozenset[Permission]:
+    """Permission strings from the database, as members of the enum.
+
+    Anything the enum does not recognise is dropped rather than carried.
+    A stored string that matches no permission grants nothing today; keeping it
+    would mean a permission added later silently arriving on accounts nobody
+    reviewed for it.
+    """
+    known = {p.value: p for p in Permission}
+    return frozenset(known[value] for value in values if value in known)
+
+
 def principal_from_user(user: AppUser) -> Principal:
+    """Build the principal every request is answered against.
+
+    Everything an access decision needs is resolved here, once: the role's
+    permissions or its custom role's, the account's own grants and
+    revocations, and its read boundary. An endpoint that had to remember to
+    consult three tables would eventually not.
+    """
+    definition = user.role_definition
+    role_permissions = (
+        _declared_permissions(list(definition.permissions))
+        if definition is not None and not definition.is_builtin and definition.is_active
+        else None
+    )
+
+    granted: set[Permission] = set()
+    revoked: set[Permission] = set()
+    known = {p.value: p for p in Permission}
+    for grant in user.permission_grants:
+        permission = known.get(grant.permission)
+        if permission is None:
+            continue
+        if grant.effect is GrantEffect.GRANT:
+            granted.add(permission)
+        else:
+            revoked.add(permission)
+
+    scope = user.view_scope
+    if scope is None and definition is not None and definition.default_view_scope is not None:
+        scope = definition.default_view_scope
+    if scope is None:
+        scope = default_view_scope(user.role)
+
     return Principal(
         user_id=user.id,
         email=user.email,
@@ -112,6 +221,10 @@ def principal_from_user(user: AppUser) -> Principal:
         facility_id=user.facility_id,
         regional_block_id=user.regional_block_id,
         district_id=user.district_id,
+        role_permissions=role_permissions,
+        granted=frozenset(granted),
+        revoked=frozenset(revoked),
+        declared_view_scope=scope,
     )
 
 
@@ -144,35 +257,105 @@ def resolve_block_id(db: Session, principal: Principal) -> uuid.UUID | None:
     )
 
 
+def read_block_id(db: Session, principal: Principal) -> uuid.UUID | None:
+    """The block a principal's *reading* is bounded by, or ``None`` for none.
+
+    Differs from ``resolve_block_id`` in exactly one case, and that case is the
+    point of the view scope: an account granted a national view reads every
+    block while administering none. Authority and visibility are separate
+    properties, so they get separate functions rather than one with a flag.
+    """
+    if principal.reads_nationally:
+        return None
+    return resolve_block_id(db, principal)
+
+
+def read_district_id(db: Session, principal: Principal) -> uuid.UUID | None:
+    """The district a district-wide view is pinned to, if one can be resolved.
+
+    ``None`` has two causes and the caller treats them the same way: the view is
+    wider than a district, or the account sits at the block and so is not in a
+    district at all. The second is not a widening — an account placed at the
+    block was never inside one district — and refusing to answer would leave a
+    block-scoped clinician seeing nothing.
+    """
+    if principal.view_scope is not ViewScope.DISTRICT:
+        return None
+    if principal.district_id is not None:
+        return principal.district_id
+    if principal.facility_id is not None:
+        return db.scalar(select(Facility.district_id).where(Facility.id == principal.facility_id))
+    return None
+
+
 def visible_facility_ids(db: Session, principal: Principal) -> list[uuid.UUID] | None:
     """Facilities this principal may read.
 
-    ``None`` means unrestricted across the resolved block, which callers must
-    still combine with a block filter. An empty list means genuinely nothing, and
-    is distinct from ``None`` — treating the two alike would turn a
-    correctly-empty scope into full access.
+    ``None`` means unrestricted across the block ``read_block_id`` resolves,
+    which callers must still combine with a block filter. An empty list means
+    genuinely nothing, and is distinct from ``None`` — treating the two alike
+    would turn a correctly-empty scope into full access.
+
+    Read entirely from the account's **view scope**, not from which of its
+    geography columns happen to be filled in. That is the change that lets a
+    laboratory scientist read their district: before, carrying a facility was
+    itself the boundary, so the only way to widen the reading was to move the
+    account out of its laboratory — which would also have widened what it may
+    submit.
     """
-    if principal.is_national:
+    if principal.reads_nationally:
         return None
-    if principal.facility_id is not None:
-        return [principal.facility_id]
-    # A district administrator sees the laboratories of its own district and no
-    # others. This is an explicit list rather than ``None`` on purpose: ``None``
-    # means "everything in the resolved block", and the block is wider than the
-    # district, so returning it here would hand a district administrator the
-    # whole region. An empty district correctly yields an empty list, which the
-    # caller must keep distinct from ``None``.
-    if principal.home_district_id is not None:
-        return list(
-            db.scalars(
-                select(Facility.id).where(Facility.district_id == principal.home_district_id)
-            ).all()
-        )
+
     if not (
-        principal.has(Permission.VIEW_REGIONAL) or principal.has(Permission.VIEW_CROSS_FACILITY)
+        principal.has(Permission.VIEW_REGIONAL)
+        or principal.has(Permission.VIEW_CROSS_FACILITY)
+        or principal.has(Permission.VIEW_OWN_FACILITY)
     ):
         return []
+
+    if principal.view_scope is ViewScope.FACILITY:
+        # Pinned to one laboratory. An account with a facility-wide view and no
+        # facility reads nothing rather than everything.
+        return [principal.facility_id] if principal.facility_id is not None else []
+
+    if principal.view_scope is ViewScope.DISTRICT:
+        district_id = read_district_id(db, principal)
+        if district_id is None:
+            # Placed at the block, so a district view is the block it is in.
+            return None
+        # An explicit list rather than ``None``: ``None`` means "everything in
+        # the resolved block", and the block is wider than the district, so
+        # returning it here would hand a district's reader the whole region. An
+        # empty district correctly yields an empty list.
+        return list(
+            db.scalars(select(Facility.id).where(Facility.district_id == district_id)).all()
+        )
+
+    # Regional. Unrestricted within the block, which the caller filters on.
     return None
+
+
+def facility_readable(db: Session, principal: Principal, facility_id: uuid.UUID) -> bool:
+    """Whether this principal may *read* one named facility.
+
+    The read counterpart of ``facility_in_scope``, which answers the same
+    question for acting. They differ for every account whose view is wider than
+    its facility, which since the view scope became grantable is most of them.
+    """
+    if principal.reads_nationally:
+        return True
+    visible = visible_facility_ids(db, principal)
+    if visible is not None:
+        return facility_id in visible
+    block_id = read_block_id(db, principal)
+    if block_id is None:
+        return True
+    owner = db.scalar(
+        select(District.regional_block_id)
+        .join(Facility, Facility.district_id == District.id)
+        .where(Facility.id == facility_id)
+    )
+    return owner == block_id
 
 
 def administers_users_of(db: Session, principal: Principal) -> tuple[str, uuid.UUID | None]:
@@ -209,29 +392,18 @@ def administers_users_of(db: Session, principal: Principal) -> tuple[str, uuid.U
 
 
 def facility_in_scope(db: Session, principal: Principal, facility_id: uuid.UUID) -> bool:
-    """Whether this principal may read one named facility, with the database to hand.
+    """Whether this principal may **act on** one named facility.
 
-    ``Principal.may_read_facility`` answers the same question from the account
-    alone and therefore cannot answer it for a district administrator, whose
-    boundary is a set of rows. Anything holding a session should ask here.
+    Deliberately blind to the view scope. Submitting a batch for a laboratory,
+    attesting its quality control, editing its breakpoints and enrolling it are
+    acts, and widening what somebody may *read* gives them no part of any of
+    them — that separation is the whole reason the view scope exists. A
+    scientist granted a district-wide view still submits for one laboratory.
+
+    ``facility_readable`` is the read counterpart.
     """
-    if principal.is_national:
-        return True
-    if principal.home_facility_id is not None:
-        return facility_id == principal.facility_id
-    visible = visible_facility_ids(db, principal)
-    if visible is None:
-        # Unrestricted within the resolved block, so the block is the boundary.
-        block_id = resolve_block_id(db, principal)
-        if block_id is None:
-            return True
-        owner = db.scalar(
-            select(District.regional_block_id)
-            .join(Facility, Facility.district_id == District.id)
-            .where(Facility.id == facility_id)
-        )
-        return owner == block_id
-    return facility_id in visible
+    permitted = scope_facility_ids(db, principal)
+    return permitted is None or facility_id in permitted
 
 
 def scope_facility_ids(db: Session, principal: Principal) -> list[uuid.UUID] | None:

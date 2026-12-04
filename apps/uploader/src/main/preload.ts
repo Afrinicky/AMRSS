@@ -31,6 +31,12 @@ contextBridge.exposeInMainWorld("amrss", {
   signIn: (input: { identifier: string; password: string }) =>
     ipcRenderer.invoke("auth:signIn", input),
   testConnection: (url: string) => ipcRenderer.invoke("connection:test", url),
+  // Both run before anybody has signed in, and neither returns a credential:
+  // redeeming a code tells this machine which laboratory it is, not who is
+  // using it. See core/discovery.ts.
+  redeemEnrollmentCode: (input: { code: string }) =>
+    ipcRenderer.invoke("connection:redeem", input),
+  refreshConnection: () => ipcRenderer.invoke("connection:refresh"),
   signOut: () => ipcRenderer.invoke("auth:signOut"),
   openWebConsole: () => ipcRenderer.invoke("auth:openWebConsole"),
 

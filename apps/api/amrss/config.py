@@ -41,6 +41,34 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
 
+    #: Where this deployment tells clients to find it, published unauthenticated
+    #: at ``/.well-known/amrss-deployment.json``.
+    #:
+    #: It exists so that an installer already in a laboratory does not have to be
+    #: rebuilt when the programme moves its API, renames a host, or puts a load
+    #: balancer in front of it. The uploader asks the address it was built with
+    #: for the address it should actually use, and follows the answer.
+    #:
+    #: Empty means "the address you reached me on", which is right for
+    #: development and for any deployment that is not behind a proxy that
+    #: rewrites the host. Set it in production, where the request the API sees
+    #: is often not the URL the laboratory typed.
+    public_api_url: str = ""
+    public_web_url: str = ""
+
+    #: Who a laboratory contacts when the software says something is wrong.
+    #: Shown in the uploader in place of a stack trace, so it should be a
+    #: programme address rather than a person who may change job.
+    support_contact: str = ""
+
+    #: How long a facility enrollment code stays redeemable, in days.
+    #:
+    #: Fourteen because the code travels with an installer by email and is typed
+    #: during a visit that gets rescheduled; a day or two would mean reissuing
+    #: most of them. A code that never expired would be a standing invitation in
+    #: an old inbox, long after the installer it came with was superseded.
+    enrollment_code_ttl_days: int = 14
+
     # Target processing time for analytics refresh after upload acceptance (SDD 4.1).
     # Confirmed as a performance requirement at build time; SDD 13.8.
     analytics_refresh_target_minutes: int = 15

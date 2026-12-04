@@ -32,6 +32,7 @@ from amrss.seed.dictionary_data import (
     GENUS_CLSI_GROUPS,
     ORGANISMS,
     SPECIMEN_TYPES,
+    SURVEILLANCE_TIERS,
     OrganismSeed,
 )
 from amrss.seed.methodology_defaults import DEFAULTS, PROVISIONAL_FROM
@@ -63,6 +64,13 @@ def seed_reference_data(db: Session) -> dict[str, int]:
         # Seeded as a starting point only. Once an administrator edits the alert
         # list (SDD 5.2, 13.5) their choice is the operational one, so re-seeding
         # must not silently revert it.
+        # Reference, not a decision: this records what WHO published, so it is
+        # refreshed on every seed even for rows that already exist. The
+        # programme's own watch list is the flag below, and that is not
+        # touched once it exists.
+        tier = SURVEILLANCE_TIERS.get(entry["code"])
+        organism.surveillance_tier = tier[0] if tier else None
+        organism.surveillance_source = tier[1] if tier else None
         if is_new:
             organism.is_organism_of_special_importance = entry["special_importance"]
             # Same rule as the alert list: seeded once, then owned by the

@@ -6,16 +6,24 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from amrss import __version__
 from amrss.api.routers import (
+    access,
     admin,
     auth,
     breakpoints,
+    enrollment,
     ingestion,
+    mapview,
     public,
     quality,
     reports,
     surveillance,
     users,
 )
+
+# Aliased: `settings` is already the name this module gives the deployment
+# configuration a few lines down, and a router module called the same thing
+# would be shadowed by it before it was ever mounted.
+from amrss.api.routers import settings as settings_router
 from amrss.config import get_settings
 
 DESCRIPTION = """
@@ -68,12 +76,41 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(ingestion.router, prefix="/api/v1")
     app.include_router(surveillance.router, prefix="/api/v1")
+    app.include_router(mapview.router, prefix="/api/v1")
     app.include_router(public.router, prefix="/api/v1")
     app.include_router(breakpoints.router, prefix="/api/v1")
     app.include_router(admin.router, prefix="/api/v1")
     app.include_router(quality.router, prefix="/api/v1")
     app.include_router(reports.router, prefix="/api/v1")
     app.include_router(users.router, prefix="/api/v1")
+    app.include_router(access.router, prefix="/api/v1")
+    app.include_router(enrollment.router, prefix="/api/v1")
+    app.include_router(settings_router.router, prefix="/api/v1")
+
+    @app.get(
+        "/.well-known/amrss-deployment.json",
+        tags=["operations"],
+        response_model=enrollment.DeploymentDocument,
+    )
+    def deployment_discovery(request: Request) -> enrollment.DeploymentDocument:
+        """Where this programme's service lives, for a client that already has
+        an address for us and wants to know whether it is still the right one.
+
+        This is what stops an installer already sitting in a laboratory from
+        becoming landfill when the programme moves its API, renames a host or
+        puts a load balancer in front of it. The uploader is built with one
+        address; on every start it asks that address where it should actually
+        be talking, and follows the answer. Changing the deployment then means
+        changing one configuration value here, not reissuing installers to
+        every laboratory in the country.
+
+        At ``/.well-known/`` because that is where RFC 8615 says a document
+        describing a host belongs, and unauthenticated because the only client
+        that needs it has not signed in yet — it is asking so that it can show
+        a sign-in screen at all. It discloses nothing a caller did not already
+        have: these addresses are how they reached this endpoint.
+        """
+        return enrollment.deployment_document(request)
 
     @app.get("/", tags=["operations"])
     def root() -> dict[str, str]:

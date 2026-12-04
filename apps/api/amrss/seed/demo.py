@@ -73,6 +73,47 @@ DISTRICTS = [
     "Tano South",
 ]
 
+#: Which published boundary each demo row is drawn as, by the code in the
+#: bundled geography file. The block is one ISO 3166-2 region; the districts are
+#: that region's code and a slug of the district name.
+#:
+#: Written out rather than derived, because deriving it would hide the one thing
+#: worth being explicit about: linking a surveillance block to an administrative
+#: boundary is an assertion somebody makes, not a fact the software can infer
+#: from a name that happens to match.
+BLOCK_BOUNDARY = "GH-AF"
+DISTRICT_BOUNDARIES = [
+    "GH-AF.asunafo-north",
+    "GH-AF.asunafo-south",
+    "GH-AF.asutifi-north",
+    "GH-AF.asutifi-south",
+    "GH-AF.tano-north",
+    "GH-AF.tano-south",
+]
+
+#: Where each demo laboratory sits, in decimal degrees.
+#:
+#: Synthetic, like the names. Each point was drawn at random inside the real
+#: polygon of the district it belongs to and kept at least ten kilometres from
+#: every other, so the map exercises overlapping-pin behaviour honestly — but no
+#: point is any hospital's actual position, and none should ever be read as one.
+#:
+#: AHA-010 is absent on purpose. It is an active, contributing laboratory with
+#: no coordinates, which is the common case in a real deployment's first year
+#: and the one the district-centroid fallback exists for. A demo in which every
+#: facility had a position would never show that path working.
+COORDINATES = {
+    "AHA-001": (7.215, -2.2079),
+    "AHA-002": (6.8599, -2.6403),
+    "AHA-003": (6.5453, -2.6249),
+    "AHA-004": (7.0399, -2.4948),
+    "AHA-005": (6.8814, -2.4105),
+    "AHA-006": (7.21, -1.9799),
+    "AHA-007": (6.7279, -2.793),
+    "AHA-008": (7.205, -2.0983),
+    "AHA-009": (7.2279, -2.3025),
+}
+
 #: (facility code, name, district index, status, qc, eqa, schedule, weeks since last upload)
 #:
 #: **These are not real laboratories and must never be read as a roster.** No
@@ -143,11 +184,10 @@ USERS = [
         None,
         DEMO_DISTRICT_INDEX,
     ),
-    ("steward@amrss-demo.org", "Demo Data Steward", Role.DATA_STEWARD, None, None),
-    ("auditor@amrss-demo.org", "Demo Auditor", Role.AUDITOR, None, None),
     # The regional AMR administrator above is now the single overall authority —
-    # it holds what a separate system administrator used to, so the demo no
-    # longer seeds one.
+    # it holds what a separate system administrator used to, and what the
+    # retired data steward used to, so the demo no longer seeds either. The
+    # audit trail is the superadmin's to read, so there is no auditor account.
     ("lab@amrss-demo.org", "Demo Laboratory Scientist", Role.LABORATORY_STAFF, "AHA-001", None),
     (
         "facility.admin@amrss-demo.org",
@@ -398,11 +438,15 @@ def build_demo_block(db: Session) -> int:
         status="active",
         activated_at=today - timedelta(days=400),
         whonet_config_standard="2026.1",
+        boundary_code=BLOCK_BOUNDARY,
     )
     db.add(block)
     db.flush()
 
-    districts = [District(regional_block_id=block.id, name=name) for name in DISTRICTS]
+    districts = [
+        District(regional_block_id=block.id, name=name, boundary_code=boundary)
+        for name, boundary in zip(DISTRICTS, DISTRICT_BOUNDARIES, strict=True)
+    ]
     db.add_all(districts)
     db.flush()
 
@@ -411,6 +455,7 @@ def build_demo_block(db: Session) -> int:
         last_upload = (
             None if status is not FacilityStatus.ACTIVE else now - timedelta(weeks=weeks_since)
         )
+        latitude, longitude = COORDINATES.get(code, (None, None))
         facility = Facility(
             district_id=districts[district_index].id,
             code=code,
@@ -425,6 +470,8 @@ def build_demo_block(db: Session) -> int:
             last_accepted_upload_at=last_upload,
             mou_signed_on=today - timedelta(days=380),
             mou_reference=f"MOU/{code}/2025",
+            latitude=latitude,
+            longitude=longitude,
         )
         db.add(facility)
         facilities[code] = facility

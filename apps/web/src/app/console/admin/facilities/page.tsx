@@ -12,7 +12,7 @@ import { Modal } from "@/components/modal";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { api } from "@/lib/api";
 import { requireProfile } from "@/lib/session";
-import type { AdminFacility, DistrictRef, FacilityStatus } from "@/lib/api";
+import type { AdminFacility, DistrictRef, EnrollmentCode, FacilityStatus } from "@/lib/api";
 
 import {
   createDistrict,
@@ -20,7 +20,9 @@ import {
   deleteDistrict,
   deleteFacility,
   enrollFacility,
+  mintEnrollmentCode,
   resetData,
+  revokeEnrollmentCode,
   transitionFacility,
   updateFacility,
 } from "./actions";
@@ -68,7 +70,15 @@ const LABEL = "block text-xs font-medium uppercase tracking-wide text-ink-muted"
 export default async function FacilitiesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ facility_status?: string; error?: string; ok?: string }>;
+  searchParams: Promise<{
+    facility_status?: string;
+    error?: string;
+    ok?: string;
+    /** The plaintext of a code just minted. It exists nowhere else — the
+     * server kept only a hash — so it is carried here to be shown once. */
+    minted?: string;
+    for?: string;
+  }>;
 }) {
   const profile = await requireProfile();
   const params = await searchParams;
@@ -77,10 +87,24 @@ export default async function FacilitiesPage({
   // authority — the API refuses them for anyone else regardless.
   const canPurge = profile.permissions.includes("data:purge");
 
-  const [facilities, districts, blocks] = await Promise.all([
+  // Issuing codes is the enrolling administrator's job, so the section appears
+  // only for the permission that covers it. A failure to read them must not
+  // take the whole enrollment page down with it — an administrator who came
+  // here to activate a laboratory should not be blocked by a side panel.
+  const canEnroll = profile.permissions.includes("facility:enroll");
+
+  // The region list needs `block:manage`, which a district administrator does
+  // not hold — and it is only used to choose a region when creating a district,
+  // which a district administrator also cannot do. Without this catch the
+  // whole page threw for exactly the role that comes here most: the one that
+  // enrolls laboratories and issues their codes.
+  const [facilities, districts, blocks, codes] = await Promise.all([
     api.facilities({ facility_status: params.facility_status }),
     api.districts(),
-    api.blocks(),
+    profile.permissions.includes("block:manage")
+      ? api.blocks().catch(() => [] as { id: string; name: string }[])
+      : [],
+    canEnroll ? api.enrollmentCodes(true).catch(() => [] as EnrollmentCode[]) : [],
   ]);
 
   const ordered = [...facilities].sort(
@@ -121,6 +145,15 @@ export default async function FacilitiesPage({
         {params.ok ? <Notice tone="ok">{params.ok}</Notice> : null}
 
         <RegistrationForms districts={districts} blocks={blocks} />
+
+        {canEnroll ? (
+          <EnrollmentCodes
+            codes={codes}
+            facilities={facilities}
+            minted={params.minted}
+            mintedFor={params.for}
+          />
+        ) : null}
 
         <nav
           aria-label="Filter by status"
@@ -359,13 +392,14 @@ function RegistrationForms({
               className={FIELD}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <Position idPrefix="new" />
+          <div className="sm:col-span-2">
             <label htmlFor="enrollment_notes" className={LABEL}>
               Notes
             </label>
             <textarea id="enrollment_notes" name="enrollment_notes" rows={2} className={FIELD} />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="sm:col-span-2">
             <button
               type="submit"
               className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
@@ -417,6 +451,73 @@ function RegistrationForms({
     </div>
   );
 }
+
+/** Latitude and longitude, as one field.
+ *
+ * One grid cell holding two inputs, rather than two cells, because the grid
+ * would otherwise be free to break the pair across a row — and a latitude
+ * sitting alone at the end of one line with its longitude at the start of the
+ * next is how somebody fills in half a position and saves. The database
+ * refuses that, but refusing it is a worse outcome than never inviting it.
+ */
+function Position({
+  idPrefix,
+  latitude = null,
+  longitude = null,
+  fallbackTo,
+}: {
+  idPrefix: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  fallbackTo?: string;
+}) {
+  return (
+    <div className="sm:col-span-2">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor={`lat-${idPrefix}`} className={LABEL}>
+            Latitude
+          </label>
+          <input
+            id={`lat-${idPrefix}`}
+            name="latitude"
+            type="number"
+            step="any"
+            min={-90}
+            max={90}
+            defaultValue={latitude ?? ""}
+            placeholder="7.2150"
+            className={FIELD}
+          />
+        </div>
+        <div>
+          <label htmlFor={`lon-${idPrefix}`} className={LABEL}>
+            Longitude
+          </label>
+          <input
+            id={`lon-${idPrefix}`}
+            name="longitude"
+            type="number"
+            step="any"
+            min={-180}
+            max={180}
+            defaultValue={longitude ?? ""}
+            placeholder="-2.2079"
+            className={FIELD}
+          />
+        </div>
+      </div>
+      {latitude === null ? (
+        <p className="mt-1 text-xs text-ink-muted">
+          {fallbackTo
+            ? `Drawn at the centre of ${fallbackTo} until set.`
+            : "Optional. Without one, the laboratory is drawn at its district centre."}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 
 function ManageFacility({
   facility,
@@ -508,7 +609,13 @@ function ManageFacility({
               className={FIELD}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <Position
+            idPrefix={facility.id}
+            latitude={facility.latitude}
+            longitude={facility.longitude}
+            fallbackTo={facility.district_name}
+          />
+          <div className="sm:col-span-2">
             <label htmlFor={`notes-${facility.id}`} className={LABEL}>
               Notes
             </label>
@@ -520,7 +627,7 @@ function ManageFacility({
               className={FIELD}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="sm:col-span-2">
             <button
               type="submit"
               className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
@@ -813,5 +920,225 @@ function FilterChip({
     >
       {label}
     </Link>
+  );
+}
+
+/**
+ * Enrollment codes.
+ *
+ * The answer to a problem that sounds administrative and is actually the
+ * difference between software a laboratory can install and software it cannot.
+ * A fresh uploader has to learn two things before it can do anything: which
+ * server to talk to, and which facility it is. The first arrives baked into the
+ * installer or from the programme's discovery document. The second cannot,
+ * because one installer serves every facility in the country — so an
+ * administrator mints a code naming the laboratory and sends it with the
+ * installer, and the scientist types it once.
+ *
+ * Two things govern the design of this panel.
+ *
+ * **The code is shown exactly once.** Only its hash is stored, for the same
+ * reason a password's is, so there is no "show code" button to add later and
+ * the interface has to say so rather than let an administrator close the page
+ * and come back for it.
+ *
+ * **A code is not a credential.** Redeeming one returns a facility's identity
+ * and the programme's addresses; the person still signs in with their own
+ * account. That is why it can be sent by email at all, and it is worth saying
+ * on the screen where somebody is deciding how to send it.
+ */
+function EnrollmentCodes({
+  codes,
+  facilities,
+  minted,
+  mintedFor,
+}: {
+  codes: EnrollmentCode[];
+  facilities: AdminFacility[];
+  minted?: string;
+  mintedFor?: string;
+}) {
+  // Outstanding first: they are the ones that still do something, and the rest
+  // are kept only so an administrator can see what became of a code they sent.
+  const outstanding = codes.filter((code) => code.state === "outstanding");
+  const closed = codes.filter((code) => code.state !== "outstanding");
+
+  return (
+    <section
+      id="enrollment-codes"
+      aria-labelledby="enrollment-codes-heading"
+      className="rounded-[--radius-card] border border-line bg-surface"
+    >
+      <div className="border-b border-line px-4 py-3">
+        <h2 id="enrollment-codes-heading" className="text-sm font-semibold text-ink">
+          Enrollment codes
+        </h2>
+        <p className="mt-0.5 text-xs text-ink-muted">
+          Sent with the installer so a laboratory computer knows which facility it is. A code
+          names a facility and grants nothing — whoever receives it still signs in with their own
+          account.
+        </p>
+      </div>
+
+      {minted ? (
+        <div className="border-b border-line bg-sir-s/5 px-4 py-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-ink-muted">
+            New code{mintedFor ? ` for ${mintedFor}` : ""}
+          </p>
+          <p className="tabular mt-1.5 select-all break-all font-mono text-lg font-semibold tracking-wider text-ink">
+            {minted}
+          </p>
+          <p className="mt-1.5 text-xs text-ink-muted">
+            Copy it now. Only a hash of it was stored, so it cannot be shown again — leaving this
+            page means issuing another.
+          </p>
+        </div>
+      ) : null}
+
+      <form action={mintEnrollmentCode} className="grid gap-4 px-4 py-4 sm:grid-cols-4">
+        <label className="sm:col-span-1">
+          <span className={LABEL}>Facility</span>
+          <select name="facility_id" className={FIELD} required defaultValue="">
+            <option value="" disabled>
+              Choose…
+            </option>
+            {facilities.map((facility) => (
+              <option key={facility.id} value={facility.id}>
+                {facility.code} — {facility.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="sm:col-span-2">
+          <span className={LABEL}>What it is for</span>
+          <input
+            name="label"
+            className={FIELD}
+            required
+            minLength={3}
+            placeholder="Bench workstation, sent to the laboratory manager"
+          />
+        </label>
+        <label>
+          <span className={LABEL}>Computers</span>
+          <input
+            name="max_redemptions"
+            type="number"
+            min={1}
+            max={5}
+            defaultValue={1}
+            className={FIELD}
+          />
+        </label>
+        <div className="sm:col-span-4">
+          <button
+            type="submit"
+            className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-medium text-on-brand"
+          >
+            Issue code
+          </button>
+        </div>
+      </form>
+
+      {outstanding.length === 0 && closed.length === 0 ? (
+        <div className="px-4 pb-4">
+          <EmptyState>No codes have been issued for these facilities.</EmptyState>
+        </div>
+      ) : (
+        <ScrollTable>
+          <thead>
+            <tr>
+              <th scope="col" className="px-3 py-2 text-left font-medium">
+                Facility
+              </th>
+              <th scope="col" className="px-3 py-2 text-left font-medium">
+                Code
+              </th>
+              <th scope="col" className="px-3 py-2 text-left font-medium">
+                For
+              </th>
+              <th scope="col" className="px-3 py-2 text-left font-medium">
+                Issued by
+              </th>
+              <th scope="col" className="px-3 py-2 text-left font-medium">
+                Expires
+              </th>
+              <th scope="col" className="px-3 py-2 text-left font-medium">
+                Used
+              </th>
+              <th scope="col" className="px-3 py-2 text-left font-medium">
+                State
+              </th>
+              <th scope="col" className="px-3 py-2">
+                <span className="sr-only">Withdraw</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...outstanding, ...closed].map((code) => (
+              <CodeRow key={code.id} code={code} />
+            ))}
+          </tbody>
+        </ScrollTable>
+      )}
+    </section>
+  );
+}
+
+function CodeRow({ code }: { code: EnrollmentCode }) {
+  const live = code.state === "outstanding";
+  return (
+    <tr className={live ? undefined : "text-ink-muted"}>
+      <td className="px-3 py-2">
+        <div className="font-medium text-ink">{code.facility_code}</div>
+        <div className="text-xs text-ink-muted">{code.facility_name}</div>
+      </td>
+      <td className="tabular px-3 py-2 font-mono text-xs">{code.code_hint}…</td>
+      <td className="max-w-[22ch] truncate px-3 py-2 text-xs" title={code.label ?? undefined}>
+        {code.label ?? "—"}
+      </td>
+      <td className="max-w-[20ch] truncate px-3 py-2 text-xs" title={code.issued_by_label}>
+        {code.issued_by_label}
+      </td>
+      <td className="tabular px-3 py-2 text-xs">{formatDate(code.expires_at)}</td>
+      <td className="tabular px-3 py-2 text-xs">
+        {code.redemption_count} of {code.max_redemptions}
+        {code.last_redeemed_at ? (
+          <div className="text-ink-muted">{formatDateTime(code.last_redeemed_at)}</div>
+        ) : null}
+      </td>
+      <td className="px-3 py-2">
+        <span
+          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+            live ? "bg-sir-s/10 text-sir-s" : "bg-surface-muted text-ink-muted"
+          }`}
+        >
+          {code.state}
+        </span>
+        {code.revoked_reason ? (
+          <div className="mt-0.5 max-w-[20ch] truncate text-[11px]" title={code.revoked_reason}>
+            {code.revoked_reason}
+          </div>
+        ) : null}
+      </td>
+      <td className="px-3 py-2">
+        {live ? (
+          <form action={revokeEnrollmentCode} className="flex items-center gap-1.5">
+            <input type="hidden" name="code_id" value={code.id} />
+            <input
+              name="reason"
+              required
+              minLength={3}
+              placeholder="Why"
+              aria-label={`Why the code for ${code.facility_code} is being withdrawn`}
+              className="w-28 rounded-md border border-line bg-surface px-2 py-1 text-xs text-ink"
+            />
+            <button type="submit" className="text-xs font-medium text-sir-r">
+              Withdraw
+            </button>
+          </form>
+        ) : null}
+      </td>
+    </tr>
   );
 }

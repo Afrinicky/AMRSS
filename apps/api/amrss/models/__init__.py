@@ -11,10 +11,16 @@ from amrss.models.governance import (
     EmergingSignal,
     MethodologyVersion,
 )
-from amrss.models.identity import AppUser
+from amrss.models.identity import AppUser, RoleDefinition, UserPermissionGrant
 from amrss.models.quality import EqaRecord, QcAttestation
-from amrss.models.region import District, Facility, RegionalBlock
+from amrss.models.region import (
+    District,
+    Facility,
+    FacilityEnrollmentCode,
+    RegionalBlock,
+)
 from amrss.models.reports import GeneratedReport
+from amrss.models.settings import PlatformSetting
 from amrss.models.surveillance import (
     AstResult,
     Isolate,
@@ -37,12 +43,16 @@ __all__ = [
     "EqaRecord",
     "Facility",
     "FacilityCodeMapping",
+    "FacilityEnrollmentCode",
     "GeneratedReport",
     "Isolate",
     "MethodologyVersion",
     "PhenotypeFlag",
+    "PlatformSetting",
     "QcAttestation",
     "RegionalBlock",
+    "RoleDefinition",
     "UploadBatch",
     "UploadQcFinding",
+    "UserPermissionGrant",
 ]

@@ -2,8 +2,9 @@ import { notFound } from "next/navigation";
 
 import { FreshnessBanner, formatPeriod } from "@/components/context-panels";
 import { EmpiricGuidance } from "@/components/empiric-guidance";
-import { SiteTabs } from "@/components/site-tabs";
+import { FilterBar, scopeParams } from "@/components/filter-bar";
 import { PageHeading, Shell } from "@/components/shell";
+import { SiteTabs } from "@/components/site-tabs";
 import { api } from "@/lib/api";
 import { requireProfile } from "@/lib/session";
 import { siteSlug } from "@/lib/sites";
@@ -12,17 +13,46 @@ export const metadata = { title: "Empiric guidance" };
 
 export default async function ConsoleEmpiricSite({
   params,
+  searchParams,
 }: {
   params: Promise<{ site: string }>;
+  searchParams: Promise<{
+    district_id?: string;
+    facility_id?: string;
+    care_setting?: string;
+    date_from?: string;
+    date_to?: string;
+  }>;
 }) {
-  const { site: slug } = await params;
-  const [profile, sitesResponse] = await Promise.all([requireProfile(), api.empiricSites()]);
+  const [{ site: slug }, filters] = await Promise.all([params, searchParams]);
+  const [profile, sitesResponse, scope] = await Promise.all([
+    requireProfile(),
+    api.empiricSites(),
+    api.scope(),
+  ]);
   const sites = sitesResponse.sites;
   const match = sites.find((entry) => siteSlug(entry.site) === slug);
   if (!match) notFound();
 
-  const empiric = await api.empiric({ site: match.site });
+  // The same filter the antibiogram and trend views take, and for the same
+  // reason: an empiric recommendation drawn from the whole region is a
+  // different recommendation from one drawn from the district a patient is
+  // actually in, and a clinician choosing therapy before a culture result
+  // needs to be able to say which they are reading.
+  const empiric = await api.empiric({
+    site: match.site,
+    ...scopeParams(filters),
+    care_setting: filters.care_setting,
+    date_from: filters.date_from,
+    date_to: filters.date_to,
+  });
   const period = formatPeriod(empiric.antibiogram.freshness);
+
+  // Carried on the site tabs, so moving between sites keeps the filter rather
+  // than quietly widening back to everything.
+  const carried = new URLSearchParams(
+    Object.entries(filters).filter(([, value]) => value) as [string, string][],
+  ).toString();
 
   return (
     <Shell profile={profile} current="/console/empiric">
@@ -32,7 +62,22 @@ export default async function ConsoleEmpiricSite({
       />
 
       <div className="mt-6 space-y-6">
-        <SiteTabs sites={sites} current={match.site} basePath="/console/empiric" />
+        <SiteTabs
+          sites={sites}
+          current={match.site}
+          basePath="/console/empiric"
+          query={carried ? `?${carried}` : ""}
+        />
+
+        <FilterBar
+          scope={scope}
+          districtId={filters.district_id}
+          facilityId={filters.facility_id}
+          careSetting={filters.care_setting}
+          dateFrom={filters.date_from}
+          dateTo={filters.date_to}
+        />
+
         <FreshnessBanner freshness={empiric.antibiogram.freshness} />
         <EmpiricGuidance
           empiric={empiric}

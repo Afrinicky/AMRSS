@@ -1,11 +1,13 @@
 import Link from "next/link";
 
-import { NavOverflow } from "@/components/nav-overflow";
+import type { NavIcon } from "@/components/nav-icons";
+import { NavPill, type PillItem } from "@/components/nav-pill";
 import type { Profile } from "@/lib/api";
 
-/** Any one of these opens the surveillance views. Roles holding none of them —
- * the system administrator and the auditor — are kept away from pages that
- * would answer 403, and land somewhere they can work instead. */
+/** Any one of these opens the surveillance views. An account holding none of
+ * them — which a custom role can be, and a facility administrator granted
+ * nothing beyond its own accounts is — is kept away from pages that would
+ * answer 403, and lands somewhere it can work instead. */
 const SURVEILLANCE = [
   "surveillance:view_regional",
   "surveillance:view_cross_facility",
@@ -39,10 +41,10 @@ export function landingPathFor(profile: Profile): string {
  * SDD 7 requires enforcement at the API layer.
  *
  * `permission` accepts a list, satisfied by holding any one of them. Two roles
- * need that: a system administrator and a facility administrator both reach
+ * need that: a regional administrator and a facility administrator both reach
  * Accounts by different permissions, and previously the surveillance links
- * were shown unconditionally — so the two roles that hold no surveillance
- * permission at all were offered nine links that answer 403. */
+ * were shown unconditionally — so an account holding no surveillance
+ * permission at all was offered nine links that answer 403. */
 /** `primary` entries sit in the header row; the rest live behind "More".
  *
  * Thirteen destinations never fitted one row — at 1440px the header wrapped
@@ -58,6 +60,7 @@ export function landingPathFor(profile: Profile): string {
 const NAV: Array<{
   href: string;
   label: string;
+  icon: NavIcon;
   permission: string | string[] | null;
   /** Shown only to these roles, whatever permissions they hold. One entry needs
    * it: national oversight is not a permission — a regional administrator holds
@@ -68,30 +71,32 @@ const NAV: Array<{
   roles?: string[];
   primary?: boolean;
 }> = [
-  { href: "/console", label: "Overview", permission: SURVEILLANCE, primary: true },
-  { href: "/console/empiric", label: "Empiric guidance", permission: SURVEILLANCE, primary: true },
-  { href: "/console/antibiogram", label: "Antibiogram", permission: SURVEILLANCE, primary: true },
-  { href: "/console/organisms", label: "Organisms", permission: SURVEILLANCE, primary: true },
-  { href: "/console/antibiotics", label: "Antibiotics", permission: SURVEILLANCE, primary: true },
-  { href: "/console/specimens", label: "Specimens", permission: SURVEILLANCE, primary: true },
-  { href: "/console/trends", label: "Trends", permission: SURVEILLANCE, primary: true },
-  { href: "/console/national", label: "National", permission: null, roles: ["superadmin"] },
-  { href: "/console/alerts", label: "Alerts", permission: SURVEILLANCE },
-  { href: "/console/comparison", label: "Comparison", permission: "surveillance:view_regional" },
-  { href: "/console/coverage", label: "Coverage", permission: "surveillance:view_regional" },
-  { href: "/console/reports", label: "Reports", permission: "surveillance:view_regional" },
-  { href: "/console/admin", label: "Administration", permission: ADMIN_CONSOLE },
-  { href: "/console/admin/users", label: "Accounts", permission: USER_ADMIN },
+  { href: "/console", label: "Overview", icon: "overview", permission: SURVEILLANCE, primary: true },
+  { href: "/console/empiric", label: "Empiric guidance", icon: "empiric", permission: SURVEILLANCE, primary: true },
+  { href: "/console/antibiogram", label: "Antibiogram", icon: "antibiogram", permission: SURVEILLANCE, primary: true },
+  { href: "/console/organisms", label: "Organisms", icon: "organisms", permission: SURVEILLANCE, primary: true },
+  { href: "/console/antibiotics", label: "Antibiotics", icon: "antibiotics", permission: SURVEILLANCE, primary: true },
+  { href: "/console/specimens", label: "Specimens", icon: "specimens", permission: SURVEILLANCE, primary: true },
+  { href: "/console/trends", label: "Trends", icon: "trends", permission: SURVEILLANCE, primary: true },
+  { href: "/console/national", label: "National", icon: "national", permission: null, roles: ["superadmin"] },
+  { href: "/console/alerts", label: "Alerts", icon: "alerts", permission: SURVEILLANCE },
+  { href: "/console/comparison", label: "Comparison", icon: "comparison", permission: "surveillance:view_regional" },
+  { href: "/console/coverage", label: "Coverage", icon: "coverage", permission: "surveillance:view_regional" },
+  { href: "/console/reports", label: "Reports", icon: "reports", permission: "surveillance:view_regional" },
+  { href: "/console/admin", label: "Administration", icon: "administration", permission: ADMIN_CONSOLE },
+  { href: "/console/admin/users", label: "Accounts", icon: "accounts", permission: USER_ADMIN },
 ];
 
+/** The six tiers, plus the retired values an account may still carry until the
+ * migration that reassigns it has run — labelled rather than shown raw. */
 const ROLE_LABELS: Record<string, string> = {
   clinician: "Clinician",
-  laboratory_staff: "Laboratory staff",
+  laboratory_staff: "Laboratory scientist",
   facility_administrator: "Facility administrator",
-  data_steward: "Data steward",
   district_amr_administrator: "District AMR administrator",
   regional_amr_administrator: "Regional AMR administrator",
   superadmin: "Superadmin",
+  data_steward: "Data steward",
   auditor: "Auditor",
   system_administrator: "System administrator",
 };
@@ -111,10 +116,21 @@ export function Shell({
     const needed = Array.isArray(item.permission) ? item.permission : [item.permission];
     return needed.some((permission) => profile.permissions.includes(permission));
   });
-  const inRow = visible.filter((item) => item.primary);
-  const inMenu = visible
-    .filter((item) => !item.primary)
-    .map((item) => ({ href: item.href, label: item.label, active: item.href === current }));
+  const toPill = (item: (typeof NAV)[number]): PillItem => ({
+    href: item.href,
+    label: item.label,
+    icon: item.icon,
+    active: item.href === current,
+  });
+  const inRow = visible.filter((item) => item.primary).map(toPill);
+  const inMenu = visible.filter((item) => !item.primary).map(toPill);
+
+  const initials = profile.full_name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
 
   return (
     <div className="min-h-screen">
@@ -125,90 +141,48 @@ export function Shell({
         Skip to content
       </a>
 
-      {/* The header carries the brand green rather than sitting white on white.
-          It is chrome only — no clinical value is ever encoded in it.
-
-          Below `lg`, the navigation would stack into a column taller than the
-          first screenful of content, so the row reorders: brand and account sit
-          on one line and the navigation becomes a single horizontally
-          scrollable row beneath them. `order` does the reordering rather than
-          duplicated markup, so there is one nav in the accessibility tree, not
-          two.
-
-          Above `lg` the navigation never wraps — the entries past the seventh
-          are behind the "More" control, which is what keeps this header one row
-          tall at every width instead of two. */}
-      {/* `z-40`: `.culture-field` sets `isolation: isolate`, so the header is
-          its own stacking context. Without an explicit z-index it paints in
-          document order, which put the page hero — also a `.culture-field` —
-          over the navigation menu. */}
-      <header className="brand-gradient brand-edge-bottom culture-field relative z-40">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-2.5 sm:px-6 lg:flex-nowrap">
-          <Link href="/console" className="order-1 flex shrink-0 items-center gap-2.5">
-            <CultureMark />
-            <span className="flex items-baseline gap-2">
-              <span className="text-lg font-semibold tracking-tight text-on-brand">
-                AMR<span className="accent-text">SS</span>
-              </span>
-              {/* The spelled-out name only appears once there is room for it
-                  beside a full navigation row; below that it pushed "Coverage"
-                  onto a second line on its own. */}
-              <span className="hidden text-xs text-on-brand-muted 2xl:inline">
-                Antimicrobial Resistance Surveillance
-              </span>
+      <NavPill
+        items={inRow}
+        overflow={inMenu}
+        brand={
+          <Link href="/console" className="nav-brand">
+            <span className="nav-brand-badge">
+              <CultureMark className="size-7" />
+            </span>
+            <span className="text-lg font-semibold tracking-tight">
+              AMR<span className="accent-text">SS</span>
             </span>
           </Link>
-
-          <nav
-            aria-label="Main"
-            className="scroll-row order-3 -mx-1 flex w-full min-w-0 items-center gap-0.5 overflow-x-auto px-1 lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:px-0"
-          >
-            {inRow.map((item) => {
-              const active = item.href === current;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex h-11 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-white/15 text-on-brand shadow-[inset_0_-2px_0_0_var(--color-accent)]"
-                      : "text-on-brand-muted hover:bg-white/10 hover:text-on-brand"
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-            <NavOverflow items={inMenu} />
-          </nav>
-
-          <div className="order-2 ml-auto flex shrink-0 items-center gap-2 text-right lg:order-3">
-            <div className="hidden min-w-0 sm:block">
-              <div className="truncate text-sm font-medium text-on-brand">{profile.full_name}</div>
+        }
+        trailing={
+          <>
+            {/* The initials carry identity in the pill; the name and role
+                appear beside them where there is room, and in the panel on a
+                narrow screen, which is where the two read out in full. */}
+            <span className="nav-avatar" aria-hidden>
+              {initials}
+            </span>
+            <div className="min-w-0 xl:hidden 2xl:block">
+              <div className="truncate text-sm font-medium text-on-brand">
+                {profile.full_name}
+              </div>
               <div className="truncate text-xs text-on-brand-muted">
                 {ROLE_LABELS[profile.role] ?? profile.role}
               </div>
             </div>
-            <Link
-              href="/console/account/password"
-              className="hidden h-11 items-center rounded-lg border border-white/25 px-3.5 text-sm text-on-brand-muted transition-colors hover:bg-white/10 hover:text-on-brand sm:flex"
-            >
+            <Link href="/console/account/password" className="nav-action">
               Password
             </Link>
             <form action="/api/signout" method="post">
-              <button
-                type="submit"
-                className="flex h-11 items-center rounded-lg border border-white/25 px-3.5 text-sm text-on-brand-muted transition-colors hover:bg-white/10 hover:text-on-brand"
-              >
+              <button type="submit" className="nav-action">
                 Sign out
               </button>
             </form>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
-      <main id="main" className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6">
+      <main id="main" className="mx-auto max-w-[1440px] px-4 pb-8 pt-2 sm:px-6">
         {/* Shown on every page rather than only on the account screen: the
             window between an administrative reset and the owner choosing their
             own password is the window in which the audit trail cannot say who
@@ -226,7 +200,7 @@ export function Shell({
         {children}
       </main>
 
-      <footer className="brand-gradient brand-edge-top culture-field mt-4">
+      <footer className="brand-gradient brand-edge-top mt-4">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6">
           <div className="flex items-center gap-2.5">
             <CultureMark />
@@ -297,7 +271,7 @@ export function PageHeading({
   aside?: React.ReactNode;
 }) {
   return (
-    <section className="brand-gradient brand-edge-bottom culture-field mb-6 overflow-hidden rounded-[--radius-card]">
+    <section className="brand-gradient brand-edge-bottom mb-6 overflow-hidden rounded-[--radius-card]">
       <div className="flex flex-wrap items-center justify-between gap-6 px-4 py-5 sm:px-6">
         <div className="min-w-[16rem] flex-1">
           <h1 className="text-2xl font-semibold tracking-tight text-on-brand">{title}</h1>

@@ -41,11 +41,9 @@ interprets against. Regions, districts and laboratories follow from
 | `superadmin` | Everything, nationally. The only role that creates a regional block, publishes the national breakpoint table, or permits a facility to depart from it, and the only one that reaches **National oversight** — every region's reporting and quality at once. Need belong to no facility or region. |
 | `regional_amr_administrator` | Everything within its own block: its facilities, its accounts, its uploads, its methodology. Nothing outside it. |
 | `district_amr_administrator` | One district of that block: its laboratories' uploads and accounts. It does not set the region's alerting, methodology, dictionary or quality gating — a district changing those would move the figures of the districts beside it. |
-| `data_steward` | Batch review and dictionary stewardship across the block. |
 | `facility_administrator` | One laboratory's accounts, and its local breakpoints where an override has been granted. |
-| `laboratory_staff` | Uploads and QC attestations for one laboratory. |
-| `clinician` | The regional antibiogram and empiric guidance. |
-| `auditor` | The audit trail, and nothing else — so accountability stays independent of the administration it examines. |
+| `laboratory_staff` | Uploads and QC attestations for one laboratory — its own, and never another's. Reads a district by default. |
+| `clinician` | Reads and filters surveillance; contributes nothing and modifies nothing. Reads a district by default. |
 
 Two rules keep the ladder from being climbable: an administrator reaches only
 accounts inside its own scope, and may grant no role above its own. So a

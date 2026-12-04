@@ -34,10 +34,6 @@
    * flat swatch: --chrome-ink 10.0:1, --chrome-ink-muted 7.0:1. */
   --color-chrome-from: #124a30;
   --color-chrome-to: #0d3a26;
-  /* The far, lighter end of the chrome gradient. Separate from `from`/`to` so
-   * the band keeps its light-to-dark life in both themes: in light it lifts
-   * towards the mid green, in dark it lifts barely at all. */
-  --color-chrome-lift: #1f7a4c;
   --color-chrome-ink: #eaf6ef;
   --color-chrome-ink-muted: #a9cfba;
 
@@ -119,7 +115,6 @@
      * exist precisely so the header does not invert into a light slab. */
     --color-chrome-from: #0d2c1d;
     --color-chrome-to: #071a11;
-    --color-chrome-lift: #123a25;
     --color-chrome-ink: #e4f2ea;
     --color-chrome-ink-muted: #8fb6a0;
 
@@ -189,23 +184,20 @@ body {
  * muted text at 2.4:1. The chrome scale darkens instead, and the measured
  * contrast on the rendered gradient is the same in both themes. */
 .brand-gradient {
-  background:
-    radial-gradient(
-      90% 120% at 96% 8%,
-      color-mix(in srgb, var(--color-accent-strong) 20%, transparent) 0%,
-      transparent 55%
-    ),
-    radial-gradient(
-      110% 130% at 82% -20%,
-      color-mix(in srgb, var(--color-chrome-lift) 70%, transparent) 0%,
-      transparent 62%
-    ),
-    linear-gradient(
-      135deg,
-      var(--color-chrome-to) 0%,
-      var(--color-chrome-from) 58%,
-      var(--color-chrome-lift) 100%
-    );
+  /* One gentle linear wash, and nothing else.
+   *
+   * This carried three stacked gradients: a gold radial at the top right, a
+   * lighter-green radial beside it, and a 135° linear running to the lift
+   * colour. Together they made the right-hand end of every green band read as
+   * green turning to yellow, which is not what a deep green band is for — the
+   * gold belongs on the hairline seam and on accent text, where it means
+   * something, not smeared across the surface behind readable text.
+   *
+   * Top to bottom rather than on a diagonal, so a band keeps the same two
+   * colours at both ends however wide the viewport is. A diagonal on a 1440px
+   * header puts a different colour under the account controls than under the
+   * wordmark, and that is the asymmetry that read as a mix. */
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
   color: var(--color-on-brand);
 }
 
@@ -258,29 +250,6 @@ body {
 
 .brand-soft {
   background: linear-gradient(160deg, var(--color-brand-50) 0%, var(--color-surface) 70%);
-}
-
-/* A faint culture-plate lattice. Antimicrobial identity without putting
- * decoration anywhere near a susceptibility figure — it appears only on brand
- * chrome, never behind data. */
-.culture-field {
-  position: relative;
-  isolation: isolate;
-}
-.culture-field::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.5;
-  background-image:
-    radial-gradient(circle at 12% 30%, rgb(255 255 255 / 0.09) 0 2px, transparent 2.5px),
-    radial-gradient(circle at 32% 72%, rgb(255 255 255 / 0.07) 0 3px, transparent 3.5px),
-    radial-gradient(circle at 58% 22%, rgb(255 255 255 / 0.06) 0 2px, transparent 2.5px),
-    radial-gradient(circle at 76% 62%, rgb(255 255 255 / 0.08) 0 2.5px, transparent 3px),
-    radial-gradient(circle at 91% 38%, rgb(255 255 255 / 0.05) 0 3px, transparent 3.5px);
-  background-size: 220px 180px;
 }
 
 /* --- Susceptibility ring --------------------------------------------------
@@ -364,6 +333,399 @@ body {
  * that entries exist past the right edge, and a clinician on a shared facility
  * phone would never find "Coverage". Momentum scrolling and scroll-snap keep it
  * feeling deliberate rather than accidental. */
+/* --- The navigation dock --------------------------------------------------
+ *
+ * One floating pill: mark, destinations, account. It replaced a full-width
+ * header whose middle third was a horizontally scrolling row — see
+ * `nav-pill.tsx` for why that row had to go.
+ *
+ * The colours are the chrome scale the old header already used, so the
+ * navigation did not change colour when it changed shape; what changed is
+ * that the band is now a detached object on the page rather than an edge of
+ * it, and the gold that used to be a 2px rule along the bottom is now a
+ * hairline all the way round. */
+
+.nav-dock {
+  /* The page's own colour, so content scrolls away behind the dock cleanly
+   * instead of showing through the gap around the pill. */
+  background: var(--color-surface-muted);
+}
+
+.nav-pill {
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
+  color: var(--color-on-brand);
+  /* A stadium, as the reference draws it, not a rounded rectangle. */
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 26%, transparent),
+    0 16px 36px -20px rgb(0 0 0 / 0.7);
+}
+
+.nav-tab {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  min-width: 4.5rem;
+  padding: 0.5rem 0.7rem 0.75rem;
+  border-radius: 1rem;
+  color: var(--color-chrome-ink-muted);
+  transition:
+    color 140ms ease,
+    transform 110ms var(--ease-out);
+}
+
+.nav-tab-label {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.nav-tab.is-current {
+  color: var(--color-chrome-ink);
+}
+
+/* The reference fills the active glyph; fifteen second drawings is a poor
+ * trade for that, so the active one takes the accent and a slightly heavier
+ * stroke, which reads the same at 20px. */
+.nav-tab.is-current svg {
+  color: var(--color-accent);
+  stroke-width: 1.9;
+}
+
+/* The rail follows the pointer, so while someone is hovering elsewhere the
+ * weight and the gold glyph are all that say which page this is. */
+.nav-tab.is-current .nav-tab-label {
+  font-weight: 600;
+}
+
+/* No background on hover: the rail already travels to whatever is under the
+ * pointer, and a chip behind the same entry is the same statement twice. */
+@media (hover: hover) and (pointer: fine) {
+  .nav-tab:hover {
+    color: var(--color-chrome-ink);
+  }
+}
+
+.nav-tab:active {
+  transform: scale(0.97);
+}
+
+.nav-tab:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* The indicator rail.
+ *
+ * The reference is one continuous line along the bar that rises into a hump
+ * around whatever is active — not a mark parked underneath it — so this is
+ * three pieces rather than one: a straight run to the left, the hump, a
+ * straight run to the right.
+ *
+ * A path cannot be tweened with a transform, but a scale and a translate can.
+ * The runs are 2px lines scaled horizontally, which leaves them 2px lines; the
+ * hump is a fixed 84px and only moves. All three values are registered and
+ * share one transition, and each is affine in the tab's measured centre, so
+ * the three pieces stay welded together at every frame of the move rather than
+ * only at its two ends. */
+
+@property --rail-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --rail-s {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --rail-l {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --rail-r {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.nav-rail {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  /* The height of a tab, so the hump arcs over the whole entry the way the
+   * reference does rather than passing under its label. */
+  height: 3.5rem;
+  opacity: 0;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--color-accent) 78%, transparent);
+}
+
+.nav-rail[data-shown] {
+  opacity: 1;
+}
+
+/* Applied one frame after the first measurement: the opening position paints
+ * without motion, and every move after it has some. */
+.nav-rail[data-ready] {
+  transition:
+    --rail-x 260ms var(--ease-in-out),
+    --rail-s 260ms var(--ease-in-out),
+    --rail-l 260ms var(--ease-in-out),
+    --rail-r 260ms var(--ease-in-out),
+    opacity 180ms var(--ease-out);
+}
+
+.nav-rail-run {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 1.9px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.nav-rail-run-left {
+  left: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--rail-l));
+}
+
+.nav-rail-run-right {
+  right: 0;
+  transform-origin: right center;
+  transform: scaleX(var(--rail-r));
+}
+
+.nav-rail-hump {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100px;
+  height: 100%;
+  transform-origin: left center;
+  transform: translateX(var(--rail-x)) scaleX(var(--rail-s));
+}
+
+.nav-rail-hump svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* A pool of light inside the hump, so the active entry sits in it rather than
+ * merely above a line. */
+.nav-rail-hump::before {
+  content: "";
+  position: absolute;
+  inset: 0.15rem 0.3rem 0.12rem;
+  border-radius: 1.1rem 1.1rem 0.4rem 0.4rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent) 13%, transparent),
+    transparent 85%
+  );
+}
+
+/* The mark end of the pill. The reference seats its logo in a circle at the
+ * end of the bar, larger and brighter than anything else on it, so the bar
+ * has a head rather than simply starting. */
+.nav-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.7rem;
+  color: var(--color-chrome-ink);
+}
+
+.nav-brand-badge {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  flex: none;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 42%, transparent);
+  color: var(--color-on-brand);
+}
+
+/* The account end of the pill. */
+.nav-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: none;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-chrome-ink);
+}
+
+.nav-action {
+  display: flex;
+  align-items: center;
+  height: 2.25rem;
+  padding-inline: 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  color: var(--color-chrome-ink-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.nav-action:hover {
+  background-color: rgb(255 255 255 / 0.1);
+  color: var(--color-chrome-ink);
+}
+
+/* The one call to action on the public pages, which should not read as the
+ * same weight as a secondary account control. */
+.nav-action-strong {
+  color: var(--color-chrome-ink);
+  font-weight: 500;
+  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.nav-action-strong:hover {
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+/* Below `lg`, everything behind one button. */
+/* `display` deliberately absent: the element carries Tailwind's `flex` and
+ * `xl:hidden`, and a `display` here would sit later in the stylesheet than
+ * both and win over the one that hides it. */
+.nav-compact {
+  align-items: center;
+  gap: 0.55rem;
+  height: 2.5rem;
+  padding-inline: 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-chrome-ink);
+  transition: background-color 140ms ease;
+}
+
+.nav-compact:hover {
+  background-color: rgb(255 255 255 / 0.1);
+}
+
+.nav-burger {
+  display: grid;
+  gap: 4px;
+  width: 15px;
+}
+
+.nav-burger > span {
+  display: block;
+  height: 1.6px;
+  border-radius: 1px;
+  background: currentColor;
+  transition: transform 220ms var(--ease-out);
+}
+
+.nav-burger.is-open > span:first-child {
+  transform: translateY(2.8px) rotate(45deg);
+}
+
+.nav-burger.is-open > span:last-child {
+  transform: translateY(-2.8px) rotate(-45deg);
+}
+
+/* The panel behind "More", and the whole set below `lg`. Carries the dock's
+ * own surface rather than the page's: it is part of the dock, not a card that
+ * happens to be under it. */
+.nav-panel {
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
+  color: var(--color-on-brand);
+  border-radius: 1.25rem;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 22%, transparent),
+    0 22px 48px -24px rgb(0 0 0 / 0.75);
+  transform-origin: top center;
+  animation: nav-panel-in 180ms var(--ease-out);
+}
+
+@keyframes nav-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+.nav-panel-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.85rem;
+  font-size: 0.875rem;
+  color: var(--color-chrome-ink-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.nav-panel-item.is-current {
+  color: var(--color-chrome-ink);
+  background-color: rgb(255 255 255 / 0.1);
+}
+
+.nav-panel-item.is-current svg {
+  color: var(--color-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-panel-item:hover {
+    color: var(--color-chrome-ink);
+    background-color: rgb(255 255 255 / 0.08);
+  }
+}
+
+@keyframes nav-panel-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-rail[data-ready] {
+    transition: opacity 180ms var(--ease-out);
+  }
+
+  .nav-tab:active {
+    transform: none;
+  }
+
+  .nav-burger > span {
+    transition: none;
+  }
+
+  .nav-panel {
+    animation: nav-panel-fade 180ms var(--ease-out);
+  }
+}
+
 .scroll-row {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-accent) 45%, transparent) transparent;
@@ -444,6 +806,33 @@ body {
   to {
     opacity: 1;
   }
+}
+
+/* --- The sign-in screen --------------------------------------------------
+ *
+ * One flat deep green behind the culture plate, not the chrome gradient. A
+ * gradient is a surface with a direction, and this panel is a backdrop for one
+ * centred object — there is nothing on it for a direction to lead the eye
+ * towards.
+ *
+ * The form is a card, and a large one: it is the whole job of the screen, and
+ * a small card centred in a wide white field reads as an afterthought beside
+ * the panel next to it. */
+
+.signin-panel {
+  background: var(--color-chrome-to);
+  color: var(--color-on-brand);
+}
+
+.signin-card {
+  overflow: hidden;
+  border-radius: 1.25rem;
+  background: var(--color-surface);
+  /* The hairline is a ring rather than a border, so `overflow: hidden` — which
+   * clips to the padding box — cannot leave a child squaring off a corner. */
+  box-shadow:
+    0 0 0 1px var(--color-line),
+    0 28px 56px -34px rgb(0 0 0 / 0.4);
 }
 
 /* --- The sign-in plate ----------------------------------------------------
@@ -598,4 +987,352 @@ body {
 
 .measure-wide {
   max-width: 96ch;
+}
+
+/* --- Motion ---------------------------------------------------------------
+ *
+ * Two curves and a small set of durations, named once so that nothing in the
+ * app reaches for a built-in easing. The built-ins are too weak to read as
+ * deliberate: `ease-out` at 200ms looks like a lag, where the curve below at
+ * the same duration looks like a decision.
+ *
+ * `ease-in` is deliberately absent. It starts slow, which delays the exact
+ * moment the user is watching, and there is no interface case here that wants
+ * it. Anything leaving the screen uses the same ease-out it arrived on. */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+/* An entrance, used once per section on first paint.
+ *
+ * Four pixels and 220ms. It exists to bridge the gap between an empty panel
+ * and a full one, not to be noticed: this page is opened many times a day by
+ * the same people, and anything they can see happening becomes something they
+ * wait through. The transform is dropped under reduced motion; the fade stays,
+ * because the fade is what does the bridging. */
+.enter {
+  animation: enter 220ms var(--ease-out) backwards;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Staggering is set per element rather than with :nth-child, so a list whose
+ * length is not known at author time still lands one after another. */
+@media (prefers-reduced-motion: reduce) {
+  .enter {
+    animation-name: enter-reduced;
+  }
+}
+
+@keyframes enter-reduced {
+  from {
+    opacity: 0;
+  }
+}
+
+/* --- The surveillance map -------------------------------------------------
+ *
+ * The camera is three registered custom properties rather than a transform
+ * string, and that is load-bearing. A pin has to keep its size while the map
+ * grows under it, so it carries the inverse of the camera's scale — and two
+ * separately-interpolating transforms would drift apart mid-flight, swelling
+ * every pin by half again at the midpoint of a zoom before settling. Driving
+ * both from one interpolated number keeps `k * (1/k)` exactly 1 on every
+ * frame.
+ *
+ * Only the camera group and the handful of visible pins read these, so the
+ * per-frame style recalculation touches a few elements, not the 260 district
+ * paths inside them. */
+@property --cam-x {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --cam-y {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --cam-k {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+.map-surface {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  background: var(--color-surface-muted);
+}
+
+.map-surface.is-dragging {
+  cursor: grabbing;
+}
+
+.map-camera {
+  transform: translate(calc(var(--cam-x) * 1px), calc(var(--cam-y) * 1px)) scale(var(--cam-k));
+  transition:
+    --cam-x 420ms var(--ease-in-out),
+    --cam-y 420ms var(--ease-in-out),
+    --cam-k 420ms var(--ease-in-out);
+}
+
+/* A drag has to track the pointer, not ease towards it. Anything that eases
+ * here feels like the map is attached to the hand by elastic. */
+.is-dragging .map-camera {
+  transition: none;
+}
+
+/* Longer than the 300ms ceiling the rest of the interface keeps to, and for
+ * the same reason a drawer is: this is a move across the whole country, and at
+ * 200ms a fourfold zoom reads as a cut rather than as travel. */
+@media (prefers-reduced-motion: reduce) {
+  .map-camera {
+    transition: none;
+  }
+}
+
+.map-area {
+  fill: var(--color-insufficient);
+  stroke: var(--color-surface);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  transition:
+    fill 180ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.map-area[role="button"] {
+  cursor: pointer;
+}
+
+/* Regions behind the one being examined stay on screen and recede. Removing
+ * them would leave a district floating with no country around it, which is
+ * where a reader loses the thread. */
+.map-area.is-dimmed {
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.map-area.is-district {
+  stroke-width: 0.75;
+}
+
+.map-area.tone-green {
+  fill: color-mix(in srgb, var(--color-sir-s) 55%, var(--color-surface));
+}
+
+.map-area.tone-amber {
+  fill: color-mix(in srgb, var(--color-sir-i) 55%, var(--color-surface));
+}
+
+.map-area.tone-red {
+  fill: color-mix(in srgb, var(--color-sir-r) 55%, var(--color-surface));
+}
+
+.map-area.tone-quiet,
+.map-area.tone-none {
+  fill: var(--color-insufficient);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-area[role="button"]:hover {
+    fill: color-mix(in srgb, var(--color-brand-600) 18%, var(--color-accent-soft));
+  }
+}
+
+/* A stroke, not an outline. `outline` on an SVG path is drawn around its
+ * bounding box, so focusing a concave region — and most of them are —
+ * produced a large rectangle lying across several of its neighbours.
+ *
+ * The `:focus` rule is separate and is not redundant. Chrome paints its own
+ * `outline: auto` on a focused SVG element that does not match
+ * `:focus-visible`, which is every region a user clicks — so suppressing the
+ * ring only under `:focus-visible` left the rectangle on screen after every
+ * drill-down. */
+.map-area:focus,
+.map-pin:focus {
+  outline: none;
+}
+
+.map-area:focus-visible {
+  stroke: var(--color-brand-900);
+  stroke-width: 3;
+}
+
+.map-pin:focus-visible {
+  stroke: var(--color-brand-900);
+  stroke-width: 3;
+}
+
+/* The pin carries the inverse camera scale, so it is the same size on screen
+ * at every zoom. Without it a laboratory becomes a dinner plate inside one
+ * district and a speck across the country. */
+.map-pin-anchor {
+  transform: translate(calc(var(--pin-x) * 1px), calc(var(--pin-y) * 1px))
+    scale(calc(1 / var(--cam-k)));
+}
+
+.map-pin {
+  stroke: var(--color-surface);
+  stroke-width: 2;
+  cursor: pointer;
+  transition: r 160ms var(--ease-out);
+}
+
+.map-pin.tone-green {
+  fill: var(--color-sir-s);
+}
+
+.map-pin.tone-amber {
+  fill: var(--color-sir-i);
+}
+
+.map-pin.tone-red {
+  fill: var(--color-sir-r);
+}
+
+.map-pin.tone-quiet,
+.map-pin.tone-none {
+  fill: var(--color-sir-nt);
+}
+
+/* A laboratory placed at its district's centre because nobody recorded where
+ * it is. Drawn hollow so it is visibly an approximation rather than quietly
+ * wrong by several kilometres. */
+.map-pin.is-approximate {
+  fill: var(--color-surface);
+  stroke-width: 3;
+}
+
+.map-pin.is-approximate.tone-green {
+  stroke: var(--color-sir-s);
+}
+
+.map-pin.is-approximate.tone-amber {
+  stroke: var(--color-sir-i);
+}
+
+.map-pin.is-approximate.tone-red {
+  stroke: var(--color-sir-r);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-pin:hover {
+    r: 9;
+  }
+}
+
+/* The pulse means one thing and only one: results are arriving from this
+ * laboratory right now. It is a separate ring rather than a property of the
+ * pin, so the pin's colour still reads its resistance while it beats. */
+.map-pin-pulse {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  transform-origin: center;
+  animation: pin-pulse 1800ms var(--ease-out) infinite;
+  pointer-events: none;
+  color: var(--color-brand-600);
+}
+
+@keyframes pin-pulse {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+/* Reduced motion keeps the signal and drops the movement: a steady ring says
+ * the same thing as a beating one, and the state is also written in the hover
+ * card, so nothing is carried by motion alone. */
+@media (prefers-reduced-motion: reduce) {
+  .map-pin-pulse {
+    animation: none;
+    opacity: 0.55;
+  }
+}
+
+.map-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  padding: 0.2rem 0.6rem;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+button.map-chip {
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.map-chip:hover {
+    background: var(--color-surface-muted);
+  }
+}
+
+.map-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--color-insufficient);
+}
+
+.map-swatch.tone-green {
+  background: var(--color-sir-s);
+}
+
+.map-swatch.tone-amber {
+  background: var(--color-sir-i);
+}
+
+.map-swatch.tone-red {
+  background: var(--color-sir-r);
+}
+
+.map-swatch.tone-quiet,
+.map-swatch.tone-none {
+  background: var(--color-sir-nt);
+}
+
+/* Fixed, not absolute: the card is positioned from the pointer's own client
+ * coordinates, which is the one frame of reference that stays correct whether
+ * the panel has scrolled, is inside a transformed ancestor, or both. */
+.map-hover {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  transform: translate(14px, 14px);
+  max-width: 18rem;
+  border-radius: 8px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  padding: 0.5rem 0.625rem;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  animation: enter 120ms var(--ease-out) backwards;
 }

@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from amrss.api.routers import users as user_admin
 from amrss.models import AppUser
-from amrss.models.enums import Role
+from amrss.models.enums import Role, ViewScope
 from amrss.security.permissions import Permission, permissions_for
 from amrss.security.scope import Principal, resolve_block_id, visible_facility_ids
 
@@ -83,7 +83,16 @@ class FakeDb:
         return None
 
     def scalars(self, statement):
-        """``visible_facility_ids`` asks for a district's facilities."""
+        """Two questions reach here.
+
+        ``visible_facility_ids`` asks for a district's facilities.
+        ``_assert_not_last_user_admin`` asks for the accounts that could still
+        administer users; ``remaining`` on this stub stands for how many there
+        are, so the rule can be tested at zero without building a database.
+        """
+        text = str(statement).split(" \nFROM ")[0]
+        if "app_user.email" in text:
+            return _Scalars([account(Role.SUPERADMIN) for _ in range(self.remaining)])
         wanted = [
             value for value in statement.compile().params.values() if value in DISTRICT_BLOCKS
         ]
@@ -105,8 +114,22 @@ class _Scalars:
 
 
 def principal(
-    role: Role, *, facility_id=None, block_id=None, district_id=None, user_id=None
+    role: Role,
+    *,
+    facility_id=None,
+    block_id=None,
+    district_id=None,
+    user_id=None,
+    view_scope: ViewScope | None = None,
+    granted=frozenset(),
+    revoked=frozenset(),
 ) -> Principal:
+    """A principal as ``principal_from_user`` would build one.
+
+    ``view_scope`` is the override set on the account; left out, the principal
+    reads as far as its role's own default says, which is what a test that does
+    not care about reading wants.
+    """
     return Principal(
         user_id=user_id or uuid.uuid4(),
         email="admin@example.test",
@@ -115,6 +138,9 @@ def principal(
         facility_id=facility_id,
         regional_block_id=block_id,
         district_id=district_id,
+        granted=frozenset(granted),
+        revoked=frozenset(revoked),
+        declared_view_scope=view_scope,
     )
 
 
@@ -163,9 +189,12 @@ class TestWhoMayAdministerAccounts:
         """The merged authority manages every account; the guard lets it in."""
         assert user_admin.manages_users(principal(REGIONAL_ADMIN)) is not None
 
-    def test_a_data_steward_cannot_manage_accounts(self):
+    def test_a_clinician_cannot_manage_accounts(self):
+        """A read-only role holds no account authority. The retired data
+        steward was the other case this covered; its powers went to the
+        administrator tiers, which hold account authority already."""
         with pytest.raises(HTTPException) as caught:
-            user_admin.manages_users(principal(Role.DATA_STEWARD))
+            user_admin.manages_users(principal(Role.CLINICIAN))
         assert caught.value.status_code == 403
 
     def test_the_overall_authority_holds_surveillance_and_account_management(self):
@@ -212,9 +241,8 @@ class TestFacilityAdministratorsAreContained:
         "role",
         [
             Role.REGIONAL_AMR_ADMINISTRATOR,
-            Role.DATA_STEWARD,
+            Role.DISTRICT_AMR_ADMINISTRATOR,
             Role.CLINICIAN,
-            Role.AUDITOR,
         ],
     )
     def test_they_may_not_grant_anything_wider(self, role):
@@ -266,7 +294,7 @@ class TestAuthorityIsBoundedByRegion:
 
     def test_a_regional_administrator_reaches_its_own_blocks_accounts(self):
         admin = principal(REGIONAL_ADMIN, block_id=BLOCK)
-        assert user_admin._may_manage(FakeDb(), admin, account(Role.DATA_STEWARD, block_id=BLOCK))
+        assert user_admin._may_manage(FakeDb(), admin, account(Role.CLINICIAN, block_id=BLOCK))
 
     def test_it_reaches_a_facility_account_inside_its_block(self):
         """A facility-scoped account carries no block of its own — it inherits
@@ -455,9 +483,11 @@ class TestDistrictDataScope:
         """The column exists on every row. Only the one role it bounds reads
         it, or the boundary becomes a coincidence of which fields were filled
         in rather than a rule."""
-        steward = principal(Role.DATA_STEWARD, block_id=BLOCK, district_id=DISTRICT)
-        assert steward.home_district_id is None
-        assert visible_facility_ids(FakeDb(), steward) is None
+        clinician = principal(
+            Role.CLINICIAN, block_id=BLOCK, district_id=DISTRICT, view_scope=ViewScope.REGIONAL
+        )
+        assert clinician.home_district_id is None
+        assert visible_facility_ids(FakeDb(), clinician) is None
 
 
 class TestScopeMatchesRole:
@@ -504,7 +534,7 @@ class TestScopeMatchesRole:
         _, _district, block = user_admin._resolve_scope(
             FakeDb(),
             principal(REGIONAL_ADMIN, block_id=BLOCK),
-            Role.DATA_STEWARD,
+            Role.CLINICIAN,
             None,
             OTHER_BLOCK,
         )
@@ -536,11 +566,23 @@ class TestTheLastAdministratorSurvives:
     model."""
 
     class _Db:
+        """Stands for "how many other accounts could still administer users".
+
+        The rule no longer counts in SQL — an account can hold user
+        administration through an individual grant, and lose it through a
+        revocation, so the candidates are resolved through
+        ``principal_from_user`` rather than trusted from their role. This stub
+        returns that many candidate rows.
+        """
+
         def __init__(self, remaining: int) -> None:
             self.remaining = remaining
 
         def scalar(self, *_args):
             return self.remaining
+
+        def scalars(self, *_args):
+            return _Scalars([account(SUPERADMIN) for _ in range(self.remaining)])
 
     def test_deactivating_the_last_one_is_refused(self):
         with pytest.raises(HTTPException) as caught:
