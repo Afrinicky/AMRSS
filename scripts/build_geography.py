@@ -543,7 +543,21 @@ def build(adm1: Path, adm2: Path, out: Path, source_note: str) -> None:
     # something the user had not asked for yet.
     header = {
         "viewBox": [0, 0, VIEW_WIDTH, VIEW_HEIGHT],
-        "projection": "spherical mercator, fitted to the regional extent",
+        # Parameters, not prose. A client has to place a laboratory's latitude
+        # and longitude in this same pixel space, and it can only do that if the
+        # fit travels with the geometry. Describing the projection in English
+        # left the web and uploader apps each re-deriving these constants from a
+        # rounded bounding box, which put every pin a fraction of a pixel off
+        # and would have put them badly off the day the extent changed.
+        "projection": {
+            "kind": "spherical-mercator",
+            "note": "x = radians(lon); y = ln(tan(pi/4 + radians(lat)/2))",
+            "scale": fit.scale,
+            "min_x": fit.min_x,
+            "max_y": fit.max_y,
+            "offset_x": fit.offset_x,
+            "offset_y": fit.offset_y,
+        },
         "attribution": source_note,
     }
 

@@ -301,3 +301,88 @@ def contains(ring: list[tuple[float, float]], point: tuple[float, float]) -> boo
         if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
             inside = not inside
     return inside
+
+
+# -- the projection the clients will actually use ---------------------------
+
+
+def shipped_projection(latitude: float, longitude: float) -> tuple[float, float]:
+    """Degrees to the drawing surface, using the parameters in the file.
+
+    This is the arithmetic every client runs to place a laboratory's pin. The
+    test above re-derives the same fit from the outlines' bounding box; this
+    one reads it from the header. Checking them against each other is the
+    point: the header travels with the geometry, so a rebuild that changed the
+    extent without rewriting the header — or the reverse — would put every pin
+    off the outlines, and nothing on the map would look broken enough for
+    anybody to notice.
+    """
+    projection = load("regions.json")["projection"]
+    x, y = math.radians(longitude), math.log(
+        math.tan(math.pi / 4 + math.radians(latitude) / 2)
+    )
+    return (
+        (x - projection["min_x"]) * projection["scale"] + projection["offset_x"],
+        (projection["max_y"] - y) * projection["scale"] + projection["offset_y"],
+    )
+
+
+def test_both_files_carry_the_same_projection() -> None:
+    """A client that loaded districts.json alone must place pins identically."""
+    assert load("regions.json")["projection"] == load("districts.json")["projection"]
+
+
+def test_the_shipped_projection_is_parameters_rather_than_prose() -> None:
+    projection = load("regions.json")["projection"]
+    assert projection["kind"] == "spherical-mercator"
+    for parameter in ("scale", "min_x", "max_y", "offset_x", "offset_y"):
+        assert isinstance(projection[parameter], (int, float)), parameter
+    assert projection["scale"] > 0
+
+
+def test_the_shipped_projection_agrees_with_the_independent_one() -> None:
+    """Within a pixel on a thousand-pixel box, everywhere in the country."""
+    view_box = load("regions.json")["viewBox"]
+    corners = [
+        (NORTH, WEST),
+        (NORTH, EAST),
+        (SOUTH, WEST),
+        (SOUTH, EAST),
+        (7.215, -2.2079),  # a demonstration laboratory, mid-country
+        (5.6037, -0.1870),  # Accra
+        (10.7854, -0.8514),  # Bolgatanga
+    ]
+    for latitude, longitude in corners:
+        theirs = project(latitude, longitude, view_box)
+        ours = shipped_projection(latitude, longitude)
+        assert ours[0] == pytest.approx(theirs[0], abs=1.0), (latitude, longitude)
+        assert ours[1] == pytest.approx(theirs[1], abs=1.0), (latitude, longitude)
+
+
+def test_the_shipped_projection_fills_the_box_it_was_fitted_to() -> None:
+    """The country touches two opposite edges and is centred on the other
+    axis — that is what "fitted, preserving aspect ratio" means, and it is how
+    a client knows it may draw straight into the viewBox without a margin."""
+    view_box = load("regions.json")["viewBox"]
+    left, top = shipped_projection(NORTH, WEST)
+    right, bottom = shipped_projection(SOUTH, EAST)
+
+    assert top == pytest.approx(view_box[1], abs=1.0)
+    assert bottom == pytest.approx(view_box[3], abs=1.0)
+    # Ghana is taller than it is wide, so the spare room is horizontal and
+    # split evenly.
+    assert left == pytest.approx(view_box[2] - right, abs=1.0)
+    assert left > 0
+
+
+def test_every_demo_position_lands_inside_its_district_under_the_shipped_projection() -> None:
+    """The same containment check as above, run through the parameters the
+    clients read. Re-run rather than trusted: agreeing with the independent
+    projection to within a pixel is not the same as landing inside a polygon,
+    and a district can be narrower than a pixel of error at its waist."""
+    districts = {d["code"]: d for d in load("districts.json")["districts"]}
+    district_of = {code: DISTRICT_BOUNDARIES[index] for code, _, index, _, _, _, _ in FACILITIES}
+    for code, (latitude, longitude) in COORDINATES.items():
+        district = districts[district_of[code]]
+        point = shipped_projection(latitude, longitude)
+        assert any(contains(ring, point) for ring in rings_of(district["d"])), code

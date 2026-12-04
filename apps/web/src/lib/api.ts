@@ -307,6 +307,7 @@ export const api = {
   saveSetting: (key: string, value: Record<string, unknown>) =>
     send<PlatformSettings>(`/api/v1/settings/${key}`, "PUT", { value }),
   watchList: () => request<WatchList>("/api/v1/settings/watch-list"),
+  map: () => request<MapPayload>("/api/v1/map"),
   saveWatchList: (organismIds: string[]) =>
     send<WatchList>("/api/v1/settings/watch-list", "PUT", { organism_ids: organismIds }),
   dictionarySummary: () => request<DictionarySummary>("/api/v1/admin/dictionary/summary"),
@@ -908,6 +909,69 @@ export interface WatchedOrganism {
 export interface WatchList {
   organisms: WatchedOrganism[];
   can_edit: boolean;
+}
+
+/* --- The surveillance map ------------------------------------------------
+ *
+ * Mirrors `amrss/api/routers/mapview.py`. Counts and tones are computed
+ * server-side against the caller's scope and the configured bands; the client
+ * draws what it is given and decides nothing about what a colour means.
+ */
+
+export interface MapBands {
+  amber_at: number;
+  red_at: number;
+  minimum_isolates: number;
+}
+
+export interface MapAlert {
+  code: string;
+  label: string;
+  count: number;
+  organisms: string[];
+}
+
+interface MapPlace {
+  isolate_count: number;
+  interpretable: number;
+  resistant_percent: number | null;
+  tone: string;
+  alerts: MapAlert[];
+  is_syncing: boolean;
+}
+
+export interface MapArea extends MapPlace {
+  id: string;
+  name: string;
+  /** Key into the bundled geometry; null until an administrator links it. */
+  boundary_code: string | null;
+  region_boundary_code: string | null;
+  facilities: number;
+  reporting_facilities: number;
+}
+
+export interface MapFacility extends MapPlace {
+  id: string;
+  code: string;
+  name: string;
+  district_id: string;
+  district_boundary_code: string | null;
+  region_boundary_code: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  last_upload_at: string | null;
+}
+
+export interface MapPayload {
+  /** The widest level this caller may view: national, region, district or facility. */
+  ceiling: string;
+  home_region_boundary_code: string | null;
+  home_district_boundary_code: string | null;
+  home_facility_id: string | null;
+  bands: MapBands;
+  regions: MapArea[];
+  districts: MapArea[];
+  facilities: MapFacility[];
 }
 
 /** What a laboratory supplies when it enrols. Everything past the first three
