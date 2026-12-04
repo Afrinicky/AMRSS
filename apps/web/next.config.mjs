@@ -10,6 +10,14 @@ const nextConfig = {
   // The dashboard reads the API server-side only, so the value never needs to
   // reach the browser and can simply be read from the environment per request.
 
+  // The boundary files are read on the server by the blocks page, which offers
+  // them as a chooser rather than asking an administrator to type a code. A
+  // deployment that bundles only what it can see imported would leave them
+  // behind, and the chooser would be empty wherever it matters most.
+  outputFileTracingIncludes: {
+    "/console/admin/blocks": ["./public/geography/*.json"],
+  },
+
   experimental: {
     // How long the browser may reuse a page it has already rendered before
     // going back to the server for it. This is what makes moving between tabs

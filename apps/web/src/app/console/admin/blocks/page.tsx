@@ -2,10 +2,18 @@ import { EmptyState, ScrollTable, formatDate } from "@/components/admin";
 import { Modal } from "@/components/modal";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { api } from "@/lib/api";
+import { districtShapes, regionShapes } from "@/lib/geography-index";
 import { requireProfile } from "@/lib/session";
 import type { Block, DistrictRef } from "@/lib/api";
+import type { Place } from "@/lib/geography-index";
 
-import { createBlock, createDistrict, deleteBlock, deleteDistrict } from "./actions";
+import {
+  createBlock,
+  createDistrict,
+  deleteBlock,
+  deleteDistrict,
+  setBoundaries,
+} from "./actions";
 
 export const metadata = { title: "Regional blocks" };
 
@@ -36,7 +44,16 @@ export default async function BlocksPage({
   // Adding a district is governing a block. A district administrator does not
   // hold this, and cannot reach this page at all.
   const canAddDistrict = profile.permissions.includes("block:manage");
-  const [blocks, allDistricts] = await Promise.all([api.blocks(), api.districts()]);
+  const [blocks, allDistricts, regions, shapes] = await Promise.all([
+    api.blocks(),
+    api.districts(),
+    regionShapes(),
+    districtShapes(),
+  ]);
+  // The published name behind a stored code, so the table and the modal can
+  // say "Ahafo Region" where the database says "GH-AF" — and say nothing at
+  // all, visibly, where the code is one the bundled geography does not have.
+  const regionName = new Map(regions.map((shape) => [shape.code, shape.name]));
 
   const districts = blocks.reduce((sum, b) => sum + b.district_count, 0);
   const facilities = blocks.reduce((sum, b) => sum + b.facility_count, 0);
@@ -121,17 +138,19 @@ export default async function BlocksPage({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="block-boundary" className={LABEL}>
-                    Boundary code
+                    Map region
                   </label>
-                  <input
-                    id="block-boundary"
-                    name="boundary_code"
-                    maxLength={16}
-                    className={FIELD}
-                  />
+                  <select id="block-boundary" name="boundary_code" className={FIELD}>
+                    <option value="">Not linked</option>
+                    {regions.map((shape) => (
+                      <option key={shape.code} value={shape.code}>
+                        {shape.name}
+                      </option>
+                    ))}
+                  </select>
                   <p className="mt-1 text-xs text-ink-muted">
-                    Optional. Which published administrative shape the block is drawn as on the
-                    map. Leave blank until you are sure: a wrong link still looks like a map.
+                    Which published shape the block is drawn as. Unlinked, it does not appear on
+                    the map at all. Districts typed beside this are matched to it by name.
                   </p>
                 </div>
                 <div>
@@ -175,6 +194,7 @@ export default async function BlocksPage({
                 <th scope="col" className="px-3 py-2 font-medium">Governing body</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Districts</th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">Facilities</th>
+                <th scope="col" className="px-3 py-2 font-medium">Map region</th>
                 <th scope="col" className="px-3 py-2 font-medium">WHONET standard</th>
                 <th scope="col" className="px-3 py-2 font-medium">Activated</th>
               </tr>
@@ -186,6 +206,8 @@ export default async function BlocksPage({
                     <BlockModal
                       block={block}
                       districts={allDistricts.filter((d) => d.regional_block_id === block.id)}
+                      regions={regions}
+                      shapes={shapes}
                       canPurge={canPurge}
                       canAddDistrict={canAddDistrict}
                     />
@@ -198,6 +220,15 @@ export default async function BlocksPage({
                   <td className="px-3 py-2 text-ink-muted">{block.governing_body}</td>
                   <td className="tabular px-3 py-2 text-right">{block.district_count}</td>
                   <td className="tabular px-3 py-2 text-right">{block.facility_count}</td>
+                  <td className="px-3 py-2 text-ink-muted">
+                    {/* Unlinked is the state that makes the map grey, so it is
+                        marked here rather than discovered on the map. */}
+                    {block.boundary_code ? (
+                      (regionName.get(block.boundary_code) ?? block.boundary_code)
+                    ) : (
+                      <span className="text-accent-strong">Not linked</span>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-ink-muted">
                     {/* Uploads declaring a different version are flagged, not
                         silently accepted or rejected (SDD 3.5). */}
@@ -233,14 +264,30 @@ export default async function BlocksPage({
 function BlockModal({
   block,
   districts,
+  regions,
+  shapes,
   canPurge,
   canAddDistrict,
 }: {
   block: Block;
   districts: DistrictRef[];
+  regions: Place[];
+  shapes: Place[];
   canPurge: boolean;
   canAddDistrict: boolean;
 }) {
+  // The published districts of the region this block is drawn as. With no
+  // region chosen there is nothing to narrow by, so the whole set is offered
+  // rather than an empty list that looks like a fault.
+  const inRegion = block.boundary_code
+    ? shapes.filter((shape) => shape.region === block.boundary_code)
+    : shapes;
+  // Already spoken for, so two districts cannot be pointed at one shape — the
+  // second would silently draw over the first.
+  const taken = new Set(
+    districts.map((d) => d.boundary_code).filter((code): code is string => Boolean(code)),
+  );
+
   return (
     <Modal
       label={`Manage ${block.name}`}
@@ -286,6 +333,9 @@ function BlockModal({
                     <span className="ml-2 text-xs text-ink-muted">
                       {d.facility_count} {d.facility_count === 1 ? "facility" : "facilities"}
                     </span>
+                    {d.boundary_code ? null : (
+                      <span className="ml-2 text-xs text-accent-strong">Not on the map</span>
+                    )}
                   </span>
                   {canPurge && d.facility_count === 0 ? (
                     <form action={deleteDistrict} className="flex items-center gap-2">
@@ -315,6 +365,78 @@ function BlockModal({
         </div>
 
         {canAddDistrict ? (
+          <form
+            action={setBoundaries}
+            className="space-y-3 rounded-lg border border-line bg-surface-tint p-3"
+          >
+            <input type="hidden" name="block_id" value={block.id} />
+            <h3 className="text-sm font-medium text-ink">Map boundaries</h3>
+            <p className="text-xs text-ink-muted">
+              A block or district with no shape is not drawn and cannot be opened on the map, and
+              its laboratories have no district centre to fall back to when nobody has recorded
+              where they are.
+            </p>
+
+            <div>
+              <label htmlFor={`bbound-${block.id}`} className={LABEL}>
+                Region
+              </label>
+              <input type="hidden" name="current_boundary" value={block.boundary_code ?? ""} />
+              <select
+                id={`bbound-${block.id}`}
+                name="boundary_code"
+                defaultValue={block.boundary_code ?? ""}
+                className={FIELD}
+              >
+                <option value="">Not linked</option>
+                {regions.map((shape) => (
+                  <option key={shape.code} value={shape.code}>
+                    {shape.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {districts.length > 0 ? (
+              <div className="space-y-2">
+                {districts.map((d) => (
+                  <div key={d.id}>
+                    <label htmlFor={`dmap-${d.id}`} className={LABEL}>
+                      {d.name}
+                    </label>
+                    <input type="hidden" name={`current_${d.id}`} value={d.boundary_code ?? ""} />
+                    <select
+                      id={`dmap-${d.id}`}
+                      name={`district_${d.id}`}
+                      defaultValue={d.boundary_code ?? ""}
+                      className={FIELD}
+                    >
+                      <option value="">Not linked</option>
+                      {inRegion
+                        .filter(
+                          (shape) => shape.code === d.boundary_code || !taken.has(shape.code),
+                        )
+                        .map((shape) => (
+                          <option key={shape.code} value={shape.code}>
+                            {shape.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <button
+              type="submit"
+              className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700"
+            >
+              Save map links
+            </button>
+          </form>
+        ) : null}
+
+        {canAddDistrict ? (
           <form action={createDistrict} className="space-y-2 rounded-lg border border-line bg-surface-tint p-3">
             <input type="hidden" name="block_id" value={block.id} />
             <h3 className="text-sm font-medium text-ink">Add a district</h3>
@@ -333,14 +455,18 @@ function BlockModal({
               </div>
               <div>
                 <label htmlFor={`dbound-${block.id}`} className={LABEL}>
-                  Boundary code
+                  Map district
                 </label>
-                <input
-                  id={`dbound-${block.id}`}
-                  name="boundary_code"
-                  maxLength={64}
-                  className={FIELD}
-                />
+                <select id={`dbound-${block.id}`} name="boundary_code" className={FIELD}>
+                  <option value="">Not linked</option>
+                  {inRegion
+                    .filter((shape) => !taken.has(shape.code))
+                    .map((shape) => (
+                      <option key={shape.code} value={shape.code}>
+                        {shape.name}
+                      </option>
+                    ))}
+                </select>
               </div>
             </div>
             <button

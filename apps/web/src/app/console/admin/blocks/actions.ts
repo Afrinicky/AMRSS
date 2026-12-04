@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { ApiError, api } from "@/lib/api";
+import { districtShapes, guessDistrictCode } from "@/lib/geography-index";
 
 /**
  * Block and district deletion, driven from the block modal.
@@ -76,24 +77,98 @@ export async function createBlock(form: FormData): Promise<void> {
     .map((line) => line.trim())
     .filter(Boolean);
 
+  const boundary = text(form, "boundary_code") ?? null;
+
+  let blockId: string;
   try {
-    await api.createBlock({
+    const block = await api.createBlock({
       code,
       name,
       governing_body,
       whonet_config_standard: text(form, "whonet_config_standard") ?? null,
-      boundary_code: text(form, "boundary_code") ?? null,
+      boundary_code: boundary,
       districts,
     });
+    blockId = block.id;
   } catch (error) {
     back(describe(error, "The regional block could not be created."));
+  }
+
+  // Link the districts that were just typed to the published shapes of the
+  // same name, where the region is known and the name matches one. The
+  // alternative is a block whose districts are correct in every respect
+  // except the one that makes them appear on the map, discovered weeks later
+  // as "the map is grey". Anything that does not match is left unlinked and
+  // listed in the block, where it can be chosen by hand.
+  let linked = 0;
+  if (boundary && districts.length > 0) {
+    const published = new Set((await districtShapes()).map((shape) => shape.code));
+    const rows = await api.districts({ regional_block_id: blockId });
+    for (const row of rows) {
+      const guess = guessDistrictCode(boundary, row.name);
+      if (!published.has(guess)) continue;
+      try {
+        await api.setDistrictBoundary(row.id, guess);
+        linked += 1;
+      } catch {
+        // A link that will not take is not a reason to fail the creation: the
+        // block and its districts exist, and the link can be made by hand.
+      }
+    }
   }
 
   revalidatePath(PAGE);
   back(
     districts.length > 0
-      ? `${name} created with ${districts.length} ${districts.length === 1 ? "district" : "districts"}. Enrol its laboratories next.`
+      ? `${name} created with ${districts.length} ${districts.length === 1 ? "district" : "districts"}${
+          linked > 0 ? `, ${linked} matched to the map` : ""
+        }. Enrol its laboratories next.`
       : `${name} created. Add its districts before enrolling any laboratory.`,
+    "ok",
+  );
+}
+
+/**
+ * The map links for a block and every district in it, saved together.
+ *
+ * One form rather than one per row: linking a region and then its districts
+ * is a single sitting, and a page of twenty Save buttons invites stopping
+ * halfway — which leaves the map half-drawn, which is worse than not drawn.
+ * Only what changed is sent, so re-saving an unchanged block writes no audit
+ * entries.
+ */
+export async function setBoundaries(form: FormData): Promise<void> {
+  const blockId = text(form, "block_id");
+  if (!blockId) back("Unknown block.");
+
+  const changes: Array<() => Promise<unknown>> = [];
+
+  const wasBlock = String(form.get("current_boundary") ?? "");
+  const nowBlock = String(form.get("boundary_code") ?? "");
+  if (nowBlock !== wasBlock) {
+    changes.push(() => api.setBlockBoundary(blockId, nowBlock || null));
+  }
+
+  for (const [field, value] of form.entries()) {
+    if (!field.startsWith("district_")) continue;
+    const districtId = field.slice("district_".length);
+    const now = String(value);
+    if (now === String(form.get(`current_${districtId}`) ?? "")) continue;
+    changes.push(() => api.setDistrictBoundary(districtId, now || null));
+  }
+
+  if (changes.length === 0) back("Nothing to change.", "ok");
+
+  try {
+    for (const change of changes) await change();
+  } catch (error) {
+    back(describe(error, "The map links could not be saved."));
+  }
+
+  revalidatePath(PAGE);
+  revalidatePath("/console/map");
+  back(
+    `${changes.length} map ${changes.length === 1 ? "link" : "links"} saved.`,
     "ok",
   );
 }
