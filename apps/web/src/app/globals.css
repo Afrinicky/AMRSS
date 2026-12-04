@@ -335,32 +335,59 @@ body {
  * feeling deliberate rather than accidental. */
 /* --- The navigation dock --------------------------------------------------
  *
- * One floating pill: mark, destinations, account. It replaced a full-width
- * header whose middle third was a horizontally scrolling row — see
- * `nav-pill.tsx` for why that row had to go.
+ * One band across the top: mark, destinations, account. It replaced a header
+ * whose middle third was a horizontally scrolling row — see `nav-pill.tsx`
+ * for why that row had to go.
  *
- * The colours are the chrome scale the old header already used, so the
- * navigation did not change colour when it changed shape; what changed is
- * that the band is now a detached object on the page rather than an edge of
- * it, and the gold that used to be a 2px rule along the bottom is now a
- * hairline all the way round. */
+ * The band is the full width of the window with square ends, flush to the
+ * three edges it touches, so the chrome is an edge of the page rather than an
+ * object floating on it. Its content is still held to the same 1440px measure
+ * everything else on the page uses, so the row does not drift apart on a wide
+ * monitor while the surface behind it stays whole. */
 
+:root {
+  /* The three numbers the navigation bar is built from. The band is as tall
+   * as a tab; the indicator's hump is drawn at exactly that height in SVG
+   * user units (RAIL in nav-pill.tsx); and the shoulder width is fixed so the
+   * S-curve is never scaled. See the note at the top of nav-pill.tsx. */
+  --nav-rail-h: 5rem;
+  --nav-shoulder: 36px;
+  /* The air between the row and the band's edges, and so also the height the
+   * indicator's resting line is lifted off the bottom. */
+  --nav-gutter: 0.375rem;
+}
 .nav-dock {
-  /* The page's own colour, so content scrolls away behind the dock cleanly
-   * instead of showing through the gap around the pill. */
-  background: var(--color-surface-muted);
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
+  color: var(--color-on-brand);
+  /* The gold that used to ring the pill, now the single edge the band has:
+   * the line between the chrome and the page. The indicator rail sits well
+   * inside the row, so the two do not read as a pair. */
+  border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 26%, transparent);
+  box-shadow: 0 14px 30px -24px rgb(0 0 0 / 0.75);
 }
 
 .nav-pill {
-  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
-  color: var(--color-on-brand);
-  /* A stadium, as the reference draws it, not a rounded rectangle. */
-  border-radius: 999px;
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--color-accent) 26%, transparent),
-    0 16px 36px -20px rgb(0 0 0 / 0.7);
+  /* The positioning context for the indicator, which spans the whole bar
+   * rather than only the stretch the destinations occupy. */
+  position: relative;
+  color: inherit;
+  /* In the stylesheet rather than on the element, because the indicator's
+   * resting line is offset by exactly this much and the two have to agree. */
+  padding-block: var(--nav-gutter);
+  padding-inline: 0.75rem;
+}
+@media (min-width: 40rem) {
+  .nav-pill {
+    padding-inline: 1.25rem;
+  }
 }
 
+/* 4rem tall, exactly the rail's height, and the content sits at the bottom of
+ * it. That is what puts the glyph and the label inside the hump instead of
+ * through its roof: the plateau line is 3px down from the top of the rail, the
+ * glyph starts 12px down, and the label's baseline finishes 16px above the
+ * line at the bottom. Change the padding here and the clearances change with
+ * it. */
 .nav-tab {
   position: relative;
   z-index: 1;
@@ -368,10 +395,13 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.3rem;
+  gap: 0.3125rem;
   min-width: 4.5rem;
-  padding: 0.5rem 0.7rem 0.75rem;
-  border-radius: 1rem;
+  min-height: var(--nav-rail-h);
+  /* The bottom padding is what centres the glyph and label inside the hump:
+   * it leaves the same clear air below the label as the hump's roof leaves
+   * above the glyph. Change one and the pair stops being centred. */
+  padding: 0 0.75rem 1.25rem;
   color: var(--color-chrome-ink-muted);
   transition:
     color 140ms ease,
@@ -423,17 +453,15 @@ body {
 
 /* The indicator rail.
  *
- * The reference is one continuous line along the bar that rises into a hump
- * around whatever is active — not a mark parked underneath it — so this is
- * three pieces rather than one: a straight run to the left, the hump, a
- * straight run to the right.
+ * One continuous line along the bar that rises into a hump around whatever is
+ * active, and the inside of that hump is the highlight — there is no separate
+ * chip behind the tab. Five pieces, and `nav-pill.tsx` explains why: the two
+ * shoulders are a fixed 34px and never scaled, so the S-curve keeps its shape
+ * at every tab width, and only the flat parts stretch.
  *
- * A path cannot be tweened with a transform, but a scale and a translate can.
- * The runs are 2px lines scaled horizontally, which leaves them 2px lines; the
- * hump is a fixed 84px and only moves. All three values are registered and
- * share one transition, and each is affine in the tab's measured centre, so
- * the three pieces stay welded together at every frame of the move rather than
- * only at its two ends. */
+ * All four values are registered and share one transition, and each is affine
+ * in the tab's measured left edge and width, so the pieces stay welded at every
+ * frame of the move rather than only at its two ends. */
 
 @property --rail-x {
   syntax: "<length>";
@@ -441,10 +469,10 @@ body {
   initial-value: 0px;
 }
 
-@property --rail-s {
-  syntax: "<number>";
+@property --rail-w {
+  syntax: "<length>";
   inherits: true;
-  initial-value: 1;
+  initial-value: 0px;
 }
 
 @property --rail-l {
@@ -462,13 +490,24 @@ body {
 .nav-rail {
   position: absolute;
   inset-inline: 0;
-  bottom: 0;
-  /* The height of a tab, so the hump arcs over the whole entry the way the
-   * reference does rather than passing under its label. */
-  height: 3.5rem;
+  bottom: var(--nav-gutter);
+  /* The tab's full height, so the hump arcs over the whole entry rather than
+   * passing through it. The SVG shoulders are drawn at this height in user
+   * units, so the three must agree: --nav-rail-h here, RAIL in nav-pill.tsx,
+   * and the viewBox there. */
+  height: var(--nav-rail-h);
   opacity: 0;
   pointer-events: none;
-  color: color-mix(in srgb, var(--color-accent) 78%, transparent);
+  color: color-mix(in srgb, var(--color-accent) 80%, transparent);
+  /* The three stops of the light inside the hump, named once and used by both
+   * the SVG shoulders and the flat middle. A seam between them would be a
+   * colour mismatch, so there is one source of truth for the colour.
+   *
+   * The last stop is the accent at zero alpha rather than `transparent`,
+   * which interpolates through transparent *black* and greys the fade. */
+  --hump-a: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  --hump-b: color-mix(in srgb, var(--color-accent) 9%, transparent);
+  --hump-c: color-mix(in srgb, var(--color-accent) 0%, transparent);
 }
 
 .nav-rail[data-shown] {
@@ -480,18 +519,19 @@ body {
 .nav-rail[data-ready] {
   transition:
     --rail-x 260ms var(--ease-in-out),
-    --rail-s 260ms var(--ease-in-out),
+    --rail-w 260ms var(--ease-in-out),
     --rail-l 260ms var(--ease-in-out),
     --rail-r 260ms var(--ease-in-out),
     opacity 180ms var(--ease-out);
 }
 
+/* The baseline either side of the hump. No radius: the ends that matter are
+ * the ones meeting the shoulders, and a cap there would bulge at the joint. */
 .nav-rail-run {
   position: absolute;
   bottom: 0;
   width: 100%;
-  height: 1.9px;
-  border-radius: 999px;
+  height: 2px;
   background: currentColor;
 }
 
@@ -511,31 +551,59 @@ body {
   position: absolute;
   bottom: 0;
   left: 0;
-  width: 100px;
   height: 100%;
-  transform-origin: left center;
-  transform: translateX(var(--rail-x)) scaleX(var(--rail-s));
+  width: var(--rail-w);
+  transform: translateX(var(--rail-x));
 }
 
-.nav-rail-hump svg {
+.nav-rail-shoulder {
+  position: absolute;
+  bottom: 0;
+  width: var(--nav-shoulder);
+  height: 100%;
+}
+
+.nav-rail-shoulder-left {
+  left: 0;
+}
+
+/* Mirrored rather than drawn again: a reflection is not a distortion, so the
+ * two shoulders are guaranteed to be the same curve. */
+.nav-rail-shoulder-right {
+  right: 0;
+  transform: scaleX(-1);
+}
+
+.nav-rail-shoulder svg {
   display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
 }
 
-/* A pool of light inside the hump, so the active entry sits in it rather than
- * merely above a line. */
-.nav-rail-hump::before {
+/* The flat top of the hump, and the lit area under it. This is the only piece
+ * that changes width, and it is flat, so widening it costs the contour
+ * nothing. Its fill starts at the line's own centre, which is where the
+ * shoulders' fills start too. */
+.nav-rail-plateau {
+  position: absolute;
+  /* The centre line of the shoulders' 2px stroke where they arrive flat. */
+  top: 5px;
+  bottom: 0;
+  /* A pixel under each shoulder. The two fills are the same gradient over the
+   * same band, but they are different elements and the browser antialiases
+   * each edge against what is behind it, which left a hairline where they
+   * met. Overlapping hides the join without changing the shape: the shoulder
+   * is at plateau height along that pixel. */
+  left: calc(var(--nav-shoulder) - 1px);
+  right: calc(var(--nav-shoulder) - 1px);
+  background: linear-gradient(180deg, var(--hump-a) 0%, var(--hump-b) 50%, var(--hump-c) 100%);
+}
+
+.nav-rail-plateau::before {
   content: "";
   position: absolute;
-  inset: 0.15rem 0.3rem 0.12rem;
-  border-radius: 1.1rem 1.1rem 0.4rem 0.4rem;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-accent) 13%, transparent),
-    transparent 85%
-  );
+  inset-inline: 0;
+  top: -1px;
+  height: 2px;
+  background: currentColor;
 }
 
 /* The mark end of the pill. The reference seats its logo in a circle at the

@@ -320,6 +320,18 @@ export const api = {
       })}`,
       "POST",
     ),
+  /** Link a block, or a district, to a published shape — or null to unlink.
+   * Its own endpoint at the API, with its own audit entry, because saying
+   * "this district *is* that polygon" is a different claim from renaming it
+   * and a wrong one still looks like a map. */
+  setBlockBoundary: (blockId: string, boundaryCode: string | null) =>
+    send<Block>(`/api/v1/admin/blocks/${blockId}/boundary`, "PATCH", {
+      boundary_code: boundaryCode,
+    }),
+  setDistrictBoundary: (districtId: string, boundaryCode: string | null) =>
+    send<DistrictRef>(`/api/v1/admin/districts/${districtId}/boundary`, "PATCH", {
+      boundary_code: boundaryCode,
+    }),
   enrollFacility: (payload: FacilityEnrollment) =>
     send<AdminFacility>("/api/v1/admin/facilities", "POST", payload),
   updateFacility: (facilityId: string, payload: Partial<FacilityEnrollment>) =>
@@ -731,6 +743,9 @@ export interface Block {
   whonet_config_standard: string | null;
   district_count: number;
   facility_count: number;
+  /** The published shape this block is drawn as, or null where nobody has
+   * linked it. Null is why a map comes back grey. */
+  boundary_code: string | null;
 }
 
 /** A new regional block, and the districts it starts with.
@@ -1008,6 +1023,10 @@ export interface DistrictRef {
   name: string;
   regional_block_id: string;
   facility_count: number;
+  /** The published shape this district is drawn as, or null. A district with
+   * no link is not selectable on the map, and its laboratories have no
+   * centroid to fall back to when nobody has recorded their coordinates. */
+  boundary_code: string | null;
 }
 
 
