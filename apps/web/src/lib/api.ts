@@ -593,6 +593,14 @@ export interface Coverage {
   facilities: FacilityReporting[];
 }
 
+export interface ScopeRegion {
+  id: string;
+  name: string;
+  /** Key into the bundled geometry, so a region clicked on the map lines up
+   * with the region a filter can narrow to. */
+  boundary_code: string | null;
+}
+
 export interface ScopeDistrict {
   id: string;
   name: string;
@@ -611,6 +619,8 @@ export interface ScopeFacility {
 /** The geography a caller may filter by. Mirrors what the API will accept, so a
  * selector never offers a choice that would be refused. */
 export interface Scope {
+  /** One entry means there is nothing to choose: the caller is bounded to it. */
+  regions: ScopeRegion[];
   districts: ScopeDistrict[];
   facilities: ScopeFacility[];
   can_select_facility: boolean;
@@ -1108,16 +1118,42 @@ export interface MapArea extends MapPlace {
   reporting_facilities: number;
 }
 
+export interface MapOrganismShare {
+  name: string;
+  interpretable: number;
+  resistant_percent: number;
+}
+
+export interface MapTrendPoint {
+  month: string;
+  interpretable: number;
+  /** Null where the month is too thin to report — a gap, never a zero. */
+  resistant_percent: number | null;
+}
+
+/** The detail behind one dot, sent with the map so a hover card is instant. */
+export interface MapPatterns {
+  susceptible: number;
+  intermediate: number;
+  resistant: number;
+  organisms: MapOrganismShare[];
+  trend: MapTrendPoint[];
+}
+
 export interface MapFacility extends MapPlace {
   id: string;
   code: string;
   name: string;
+  /** Where in enrollment this laboratory is: on the map from the moment it is
+   * enrolled, not from its first upload. */
+  status: string;
   district_id: string;
   district_boundary_code: string | null;
   region_boundary_code: string | null;
   latitude: number | null;
   longitude: number | null;
   last_upload_at: string | null;
+  patterns: MapPatterns;
 }
 
 export interface MapPayload {

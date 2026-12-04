@@ -26,6 +26,7 @@ export default async function AntibioticDetailPage({
 }: {
   params: Promise<{ antibioticId: string }>;
   searchParams: Promise<{
+    regional_block_id?: string;
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
@@ -95,6 +96,7 @@ export default async function AntibioticDetailPage({
 
         <FilterBar
           scope={scope}
+          regionalBlockId={query.regional_block_id}
           districtId={query.district_id}
           facilityId={query.facility_id}
           careSetting={query.care_setting}

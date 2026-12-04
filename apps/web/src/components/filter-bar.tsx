@@ -21,6 +21,7 @@ import type { Scope } from "@/lib/api";
  */
 export function FilterBar({
   scope,
+  regionalBlockId,
   districtId,
   facilityId,
   showFacility = true,
@@ -33,6 +34,7 @@ export function FilterBar({
 }: {
   /** Omitted where a view has no geography dimension of its own. */
   scope?: Scope;
+  regionalBlockId?: string;
   districtId?: string;
   facilityId?: string;
   /** Off where one facility is not a meaningful scope — the comparison view
@@ -60,6 +62,27 @@ export function FilterBar({
 
       {scope && !pinned ? (
         <>
+          {/* Only where there is something to choose. A caller bounded to one
+              region is offered it by the API and nothing else, so a selector
+              with a single option would be furniture. */}
+          {scope.regions.length > 1 ? (
+            <Field htmlFor="regional_block_id" label="Region" className="lg:w-48">
+              <select
+                id="regional_block_id"
+                name="regional_block_id"
+                defaultValue={regionalBlockId ?? ""}
+                className={CONTROL}
+              >
+                <option value="">All regions</option>
+                {scope.regions.map((region) => (
+                  <option key={region.id} value={region.id}>
+                    {region.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+
           <Field htmlFor="district_id" label="District" className="lg:w-52">
             <select
               id="district_id"
@@ -204,15 +227,21 @@ export { CONTROL as filterControlClass };
 /**
  * The geography a page passes to the API.
  *
- * Facility supersedes district: sending both intersects them, and a facility
- * filtered by a district it does not belong to returns an empty result rather
- * than an error — which reads as "no resistance here" and is the worst possible
- * failure for this view.
+ * One level only, the narrowest asked for: facility, then district, then
+ * region. Sending two intersects them, and the intersection of a facility and
+ * a district it does not belong to returns an empty result rather than an
+ * error — which reads as "no resistance here" and is the worst possible
+ * failure for this view. A district paired with the wrong region is worse
+ * still: the API refuses it outright, so clicking a region on the map and then
+ * choosing a district from elsewhere would break the page rather than narrow
+ * it.
  */
-export function scopeParams(params: { district_id?: string; facility_id?: string }): {
+export function scopeParams(params: {
+  regional_block_id?: string;
   district_id?: string;
   facility_id?: string;
-} {
+}): { regional_block_id?: string; district_id?: string; facility_id?: string } {
   if (params.facility_id) return { facility_id: params.facility_id };
-  return { district_id: params.district_id };
+  if (params.district_id) return { district_id: params.district_id };
+  return { regional_block_id: params.regional_block_id };
 }

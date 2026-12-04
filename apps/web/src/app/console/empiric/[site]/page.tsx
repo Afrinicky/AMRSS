@@ -17,6 +17,7 @@ export default async function ConsoleEmpiricSite({
 }: {
   params: Promise<{ site: string }>;
   searchParams: Promise<{
+    regional_block_id?: string;
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
@@ -71,6 +72,7 @@ export default async function ConsoleEmpiricSite({
 
         <FilterBar
           scope={scope}
+          regionalBlockId={filters.regional_block_id}
           districtId={filters.district_id}
           facilityId={filters.facility_id}
           careSetting={filters.care_setting}

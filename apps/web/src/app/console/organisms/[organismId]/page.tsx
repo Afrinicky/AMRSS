@@ -29,6 +29,7 @@ export default async function OrganismDetailPage({
 }: {
   params: Promise<{ organismId: string }>;
   searchParams: Promise<{
+    regional_block_id?: string;
     district_id?: string;
     facility_id?: string;
     antibiotic_id?: string;
@@ -98,6 +99,7 @@ export default async function OrganismDetailPage({
 
         <FilterBar
           scope={scope}
+          regionalBlockId={query.regional_block_id}
           districtId={query.district_id}
           facilityId={query.facility_id}
           careSetting={query.care_setting}

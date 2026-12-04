@@ -299,9 +299,7 @@ class TestSurveillanceIsBoundedByDistrict:
             resolve_scope(db, geo.principal("district"), district_id=geo.far.id)
         assert caught.value.status_code == 404
 
-    def test_a_national_caller_may_narrow_to_one_region(
-        self, db: Session, geo: Geography
-    ) -> None:
+    def test_a_national_caller_may_narrow_to_one_region(self, db: Session, geo: Geography) -> None:
         """What clicking a region on the map does. Narrowing is the only thing
         it can do: the parameter cannot reach past the caller's own
         boundary."""
@@ -362,6 +360,19 @@ class TestSurveillanceIsBoundedByDistrict:
 
         regional = surveillance_router.get_scope(db, geo.principal("regional"))
         assert {d.name for d in regional.districts} == {"Near District", "Far District"}
+
+    def test_the_selector_offers_only_regions_the_caller_may_narrow_to(
+        self, db: Session, geo: Geography
+    ) -> None:
+        """What the selector offers has to be what ``resolve`` accepts. A
+        region listed but refused teaches nothing; a region accepted but not
+        listed is data reachable only by editing a URL."""
+        national = surveillance_router.get_scope(db, geo.principal("national"))
+        assert {region.id for region in national.regions} >= {geo.block.id, geo.other_block.id}
+
+        for which in ("regional", "district", "lab"):
+            bounded = surveillance_router.get_scope(db, geo.principal(which))
+            assert [region.id for region in bounded.regions] == [geo.block.id]
 
     def test_coverage_counts_only_its_own_district(self, db: Session, geo: Geography) -> None:
         summary = coverage_engine.summarise_coverage(

@@ -5,7 +5,7 @@ import {
   FreshnessBanner,
   MethodologyDisclosure,
 } from "@/components/context-panels";
-import { Field, FilterBar, filterControlClass } from "@/components/filter-bar";
+import { Field, FilterBar, filterControlClass, scopeParams } from "@/components/filter-bar";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { ApiError, api } from "@/lib/api";
 import { requireProfile } from "@/lib/session";
@@ -38,6 +38,7 @@ export default async function ComparisonPage({
 }: {
   searchParams: Promise<{
     dimension?: string;
+    regional_block_id?: string;
     district_id?: string;
     organism_id?: string;
     care_setting?: string;
@@ -67,7 +68,10 @@ export default async function ComparisonPage({
     comparison = await api.comparison({
       dimension,
       organism_id: params.organism_id,
-      district_id: params.district_id,
+      ...scopeParams({
+        regional_block_id: params.regional_block_id,
+        district_id: params.district_id,
+      }),
       care_setting: params.care_setting,
       date_from: params.date_from,
       date_to: params.date_to,
@@ -111,6 +115,7 @@ export default async function ComparisonPage({
 
         <FilterBar
           scope={scope}
+          regionalBlockId={params.regional_block_id}
           districtId={params.district_id}
           showFacility={false}
           careSetting={params.care_setting}

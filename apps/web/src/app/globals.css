@@ -1171,14 +1171,32 @@ body {
   }
 }
 
+/* The outline is the map. A fill the colour of the surface separated nothing
+ * from nothing: on a country where most districts are still grey, white-on-
+ * grey borders meant the whole of Ghana read as one shape, and no amount of
+ * tone would tell a reader where one district ended. The stroke is now ink at
+ * low mix — dark enough to read over green, amber, red and grey alike, and
+ * `non-scaling-stroke` keeps it one pixel at every zoom rather than letting a
+ * fourfold camera turn a hairline into a ribbon. */
 .map-area {
   fill: var(--color-insufficient);
-  stroke: var(--color-surface);
-  stroke-width: 1;
+  stroke: color-mix(in srgb, var(--color-brand-900) 32%, transparent);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
   transition:
     fill 180ms var(--ease-out),
     opacity 180ms var(--ease-out);
+  animation: map-area-in 360ms var(--ease-out) backwards;
+  /* Capped: two hundred and sixty districts at fourteen milliseconds each
+   * would still be arriving four seconds later. */
+  animation-delay: calc(min(var(--order, 0), 22) * 14ms);
+}
+
+@keyframes map-area-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .map-area[role="button"] {
@@ -1193,8 +1211,38 @@ body {
   pointer-events: none;
 }
 
+/* Districts are the finer grain, so they get the finer line — but still ink,
+ * not surface. Below about 0.6 a non-scaling stroke starts dropping out on a
+ * standard-density display, which is how the previous value disappeared. */
 .map-area.is-district {
-  stroke-width: 0.75;
+  stroke: color-mix(in srgb, var(--color-brand-900) 28%, transparent);
+  stroke-width: 0.8;
+}
+
+/* Region boundaries again, over the districts.
+ *
+ * A region's edge is only ever the edge of its fill, so the moment districts
+ * are drawn on top of it the one line saying which region you are in goes
+ * underneath them. This layer is that line and nothing else: no fill, no
+ * pointer events, drawn last. */
+.map-borders {
+  pointer-events: none;
+}
+
+.map-border {
+  fill: none;
+  stroke: color-mix(in srgb, var(--color-brand-900) 55%, transparent);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  transition: opacity 180ms var(--ease-out);
+}
+
+/* The regions around the one being examined recede with their fills. Left at
+ * full strength they read as lines drawn over nothing, because the fill they
+ * belong to has already faded. */
+.map-border.is-dimmed {
+  opacity: 0.3;
 }
 
 .map-area.tone-green {
@@ -1217,6 +1265,8 @@ body {
 @media (hover: hover) and (pointer: fine) {
   .map-area[role="button"]:hover {
     fill: color-mix(in srgb, var(--color-brand-600) 18%, var(--color-accent-soft));
+    stroke: var(--color-brand-900);
+    stroke-width: 2;
   }
 }
 
@@ -1256,7 +1306,29 @@ body {
   stroke: var(--color-surface);
   stroke-width: 2;
   cursor: pointer;
-  transition: r 160ms var(--ease-out);
+  transition:
+    r 160ms var(--ease-out),
+    fill 220ms var(--ease-out);
+  transform-origin: center;
+  animation: map-pin-in 320ms var(--ease-out) backwards;
+  animation-delay: calc(min(var(--order, 0), 14) * 26ms);
+}
+
+/* A laboratory that has just been enrolled appears on the next refresh, and
+ * this is how it arrives: from slightly small, not from nothing. */
+@keyframes map-pin-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-area,
+  .map-pin {
+    animation-name: enter-reduced;
+    animation-delay: 0s;
+  }
 }
 
 .map-pin.tone-green {
@@ -1362,6 +1434,129 @@ button.map-chip {
   }
 }
 
+/* The offer to open up the place the pointer was last over. It arrives rather
+ * than appears, because it appears beside a chip that was already there and a
+ * silent swap reads as the breadcrumb having changed. */
+.map-into {
+  cursor: zoom-in;
+  gap: 0.3rem;
+  max-width: 13rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-brand-700);
+  border-color: color-mix(in srgb, var(--color-brand-600) 45%, var(--color-line));
+  animation: map-into-in 180ms var(--ease-out) backwards;
+}
+
+@keyframes map-into-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-into {
+    animation-name: enter-reduced;
+  }
+}
+
+/* Square rather than pill: these are a pair that reads as one control, and a
+ * pill each would read as two unrelated chips. */
+.map-zoom {
+  width: 1.75rem;
+  height: 1.75rem;
+  justify-content: center;
+  padding: 0;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.map-zoom:disabled {
+  cursor: default;
+  color: var(--color-ink-muted);
+  opacity: 0.45;
+}
+
+/* A place whose figures have just moved under the reader.
+ *
+ * A shorthand, so it replaces the arrival animation outright rather than
+ * queueing behind it — and so the delay the arrival carries is reset to zero,
+ * which otherwise held the flash back by however late in the stagger this
+ * shape happened to sit. */
+.map-area.is-changed {
+  animation: map-flash 1400ms var(--ease-out) 1 both;
+}
+
+@keyframes map-flash {
+  0%,
+  100% {
+    filter: none;
+  }
+  22% {
+    filter: brightness(1.4) saturate(1.25);
+  }
+  55% {
+    filter: brightness(1.06);
+  }
+}
+
+.map-pin.is-changed {
+  animation: map-pin-flash 1400ms var(--ease-out) 1 both;
+}
+
+@keyframes map-pin-flash {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.6);
+  }
+}
+
+/* Reduced motion keeps the fact and drops the movement — the shape still
+ * announces itself, by brightness alone. */
+@media (prefers-reduced-motion: reduce) {
+  .map-pin.is-changed {
+    animation-name: map-flash;
+  }
+}
+
+/* The live mark. One dot and a clock: the figures are current, and this is
+ * when they were last asked for. */
+.map-live {
+  gap: 0.375rem;
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-sir-s);
+  animation: map-live-beat 2400ms var(--ease-out) infinite;
+}
+
+@keyframes map-live-beat {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-live-dot {
+    animation: none;
+  }
+}
+
 .map-swatch {
   display: inline-block;
   width: 9px;
@@ -1391,16 +1586,142 @@ button.map-chip {
 /* Fixed, not absolute: the card is positioned from the pointer's own client
  * coordinates, which is the one frame of reference that stays correct whether
  * the panel has scrolled, is inside a transformed ancestor, or both. */
+/* Fixed, not absolute: the card is positioned from the pointer's own client
+ * coordinates, which is the one frame of reference that stays correct whether
+ * the panel has scrolled, is inside a transformed ancestor, or both.
+ *
+ * `transform` is set inline — it is what flips the card away from the edge it
+ * would otherwise overflow — so the entrance animates opacity alone. An
+ * entrance that also moved it would fight the flip for its first frames. */
 .map-hover {
   position: fixed;
   z-index: 40;
   pointer-events: none;
-  transform: translate(14px, 14px);
-  max-width: 18rem;
+  width: 17rem;
   border-radius: 8px;
   border: 1px solid var(--color-line);
   background: var(--color-surface);
   padding: 0.5rem 0.625rem;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
-  animation: enter 120ms var(--ease-out) backwards;
+  animation: enter-reduced 120ms var(--ease-out) backwards;
+}
+
+/* --- The three charts on a laboratory's card ------------------------------
+ *
+ * Each draws itself on arrival. Not decoration: the pointer is on the pin for
+ * a second or two, and a bar that grows from nothing is read in the growing —
+ * a reader sees which of four organisms is the long one before they have read
+ * a single name. All of it collapses to a plain fade under reduced motion. */
+.map-split {
+  display: flex;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+}
+
+.map-split-part {
+  flex: 0 0 auto;
+  width: calc(var(--part) * 100%);
+  animation: map-grow 420ms var(--ease-out) backwards;
+  transform-origin: left center;
+}
+
+.map-split-part.tone-sir-s {
+  background: var(--color-sir-s);
+}
+
+.map-split-part.tone-sir-i {
+  background: var(--color-sir-i);
+}
+
+.map-split-part.tone-sir-r {
+  background: var(--color-sir-r);
+}
+
+@keyframes map-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.map-bar-row {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.map-bar {
+  display: block;
+  height: 4px;
+  width: calc(var(--share) * 100%);
+  min-width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-sir-r) 55%, var(--color-sir-i)),
+    var(--color-sir-r)
+  );
+  transform-origin: left center;
+  animation: map-grow 420ms var(--ease-out) backwards;
+  animation-delay: calc(var(--step, 0) * 60ms);
+}
+
+.map-spark {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.map-spark-base {
+  stroke: var(--color-line);
+  stroke-width: 1;
+}
+
+.map-spark-line {
+  fill: none;
+  stroke: var(--color-brand-600);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  /* Longer than any segment can be, so one value draws every segment fully. */
+  stroke-dasharray: 600;
+  animation: map-draw 620ms var(--ease-out) backwards;
+}
+
+@keyframes map-draw {
+  from {
+    stroke-dashoffset: 600;
+  }
+}
+
+.map-spark-dot {
+  fill: var(--color-brand-600);
+}
+
+.map-spark-head {
+  fill: var(--color-brand-600);
+  stroke: var(--color-surface);
+  stroke-width: 1.2;
+  animation: map-head-in 260ms var(--ease-out) 420ms backwards;
+}
+
+@keyframes map-head-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-split-part,
+  .map-bar,
+  .map-spark-line,
+  .map-spark-head {
+    animation: none;
+  }
+
+  .map-spark-line {
+    stroke-dasharray: none;
+  }
 }

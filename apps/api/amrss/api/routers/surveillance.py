@@ -35,6 +35,7 @@ from amrss.models import (
     CanonicalSpecimenType,
     District,
     Facility,
+    RegionalBlock,
 )
 from amrss.models.enums import AgeBand, CareSetting, FacilityStatus, OrganismKingdom
 from amrss.security.permissions import Permission
@@ -704,6 +705,14 @@ def get_coverage(db: DbSession, principal: CurrentPrincipal) -> CoverageResponse
     )
 
 
+class ScopeRegion(BaseModel):
+    id: uuid.UUID
+    name: str
+    #: Key into the bundled geometry, so a client that draws the map can line a
+    #: filterable region up with the shape a user clicked.
+    boundary_code: str | None = None
+
+
 class ScopeDistrict(BaseModel):
     id: uuid.UUID
     name: str
@@ -729,6 +738,11 @@ class ScopeResponse(BaseModel):
     under their district without either list having to be walked twice.
     """
 
+    #: The regions a caller may narrow to — every one for a national view, and
+    #: the caller's own alone for anybody bounded to a block, which is exactly
+    #: what ``resolve`` will accept. A single entry means there is nothing to
+    #: choose, so an interface should state the region rather than offer it.
+    regions: list[ScopeRegion]
     districts: list[ScopeDistrict]
     #: Empty unless the caller may see facility-level data. A list of
     #: participating laboratories is the enrolment roster, and withholding the
@@ -751,6 +765,11 @@ def get_scope(db: DbSession, principal: CurrentPrincipal) -> ScopeResponse:
     except by editing a URL.
     """
     block_id = read_block_id(db, principal)
+
+    region_query = select(RegionalBlock).order_by(RegionalBlock.name)
+    if block_id is not None:
+        region_query = region_query.where(RegionalBlock.id == block_id)
+    regions = list(db.scalars(region_query))
 
     district_query = select(District).order_by(District.name)
     if block_id is not None:
@@ -785,6 +804,10 @@ def get_scope(db: DbSession, principal: CurrentPrincipal) -> ScopeResponse:
         counts[facility.district_id] = counts.get(facility.district_id, 0) + 1
 
     return ScopeResponse(
+        regions=[
+            ScopeRegion(id=region.id, name=region.name, boundary_code=region.boundary_code)
+            for region in regions
+        ],
         districts=[
             ScopeDistrict(
                 id=district.id,
