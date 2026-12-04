@@ -28,6 +28,7 @@ from amrss.api.deps import (
     NationalPrincipal,
     client_context,
     requires,
+    requires_any,
 )
 from amrss.api.scope_resolution import (
     assert_block_in_scope,
@@ -310,14 +311,26 @@ def create_block(
 @router.get(
     "/districts",
     response_model=list[DistrictResponse],
-    dependencies=[Depends(requires(Permission.MANAGE_BLOCK))],
+    dependencies=[Depends(requires_any(Permission.MANAGE_BLOCK, Permission.ENROLL_FACILITY))],
 )
 def list_districts(
     db: DbSession,
     principal: CurrentPrincipal,
     regional_block_id: uuid.UUID | None = None,
 ) -> list[DistrictResponse]:
+    """The districts the caller may act in.
+
+    Two authorities read this and neither holds the other's permission: a
+    regional administrator because it runs the block, a district administrator
+    because it enrolls laboratories into one district. Gated on either, and
+    then narrowed — the district administrator is cut to its own district here,
+    not merely to its region, because the list is what the console builds an
+    enrollment selector from and a selector is a statement about what may be
+    chosen.
+    """
     query = select(District).order_by(District.name)
+    if principal.home_district_id is not None:
+        query = query.where(District.id == principal.home_district_id)
     scope = resolve_block_id(db, principal)
     if scope is not None:
         query = query.where(District.regional_block_id == scope)

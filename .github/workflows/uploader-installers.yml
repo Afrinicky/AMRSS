@@ -79,22 +79,42 @@ jobs:
       # The installer carries where this programme's service lives, so a
       # laboratory scientist is never asked for an address. Set the repository
       # variables AMRSS_API_URL and AMRSS_WEB_URL (Settings → Secrets and
-      # variables → Actions → Variables); without them the installer still works
-      # and simply asks IT to fill the address in once, on the machine.
+      # variables → Actions → Variables).
+      #
+      # This step FAILS the build when neither an API address nor a discovery
+      # address is configured, and that is deliberate. It used to warn and carry
+      # on, which produced a signed, published installer carrying `apiUrl: ""` —
+      # software that installs cleanly in a laboratory and then cannot reach
+      # anything, with no indication that the build was the problem. A release
+      # that cannot connect is not a release; failing here is the cheapest place
+      # to find that out.
+      #
+      # AMRSS_DISCOVERY_URL is the long-lived home the installer asks for the
+      # current address. Setting it means the programme can move or rename its
+      # API later without reissuing installers to every laboratory in the
+      # country; it defaults to the API address when not set separately.
       - name: Write the deployment file
         env:
           API_URL: ${{ vars.AMRSS_API_URL }}
           WEB_URL: ${{ vars.AMRSS_WEB_URL }}
+          DISCOVERY_URL: ${{ vars.AMRSS_DISCOVERY_URL }}
           SUPPORT_CONTACT: ${{ vars.AMRSS_SUPPORT_CONTACT }}
         run: |
-          if [ -z "${API_URL}" ]; then
-            echo "::warning::AMRSS_API_URL is not set, so this installer ships without a service address. Whoever installs it must set one under Connection settings."
+          if [ -z "${API_URL}" ] && [ -z "${DISCOVERY_URL}" ]; then
+            echo "::error title=No service address::Set the repository variable AMRSS_API_URL (and optionally AMRSS_DISCOVERY_URL and AMRSS_WEB_URL) under Settings → Secrets and variables → Actions → Variables. Without one of them this installer would ship unable to reach any server."
+            exit 1
           fi
           node -e '
             const fs = require("node:fs");
+            const trim = (value) => (value || "").replace(/\/+$/, "");
+            const api = trim(process.env.API_URL);
             fs.writeFileSync("deployment.json", JSON.stringify({
-              apiUrl: (process.env.API_URL || "").replace(/\/+$/, ""),
-              webUrl: (process.env.WEB_URL || "").replace(/\/+$/, ""),
+              apiUrl: api,
+              webUrl: trim(process.env.WEB_URL),
+              // Falls back to the API address: a deployment that has not split
+              // the two still gets the indirection, because the API serves the
+              // discovery document itself at /.well-known/amrss-deployment.json.
+              discoveryUrl: trim(process.env.DISCOVERY_URL) || api,
               facilityCode: null,
               facilityName: null,
               supportContact: process.env.SUPPORT_CONTACT || null,

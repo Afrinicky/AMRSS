@@ -13,7 +13,12 @@ from amrss.models.governance import (
 )
 from amrss.models.identity import AppUser
 from amrss.models.quality import EqaRecord, QcAttestation
-from amrss.models.region import District, Facility, RegionalBlock
+from amrss.models.region import (
+    District,
+    Facility,
+    FacilityEnrollmentCode,
+    RegionalBlock,
+)
 from amrss.models.reports import GeneratedReport
 from amrss.models.surveillance import (
     AstResult,
@@ -37,6 +42,7 @@ __all__ = [
     "EqaRecord",
     "Facility",
     "FacilityCodeMapping",
+    "FacilityEnrollmentCode",
     "GeneratedReport",
     "Isolate",
     "MethodologyVersion",

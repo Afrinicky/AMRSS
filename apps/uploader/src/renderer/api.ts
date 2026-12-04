@@ -118,6 +118,21 @@ export interface Schedule {
   nextRunAt: string | null;
 }
 
+/** Which layer of the address ladder supplied the address in force, and
+ * whether this machine still needs an enrollment code. See
+ * `core/deployment.ts` for the four layers. */
+export interface ConnectionStatus {
+  source: "unset" | "administrator" | "installer" | "discovery" | "enrollment-code";
+  sourceLabel: string;
+  discoveryUrl: string;
+  /** What the last run of the ladder decided, in a sentence. */
+  note: string;
+  /** True only when there is nowhere to send data AND somewhere to redeem a
+   * code against: asking for a code that cannot be presented anywhere is a
+   * dead end dressed up as a form. */
+  needsEnrollment: boolean;
+}
+
 export interface Status {
   uploaderVersion: string;
   session: SessionInfo | null;
@@ -125,6 +140,7 @@ export interface Status {
   facility: { code: string | null; name: string | null };
   apiUrl: string;
   webUrl: string;
+  connection: ConnectionStatus;
   setupComplete: boolean;
   schedule: Schedule;
   realtime: { enabled: boolean; pollSeconds: number };
@@ -615,6 +631,13 @@ export interface Bridge {
     password: string;
   }): Promise<Outcome & { status: Status; code: string; detail?: string }>;
   testConnection(url: string): Promise<Outcome & { detail?: string }>;
+  /** Trade an enrollment code for this machine's facility and the current
+   * address. Returns no credential — the person still signs in afterwards. */
+  redeemEnrollmentCode(input: { code: string }): Promise<
+    Outcome & { reachable?: boolean; facility?: { code: string; name: string; district: string; region: string } }
+  >;
+  /** Ask the programme again where it lives. */
+  refreshConnection(): Promise<Outcome>;
   signOut(): Promise<Status>;
   openWebConsole(): Promise<Outcome>;
 

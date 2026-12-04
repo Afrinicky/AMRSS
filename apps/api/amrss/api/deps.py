@@ -68,6 +68,34 @@ def requires(*permissions: Permission) -> Callable[[Principal], Principal]:
     return guard
 
 
+def requires_any(*permissions: Permission) -> Callable[[Principal], Principal]:
+    """Endpoint guard where several different authorities legitimately reach
+    the same reference data.
+
+    ``requires`` takes the intersection, which is right for an action: doing a
+    thing usually needs every permission that governs it. Listing the
+    geography you are allowed to act in is the other shape — a regional
+    administrator reads the district list because it runs the block, and a
+    district administrator reads it because it enrolls laboratories into one
+    district, and neither holds the other's permission. Requiring both would
+    refuse both.
+
+    The guard only decides *whether* to answer. **What** is returned is still
+    narrowed by scope resolution in the endpoint, which is the half that stops
+    a district administrator reading the districts beside it.
+    """
+
+    def guard(principal: CurrentPrincipal) -> Principal:
+        if not any(principal.has(permission) for permission in permissions):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Requires one of: {', '.join(permissions)}",
+            )
+        return principal
+
+    return guard
+
+
 def national_only(principal: CurrentPrincipal) -> Principal:
     """Endpoint guard for the acts and views that belong to national authority.
 

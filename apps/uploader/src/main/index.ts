@@ -20,7 +20,13 @@ import { readFile } from "node:fs/promises";
 import { basename, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  CONNECTION_SOURCE_LABEL,
+  applyEnrollment,
+  resolveConnection,
+} from "../core/connection";
 import { blueprintFiles, readDeploymentDefaults, suppliedBreakpointPath } from "../core/deployment";
+import { redeemEnrollmentCode } from "../core/discovery";
 import { ORGANISMS, organismLabel, SPECIMEN_TYPES, specimenLabel } from "../core/dictionary";
 import {
   clearCorrection,
@@ -109,7 +115,12 @@ const RESOURCE_DIRECTORIES = [
   join(process.cwd(), "..", "..", "data"),
 ];
 
-const deployment = readDeploymentDefaults(RESOURCE_DIRECTORIES);
+// `!app.isPackaged` is the development/packaged distinction: a checkout falls
+// back to the committed `deployment.default.json` so `npm run dev` connects to
+// a local stack with nobody editing a file first, while a shipped installer
+// never does — a published build that silently used localhost would reach a
+// laboratory, fail inside fetch, and present a button that looks broken.
+const deployment = readDeploymentDefaults(RESOURCE_DIRECTORIES, !app.isPackaged);
 
 /** What the supplied table is called on screen. Named by its edition, so a
  * laboratory can tell at a glance whether it is the one they report under. */
@@ -218,10 +229,44 @@ app.whenReady().then(() => {
   startFileWatcher();
   startScheduler();
 
+  // Ask the programme where it lives, after the window is up rather than
+  // before. A laboratory on a slow link must not watch a blank screen while a
+  // network call it never asked for decides whether the application opens; and
+  // every outcome of this is non-fatal, so there is nothing to wait for.
+  void refreshConnection();
+
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+/** The last thing the address ladder decided, for the connection panel. */
+let connectionNote = "";
+
+/**
+ * Run the address ladder and keep what it decided.
+ *
+ * Called at start-up and from the connection panel. Errors are swallowed on
+ * purpose: this is an improvement to the address the application already has,
+ * never a precondition for opening.
+ */
+async function refreshConnection(): Promise<string> {
+  try {
+    const resolved = await resolveConnection(store.read());
+    if (resolved.next) store.write(resolved.next);
+    connectionNote = resolved.detail;
+    if (resolved.next) {
+      // The address changed under the renderer's feet, which is exactly the
+      // case where it must not keep showing the old one.
+      mainWindow?.webContents.send("status:changed");
+    }
+    return resolved.detail;
+  } catch (error) {
+    connectionNote =
+      error instanceof Error ? error.message : "Could not check the programme's address.";
+    return connectionNote;
+  }
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
@@ -479,6 +524,17 @@ function statusPayload(state: UploaderState) {
     facility: { code: state.facilityCode, name: state.facilityName },
     apiUrl: state.apiUrl,
     webUrl: state.webUrl,
+    connection: {
+      source: state.connectionSource,
+      sourceLabel: CONNECTION_SOURCE_LABEL[state.connectionSource],
+      discoveryUrl: state.discoveryUrl,
+      note: connectionNote,
+      // What the first-run screen asks for. True only when there is genuinely
+      // nowhere to send data AND somewhere to redeem a code against, because
+      // asking for a code that cannot be presented anywhere is a dead end
+      // dressed up as a form.
+      needsEnrollment: !state.apiUrl && Boolean(state.discoveryUrl),
+    },
     setupComplete: setupComplete(state),
     schedule: {
       ...state.schedule,
@@ -617,6 +673,37 @@ ipcMain.handle(
     };
   },
 );
+
+/**
+ * Trade an enrollment code for this machine's facility and the current address.
+ *
+ * The one call in the application that runs before anybody has signed in, and
+ * it returns no credential: the person still signs in with their own account
+ * afterwards. See `core/discovery.ts`.
+ */
+ipcMain.handle("connection:redeem", async (_event, input: { code: string }) => {
+  const state = store.read();
+  const target = state.discoveryUrl || state.apiUrl;
+  const result = await redeemEnrollmentCode(target, input.code);
+  if (!result.ok) {
+    return { ok: false as const, message: result.reason, reachable: result.reachable };
+  }
+  store.write(applyEnrollment(state, result.data));
+  connectionNote = `Connected as ${result.data.facility.name}.`;
+  mainWindow?.webContents.send("status:changed");
+  return {
+    ok: true as const,
+    message: `Connected as ${result.data.facility.name}.`,
+    facility: result.data.facility,
+  };
+});
+
+/** Ask the programme again, for the button in the connection panel. */
+ipcMain.handle("connection:refresh", async () => {
+  const detail = await refreshConnection();
+  const state = store.read();
+  return { ok: Boolean(state.apiUrl), message: detail };
+});
 
 ipcMain.handle("auth:signOut", () => {
   session.signOut();

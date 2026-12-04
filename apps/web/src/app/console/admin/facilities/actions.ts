@@ -188,3 +188,57 @@ export async function createDistrict(form: FormData): Promise<void> {
   revalidatePath(PAGE);
   back(`District ${name} created.`, "ok");
 }
+
+/* ---------------------------------------------------------------------------
+   Enrollment codes
+   ---------------------------------------------------------------------------
+   The short string that tells a freshly installed uploader which facility it
+   is. Minting returns the plaintext once and never again, so it is carried
+   back on the query string to be shown — and that is the only place it ever
+   appears, because only its hash was stored.
+   ------------------------------------------------------------------------ */
+
+export async function mintEnrollmentCode(form: FormData): Promise<void> {
+  const facility_id = text(form, "facility_id");
+  const label = text(form, "label");
+  if (!facility_id || !label) {
+    back("Choose a facility and say what the code is for.");
+  }
+
+  let minted;
+  try {
+    minted = await api.mintEnrollmentCode({
+      facility_id,
+      label,
+      max_redemptions: Number(text(form, "max_redemptions") ?? "1") || 1,
+    });
+  } catch (error) {
+    back(describe(error, "Could not issue an enrollment code."));
+  }
+
+  revalidatePath(PAGE);
+  // The code travels on the query string because this is the one and only
+  // moment it exists in readable form: the server kept a hash. Losing it here
+  // means minting another, which is the correct outcome but a wasted trip.
+  redirect(
+    `${PAGE}?${new URLSearchParams({
+      minted: minted.code,
+      for: `${minted.summary.facility_name} (${minted.summary.facility_code})`,
+    })}#enrollment-codes`,
+  );
+}
+
+export async function revokeEnrollmentCode(form: FormData): Promise<void> {
+  const codeId = text(form, "code_id");
+  const reason = text(form, "reason");
+  if (!codeId || !reason) {
+    back("Say why the code is being withdrawn — it is recorded against it.");
+  }
+  try {
+    await api.revokeEnrollmentCode(codeId, reason);
+  } catch (error) {
+    back(describe(error, "Could not revoke that code."));
+  }
+  revalidatePath(PAGE);
+  back("Enrollment code revoked.", "ok");
+}

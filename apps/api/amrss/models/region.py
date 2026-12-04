@@ -134,3 +134,88 @@ class Facility(Base, TimestampMixin):
             self.eqa_valid_until is None or self.eqa_valid_until >= as_of
         )
         return qc_ok and eqa_ok
+
+
+class FacilityEnrollmentCode(Base, TimestampMixin):
+    """A short code that binds a freshly installed uploader to one facility.
+
+    The problem it solves is narrow and entirely practical. Software installed in
+    a laboratory has to learn two things before it can do anything: which server
+    to talk to, and which facility it is. The first is deployment configuration
+    and arrives baked into the installer or from the programme's discovery
+    document. The second cannot be, because one installer serves every facility
+    in the country — so somebody has to say which one this machine is, and the
+    only person present is a laboratory scientist who should not be asked to
+    choose from a national list.
+
+    So a regional or district administrator mints a code for a named facility and
+    sends it with the installer. The scientist types it once.
+
+    **A code is not a credential.** Redeeming one returns the facility's identity
+    and the programme's addresses, and nothing else: no token, no session, no
+    permission. The person still signs in with their own account afterwards. That
+    is what makes it safe to redeem over an unauthenticated endpoint, and it is
+    why a leaked code is an annoyance rather than a breach — the worst it
+    discloses is that a facility of that name is enrolled, to somebody who
+    already had a 75-bit secret for it.
+
+    Only the hash is stored. The plaintext is returned once, at the moment of
+    minting, and cannot be recovered afterwards — the same reason a password is
+    not stored, applied to a thing that names a facility.
+    """
+
+    __tablename__ = "facility_enrollment_code"
+
+    id: Mapped[uuid.UUID] = pk_column()
+    facility_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("facility.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    #: SHA-256 of the normalised code. Indexed and unique because redemption
+    #: looks a code up by its hash, and because two codes hashing alike would
+    #: mean the generator had collided.
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+
+    #: The first group of the code, in clear. Enough to tell two outstanding
+    #: codes apart in a list — "which one did I send to the district?" — without
+    #: storing enough to redeem one.
+    code_hint: Mapped[str] = mapped_column(String(16), nullable=False)
+
+    #: Why it was minted and for whom, in the administrator's own words. A code
+    #: nobody wrote a purpose against is one nobody can decide to revoke later.
+    label: Mapped[str | None] = mapped_column(String(256))
+
+    issued_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL")
+    )
+    #: Who minted it, kept as text as well as a foreign key, so the record
+    #: survives the account being deleted.
+    issued_by_label: Mapped[str] = mapped_column(String(256), nullable=False)
+
+    #: Codes expire. One that works forever is a standing invitation sitting in
+    #: an old email, and the installer it came with will have been superseded.
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    #: Normally one. More than one for a laboratory that genuinely runs several
+    #: workstations against the same WHONET database and installs on each.
+    max_redemptions: Mapped[int] = mapped_column(nullable=False, default=1)
+    redemption_count: Mapped[int] = mapped_column(nullable=False, default=0)
+    last_redeemed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[str | None] = mapped_column(Text)
+
+    facility: Mapped[Facility] = relationship()
+
+    def is_redeemable(self, now: datetime) -> bool:
+        """Whether this code would be accepted right now.
+
+        Three independent ways to be spent, and all three are checked together
+        rather than at the three call sites that would each have to remember:
+        revoked by hand, run out of time, or run out of uses.
+        """
+        if self.revoked_at is not None:
+            return False
+        if self.expires_at <= now:
+            return False
+        return self.redemption_count < self.max_redemptions

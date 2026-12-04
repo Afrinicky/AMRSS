@@ -318,6 +318,16 @@ export const api = {
       target,
       reason,
     }),
+  /** Codes for facilities in the caller's scope. The plaintext is never
+   * returned here — only at the moment of minting, and never again. */
+  enrollmentCodes: (includeSpent = false) =>
+    request<EnrollmentCode[]>(
+      `/api/v1/enrollment/codes?include_spent=${includeSpent ? "true" : "false"}`,
+    ),
+  mintEnrollmentCode: (payload: { facility_id: string; label: string; max_redemptions?: number }) =>
+    send<MintedEnrollmentCode>("/api/v1/enrollment/codes", "POST", payload),
+  revokeEnrollmentCode: (codeId: string, reason: string) =>
+    send<EnrollmentCode>(`/api/v1/enrollment/codes/${codeId}/revoke`, "POST", { reason }),
   deleteFacility: (facilityId: string, confirm: string) =>
     send<PurgeResult>(`/api/v1/admin/facilities/${facilityId}/delete`, "POST", { confirm }),
   resetData: (scope: "surveillance" | "everything", confirm: string) =>
@@ -687,6 +697,38 @@ export interface Block {
   whonet_config_standard: string | null;
   district_count: number;
   facility_count: number;
+}
+
+/** An outstanding or spent enrollment code, as its issuer sees it.
+ *
+ * Note what is absent: the code. Only its hash was kept, so it cannot be shown
+ * again — the same reason a password cannot be, applied to a thing that names a
+ * facility. `code_hint` is the one group that makes a list tellable apart. */
+export interface EnrollmentCode {
+  id: string;
+  facility_id: string;
+  facility_code: string;
+  facility_name: string;
+  code_hint: string;
+  label: string | null;
+  issued_by_label: string;
+  issued_at: string;
+  expires_at: string;
+  max_redemptions: number;
+  redemption_count: number;
+  last_redeemed_at: string | null;
+  revoked_at: string | null;
+  revoked_reason: string | null;
+  /** outstanding | spent | expired | revoked. Computed from the clock, because
+   * "spent" and "expired" are different answers to "why will this not work". */
+  state: string;
+}
+
+/** The one response that carries the code itself, returned once at minting. */
+export interface MintedEnrollmentCode {
+  code: string;
+  shown_once: boolean;
+  summary: EnrollmentCode;
 }
 
 export interface AdminFacility {

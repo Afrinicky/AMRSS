@@ -2552,3 +2552,90 @@ td.insufficient {
   background: none;
   color: var(--brand-600);
 }
+
+/* ---------------------------------------------------------------------------
+   First launch: the enrollment code.
+   ---------------------------------------------------------------------------
+   The one question a laboratory scientist is asked, so it is given the weight
+   of a field rather than of a warning: a bordered panel in the feedback slot,
+   not a red banner. Nothing here moves on its own — a person reading a code off
+   a printed sheet and typing it is not a moment that benefits from motion.
+   ------------------------------------------------------------------------ */
+
+.enrollment-prompt {
+  margin-top: 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-muted, rgba(0, 0, 0, 0.02));
+}
+
+.enrollment-prompt > p {
+  margin: 0 0 10px;
+  max-width: 46ch;
+}
+
+.enrollment-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.enrollment-row input {
+  flex: 1;
+  min-width: 0;
+  /* A code is read off a sheet one group at a time, so the characters are
+     monospaced and spaced out: it is the difference between checking your
+     typing and re-typing the whole thing. */
+  font-family: var(--mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.enrollment-row button {
+  white-space: nowrap;
+}
+
+.enrollment-prompt .notice {
+  margin-top: 10px;
+  margin-bottom: 0;
+}
+
+/* Where the address in force came from — a small definition list inside the
+   connection panel, not a table: it is two or three facts, and a table around
+   three facts reads as more ceremony than they deserve. */
+
+.provenance {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-muted, rgba(0, 0, 0, 0.02));
+}
+
+.provenance-row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12.5px;
+  padding: 2px 0;
+}
+
+.provenance-label {
+  color: var(--ink-faint);
+}
+
+.provenance-value {
+  font-weight: 500;
+  text-align: right;
+  word-break: break-all;
+}
+
+.provenance p {
+  margin: 8px 0 0;
+}
+
+.provenance .notice {
+  margin: 10px 0 0;
+}
