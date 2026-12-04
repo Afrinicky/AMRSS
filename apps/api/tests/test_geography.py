@@ -318,9 +318,7 @@ def shipped_projection(latitude: float, longitude: float) -> tuple[float, float]
     anybody to notice.
     """
     projection = load("regions.json")["projection"]
-    x, y = math.radians(longitude), math.log(
-        math.tan(math.pi / 4 + math.radians(latitude) / 2)
-    )
+    x, y = math.radians(longitude), math.log(math.tan(math.pi / 4 + math.radians(latitude) / 2))
     return (
         (x - projection["min_x"]) * projection["scale"] + projection["offset_x"],
         (projection["max_y"] - y) * projection["scale"] + projection["offset_y"],

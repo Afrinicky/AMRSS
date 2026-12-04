@@ -169,9 +169,7 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
         place.total_facilities = 1
         place.reporting_facilities = 1 if place.isolate_count > 0 else 0
         staged, last_accepted = sync.get(row.id, (0, None))
-        place.is_syncing = mapping.is_syncing(
-            staged_batches=staged, last_accepted_at=last_accepted
-        )
+        place.is_syncing = mapping.is_syncing(staged_batches=staged, last_accepted_at=last_accepted)
         place.last_upload_at = last_accepted
 
         facilities.append(
