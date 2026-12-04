@@ -2,7 +2,7 @@ import { EmptyState, ScrollTable, formatDate } from "@/components/admin";
 import { Modal } from "@/components/modal";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { api } from "@/lib/api";
-import { districtShapes, regionShapes } from "@/lib/geography-index";
+import { districtShapes, matchByName, regionShapes } from "@/lib/geography-index";
 import { requireProfile } from "@/lib/session";
 import type { Block, DistrictRef } from "@/lib/api";
 import type { Place } from "@/lib/geography-index";
@@ -276,17 +276,42 @@ function BlockModal({
   canPurge: boolean;
   canAddDistrict: boolean;
 }) {
-  // The published districts of the region this block is drawn as. With no
-  // region chosen there is nothing to narrow by, so the whole set is offered
-  // rather than an empty list that looks like a fault.
-  const inRegion = block.boundary_code
-    ? shapes.filter((shape) => shape.region === block.boundary_code)
+  // What the block would be linked to: what it is linked to, or — where
+  // nothing is — the published region of the same name. A proposal, not a
+  // link: the fields below open on it, the "Not linked" markers still say
+  // what is actually stored, and nothing changes until it is saved.
+  const proposedRegion =
+    block.boundary_code ?? matchByName(regions, block.name)?.code ?? "";
+  // The published districts of that region. With no region at all there is
+  // nothing to narrow by, so the whole set is offered rather than an empty
+  // list that looks like a fault.
+  const inRegion = proposedRegion
+    ? shapes.filter((shape) => shape.region === proposedRegion)
     : shapes;
   // Already spoken for, so two districts cannot be pointed at one shape — the
   // second would silently draw over the first.
   const taken = new Set(
     districts.map((d) => d.boundary_code).filter((code): code is string => Boolean(code)),
   );
+  // Same proposal, district by district, within that one region — so a
+  // district cannot be offered its namesake from the other end of the
+  // country. Two districts are never offered the same shape.
+  const proposed = new Map<string, string>();
+  for (const d of districts) {
+    const guess =
+      d.boundary_code ??
+      (() => {
+        const found = matchByName(inRegion, d.name);
+        return found && !taken.has(found.code) ? found.code : null;
+      })();
+    if (guess) {
+      proposed.set(d.id, guess);
+      taken.add(guess);
+    }
+  }
+  const unsaved =
+    (proposedRegion !== (block.boundary_code ?? "") ? 1 : 0) +
+    districts.filter((d) => !d.boundary_code && proposed.has(d.id)).length;
 
   return (
     <Modal
@@ -376,6 +401,13 @@ function BlockModal({
               its laboratories have no district centre to fall back to when nobody has recorded
               where they are.
             </p>
+            {unsaved > 0 ? (
+              <p className="text-xs text-accent-strong">
+                {unsaved === 1
+                  ? "One shape of the same name is proposed below. Check it and save."
+                  : `${unsaved} shapes of the same name are proposed below. Check them and save.`}
+              </p>
+            ) : null}
 
             <div>
               <label htmlFor={`bbound-${block.id}`} className={LABEL}>
@@ -385,7 +417,7 @@ function BlockModal({
               <select
                 id={`bbound-${block.id}`}
                 name="boundary_code"
-                defaultValue={block.boundary_code ?? ""}
+                defaultValue={proposedRegion}
                 className={FIELD}
               >
                 <option value="">Not linked</option>
@@ -408,13 +440,15 @@ function BlockModal({
                     <select
                       id={`dmap-${d.id}`}
                       name={`district_${d.id}`}
-                      defaultValue={d.boundary_code ?? ""}
+                      defaultValue={proposed.get(d.id) ?? ""}
                       className={FIELD}
                     >
                       <option value="">Not linked</option>
                       {inRegion
                         .filter(
-                          (shape) => shape.code === d.boundary_code || !taken.has(shape.code),
+                          (shape) =>
+                            shape.code === proposed.get(d.id) ||
+                            !taken.has(shape.code),
                         )
                         .map((shape) => (
                           <option key={shape.code} value={shape.code}>
