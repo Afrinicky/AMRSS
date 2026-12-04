@@ -4,9 +4,10 @@ import type { NavIcon } from "@/components/nav-icons";
 import { NavPill, type PillItem } from "@/components/nav-pill";
 import type { Profile } from "@/lib/api";
 
-/** Any one of these opens the surveillance views. Roles holding none of them —
- * the system administrator and the auditor — are kept away from pages that
- * would answer 403, and land somewhere they can work instead. */
+/** Any one of these opens the surveillance views. An account holding none of
+ * them — which a custom role can be, and a facility administrator granted
+ * nothing beyond its own accounts is — is kept away from pages that would
+ * answer 403, and lands somewhere it can work instead. */
 const SURVEILLANCE = [
   "surveillance:view_regional",
   "surveillance:view_cross_facility",
@@ -40,10 +41,10 @@ export function landingPathFor(profile: Profile): string {
  * SDD 7 requires enforcement at the API layer.
  *
  * `permission` accepts a list, satisfied by holding any one of them. Two roles
- * need that: a system administrator and a facility administrator both reach
+ * need that: a regional administrator and a facility administrator both reach
  * Accounts by different permissions, and previously the surveillance links
- * were shown unconditionally — so the two roles that hold no surveillance
- * permission at all were offered nine links that answer 403. */
+ * were shown unconditionally — so an account holding no surveillance
+ * permission at all was offered nine links that answer 403. */
 /** `primary` entries sit in the header row; the rest live behind "More".
  *
  * Thirteen destinations never fitted one row — at 1440px the header wrapped
@@ -86,14 +87,16 @@ const NAV: Array<{
   { href: "/console/admin/users", label: "Accounts", icon: "accounts", permission: USER_ADMIN },
 ];
 
+/** The six tiers, plus the retired values an account may still carry until the
+ * migration that reassigns it has run — labelled rather than shown raw. */
 const ROLE_LABELS: Record<string, string> = {
   clinician: "Clinician",
-  laboratory_staff: "Laboratory staff",
+  laboratory_staff: "Laboratory scientist",
   facility_administrator: "Facility administrator",
-  data_steward: "Data steward",
   district_amr_administrator: "District AMR administrator",
   regional_amr_administrator: "Regional AMR administrator",
   superadmin: "Superadmin",
+  data_steward: "Data steward",
   auditor: "Auditor",
   system_administrator: "System administrator",
 };

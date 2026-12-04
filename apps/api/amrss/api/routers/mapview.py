@@ -116,6 +116,9 @@ class MapResponse(BaseModel):
     #: read.
     home_region_boundary_code: str | None
     home_district_boundary_code: str | None
+    #: The caller's own laboratory, so the client can mark it among its
+    #: neighbours. Where the account *sits*, not how far it reads: a scientist
+    #: reading their district still has one bench, and marking it is the point.
     home_facility_id: uuid.UUID | None
     bands: MapBands
     regions: list[MapArea]
@@ -214,7 +217,7 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
         ceiling=_ceiling(principal),
         home_region_boundary_code=_home_region_code(db, block_id),
         home_district_boundary_code=_home_district_code(db, principal),
-        home_facility_id=principal.read_facility_id,
+        home_facility_id=principal.facility_id,
         bands=MapBands(
             amber_at=bands.amber_at,
             red_at=bands.red_at,

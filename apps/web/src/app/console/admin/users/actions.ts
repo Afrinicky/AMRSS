@@ -101,6 +101,15 @@ export async function updateUser(form: FormData): Promise<void> {
   // omitted. Email cannot be blanked, so an empty email is simply not sent.
   const username = String(form.get("username") ?? "").trim();
 
+  // Present only for the national authority, which is the only tier offered
+  // custom roles. Its empty value is meaningful — it returns the account to its
+  // role's own permission set — so it is sent as null rather than omitted; when
+  // the field is absent altogether nothing is sent, and the account keeps
+  // whatever it has.
+  const custom = form.has("role_definition_id")
+    ? { role_definition_id: text(form, "role_definition_id") ?? null }
+    : {};
+
   try {
     await api.updateUser(userId, {
       full_name: text(form, "full_name"),
@@ -108,6 +117,7 @@ export async function updateUser(form: FormData): Promise<void> {
       username,
       role,
       ...scopeFor(role, form),
+      ...custom,
     });
   } catch (error) {
     back(describe(error, "The account could not be updated."));
@@ -179,4 +189,54 @@ export async function unlockUser(form: FormData): Promise<void> {
 
   revalidatePath(PAGE);
   back("Lockout cleared. The account keeps its existing password.", "ok");
+}
+
+export async function setUserViewScope(form: FormData): Promise<void> {
+  const userId = text(form, "user_id");
+  if (!userId) back("No account was identified.");
+
+  // The empty option means "follow the role", which is a third state and not
+  // the same as naming whatever the role's default happens to be today —
+  // changing that default should move this account with it.
+  const chosen = String(form.get("view_scope") ?? "").trim();
+  const scope = chosen === "" ? null : chosen;
+
+  try {
+    await api.setUserViewScope(userId, scope, text(form, "reason") ?? "");
+  } catch (error) {
+    back(describe(error, "The view scope could not be changed."));
+  }
+
+  revalidatePath(PAGE);
+  back(
+    scope === null
+      ? "View scope cleared. The account now reads as far as its role allows."
+      : `View scope set to ${scope}.`,
+    "ok",
+  );
+}
+
+export async function setUserGrant(form: FormData): Promise<void> {
+  const userId = text(form, "user_id");
+  const permission = text(form, "permission");
+  if (!userId || !permission) back("No permission was identified.");
+
+  const raw = String(form.get("effect") ?? "").trim();
+  const effect = raw === "grant" || raw === "revoke" ? raw : null;
+
+  try {
+    await api.setUserGrant(userId, permission, effect, text(form, "reason") ?? "");
+  } catch (error) {
+    back(describe(error, "The permission could not be changed."));
+  }
+
+  revalidatePath(PAGE);
+  back(
+    effect === null
+      ? "Cleared. That permission now follows the account's role."
+      : effect === "grant"
+        ? "Granted."
+        : "Revoked.",
+    "ok",
+  );
 }

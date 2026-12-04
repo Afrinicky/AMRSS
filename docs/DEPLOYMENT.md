@@ -370,15 +370,17 @@ AmrssDemo!2026
 | `district.admin@amrss-demo.org` | The same screens bounded to one district of that region |
 | `clinician@amrss-demo.org` | What a prescriber sees, and what is withheld from them |
 | `lab@amrss-demo.org` | One laboratory's own data, unsuppressed |
-| `auditor@amrss-demo.org` | The audit trail, and nothing else |
 
 The first three are worth showing in order. The same screens, bounded
 nationally, then regionally, then to a single district, are the whole
 access-control model in three clicks — and the figures change as the boundary
 narrows, because they are computed over what the account may see rather than
-filtered after the fact. The auditor then reads the trail while holding no
-operational permission at all: the kind of separation a directorate asks about
-and rarely sees answered.
+filtered after the fact.
+
+The laboratory account is worth a fourth click. It reads its district — the
+default for a scientist and a clinician alike — while what it may submit or
+modify stays at its own bench, which is the distinction between seeing and
+doing that the access-control model is built on.
 
 ---
 

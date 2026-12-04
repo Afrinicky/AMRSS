@@ -1,6 +1,6 @@
 # ADR-0006 — Authority runs national → regional → district → facility, and scope is not a permission
 
-**Status:** Accepted
+**Status:** Accepted, amended by ADR-0008
 **Relates to:** SDD §7, ADR-0002
 
 ## Context
@@ -29,9 +29,15 @@ holding account management over every region with nothing bounding it.
 | Tier | Role | Bounded by | Column |
 |---|---|---|---|
 | National | `superadmin` | nothing | — |
-| Regional | `regional_amr_administrator`, `data_steward`, `clinician`, `auditor` | one regional block | `regional_block_id` |
+| Regional | `regional_amr_administrator`, `clinician` | one regional block | `regional_block_id` |
 | District | `district_amr_administrator` | one district | `district_id` |
 | Facility | `facility_administrator`, `laboratory_staff` | one facility | `facility_id` |
+
+The tier list is the one this decision was written with. `data_steward` and
+`auditor` were retired afterwards, and a role is now a row rather than an enum
+member — ADR-0008 records both, and why neither disturbs anything below. The
+tiers themselves, and everything this document says about them, still hold:
+a custom role is attached to one of them and inherits its rank and geography.
 
 `ROLE_RANK` orders them, and `outranks_or_equals` is the only rule that moves
 authority: an administrator may grant a role no higher than its own. Equality is
@@ -40,6 +46,9 @@ the only role that can create a superadmin, which is why the first one is create
 from the host rather than through the API.
 
 **Scope is answered separately from permission, and always with the database.**
+(ADR-0008 splits it again, into what an account may *read* and what it may *act
+on*. The functions named below are the acting half, and are blind to the reading
+half by design.)
 `amrss/security/scope.py` holds the whole of it. `Principal.home_facility_id` and
 `Principal.home_district_id` read a column *only for the role that column
 bounds*, so an account of another tier that happens to carry a district is not

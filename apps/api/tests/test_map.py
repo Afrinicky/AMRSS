@@ -461,12 +461,44 @@ def test_a_district_account_gets_one_district_and_only_its_own_laboratories(
     assert len(response.facilities) < len(in_block)
 
 
-def test_a_facility_account_sees_one_laboratory_and_one_district(db: Session) -> None:
-    """The district list matters as much as the facility list. Returning the
+def test_a_laboratory_account_sees_its_district_and_not_the_region(db: Session) -> None:
+    """A scientist's default reach, which is a district and not a bench.
+
+    The map is where that is most visible: they see the laboratories around
+    them, which is most of what a regional surveillance system is worth to the
+    person at the microscope. What they may *submit* for is unchanged by it, and
+    is asserted in ``test_access_grants``.
+    """
+    from amrss.models import Facility
+
+    response = map_for(db, "lab@amrss-demo.org")
+    assert response.ceiling == "district"
+    assert len(response.districts) == 1
+    district_id = response.districts[0].id
+    assert {f.district_id for f in response.facilities} == {district_id}
+    # Its own laboratory is still marked as home within that district.
+    assert response.home_facility_id in {f.id for f in response.facilities}
+    # And the district is genuinely narrower than the block it sits in.
+    assert len(response.facilities) < len(db.scalars(select(Facility.id)).all())
+
+
+def test_a_laboratory_account_narrowed_to_its_bench_sees_one_laboratory(
+    db: Session,
+) -> None:
+    """The narrowed case, which an administrator may set per account.
+
+    The district list matters as much as the facility list. Returning the
     block's other districts with a facility count of zero would not be
     withholding — it would be a false statement about districts this account
-    cannot see into."""
-    response = map_for(db, "lab@amrss-demo.org")
+    cannot see into.
+    """
+    from amrss.api.routers.mapview import get_map
+    from amrss.models.enums import ViewScope
+
+    pinned = replace(
+        principal_for(db, "lab@amrss-demo.org"), declared_view_scope=ViewScope.FACILITY
+    )
+    response = get_map(db, pinned)
     assert response.ceiling == "facility"
     assert len(response.facilities) == 1
     assert len(response.districts) == 1
@@ -474,15 +506,34 @@ def test_a_facility_account_sees_one_laboratory_and_one_district(db: Session) ->
     assert response.districts[0].facilities == 1
 
 
-def test_a_role_with_no_surveillance_access_is_refused_rather_than_shown_an_empty_map(
+def test_an_account_with_no_surveillance_access_is_refused_rather_than_shown_an_empty_map(
     db: Session,
 ) -> None:
     """An empty map and a forbidden map look identical to a client, and only
-    one of them is true."""
+    one of them is true.
+
+    No tier holds nothing any more — the two roles that did have been retired —
+    so the case is made the way it is now reached in practice: an account whose
+    view permissions have been revoked one by one, which is what a revocation
+    grant or a custom role carrying none of them amounts to.
+    """
     from fastapi import HTTPException
 
+    from amrss.api.routers.mapview import get_map
+    from amrss.security.permissions import Permission
+
+    blinded = replace(
+        principal_for(db, "amr.admin@amrss-demo.org"),
+        revoked=frozenset(
+            {
+                Permission.VIEW_REGIONAL,
+                Permission.VIEW_CROSS_FACILITY,
+                Permission.VIEW_OWN_FACILITY,
+            }
+        ),
+    )
     with pytest.raises(HTTPException) as refused:
-        map_for(db, "auditor@amrss-demo.org")
+        get_map(db, blinded)
     assert refused.value.status_code == 403
 
 

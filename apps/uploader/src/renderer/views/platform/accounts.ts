@@ -252,13 +252,13 @@ const ROLE_LABELS: Record<string, string> = {
   superadmin: "Superadmin",
   regional_amr_administrator: "Regional AMR administrator",
   district_amr_administrator: "District AMR administrator",
-  data_steward: "Data steward",
   facility_administrator: "Facility administrator",
-  laboratory_staff: "Laboratory staff",
+  laboratory_staff: "Laboratory scientist",
   clinician: "Clinician",
-  auditor: "Auditor",
-  // Retired before this application shipped, but an account created under it
-  // may still exist and should be named rather than shown as a raw string.
+  // Retired tiers. An account created under one may still exist and should be
+  // named rather than shown as a raw string.
+  data_steward: "Data steward (retired)",
+  auditor: "Auditor (retired)",
   system_administrator: "System administrator (retired)",
 };
 

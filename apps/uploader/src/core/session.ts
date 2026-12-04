@@ -113,14 +113,17 @@ export type SignInFailure =
 
 export const ROLE_LABELS: Record<string, string> = {
   clinician: "Clinician",
-  laboratory_staff: "Laboratory staff",
+  laboratory_staff: "Laboratory scientist",
   facility_administrator: "Facility administrator",
-  data_steward: "Data steward",
   district_amr_administrator: "District AMR administrator",
   regional_amr_administrator: "Regional AMR administrator",
   superadmin: "Superadmin",
-  auditor: "Auditor",
-  system_administrator: "System administrator",
+  // Retired tiers. An account created under one may still exist until the
+  // migration that reassigns it has run, and should be named rather than shown
+  // as a raw identifier.
+  data_steward: "Data steward (retired)",
+  auditor: "Auditor (retired)",
+  system_administrator: "System administrator (retired)",
 };
 
 /** One line on what each role is for, shown beside the name wherever a role is
@@ -137,12 +140,15 @@ export const ROLE_DESCRIPTIONS: Record<string, string> = {
   regional_amr_administrator:
     "Overall authority within one regional block: enrols its facilities, "
     + "reviews its uploads and administers its accounts.",
-  data_steward:
-    "Reviews and retracts batches, curates the dictionary and approves code mappings.",
   facility_administrator: "Manages the accounts at one laboratory.",
-  laboratory_staff: "Uploads results and attests quality control for one laboratory.",
-  clinician: "Reads the regional antibiogram and empiric guidance.",
-  auditor: "Reads the audit trail and nothing else.",
+  laboratory_staff:
+    "Uploads results and attests quality control for one laboratory — its own, "
+    + "and never another's. Reads its district by default.",
+  clinician:
+    "Reads and filters surveillance; contributes nothing and modifies nothing. "
+    + "Reads its district by default.",
+  data_steward: "Retired — its work is held by the two administrator tiers.",
+  auditor: "Retired — the audit trail is read by the national authority.",
 };
 
 export function roleLabel(role: string): string {
