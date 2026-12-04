@@ -24,12 +24,12 @@ geography from the tier, and every scope rule keeps working unchanged.
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from amrss import audit
-from amrss.api.deps import CurrentPrincipal, DbSession, client_context, national_only
+from amrss.api.deps import CurrentPrincipal, DbSession, client_context
 from amrss.audit import AuditAction
 from amrss.models import AppUser, RoleDefinition
 from amrss.models.enums import Role, ViewScope
@@ -294,6 +294,25 @@ class RoleEdit(BaseModel):
     is_active: bool | None = None
 
 
+def _assert_national(principal: Principal) -> None:
+    """National authority, checked in the body rather than as a dependency.
+
+    A ``Depends`` guard is enforced by the framework when the endpoint is
+    reached through a route, and by nothing at all when the function is called
+    directly — from a test, from another handler, from a script. The rule is
+    about who may define a role, not about how the call arrived, so it lives
+    where it cannot be bypassed by a different caller.
+
+    403 rather than 404: this discloses only that the caller is not national,
+    which they already know.
+    """
+    if not principal.is_national:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Defining roles belongs to national authority.",
+        )
+
+
 def _validated(values: list[str]) -> list[str]:
     """Permission strings, or a 422 naming the ones that are not permissions.
 
@@ -433,7 +452,7 @@ def create_role(
     request: Request,
     db: DbSession,
     payload: RoleWrite,
-    principal: Principal = Depends(national_only),
+    principal: CurrentPrincipal,
 ) -> RoleInfo:
     """Define a role.
 
@@ -443,6 +462,7 @@ def create_role(
     regions with the same job title and different authority, which makes every
     later question about who may do what unanswerable.
     """
+    _assert_national(principal)
     permissions = _validated(payload.permissions)
     _assert_within_tier(payload.base_role, permissions)
 
@@ -496,7 +516,7 @@ def edit_role(
     db: DbSession,
     role_id: uuid.UUID,
     payload: RoleEdit,
-    principal: Principal = Depends(national_only),
+    principal: CurrentPrincipal,
 ) -> RoleInfo:
     """Change a custom role. A built-in one is refused.
 
@@ -506,6 +526,7 @@ def edit_role(
     the security layer doing another, with no way to tell from either which was
     meant.
     """
+    _assert_national(principal)
     definition = db.get(RoleDefinition, role_id)
     if definition is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown role")
@@ -577,7 +598,7 @@ def delete_role(
     db: DbSession,
     role_id: uuid.UUID,
     payload: RoleDeletion,
-    principal: Principal = Depends(national_only),
+    principal: CurrentPrincipal,
 ) -> dict[str, str]:
     """Delete a custom role, once no account holds it.
 
@@ -586,6 +607,7 @@ def delete_role(
     accounts back to its tier's default permissions — which might be wider than
     the role they were given.
     """
+    _assert_national(principal)
     definition = db.get(RoleDefinition, role_id)
     if definition is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown role")
