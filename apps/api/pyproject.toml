@@ -20,6 +20,15 @@ dependencies = [
     "amrss-clsi",
     "openpyxl>=3.1.5",
     "reportlab>=5.0.0",
+    # Not used directly. FastAPI's native telemetry imports it, and 1.46.0
+    # renamed `opentelemetry._logs` to `opentelemetry.logs` while narrowing
+    # `get_logger` to one positional argument — which the telemetry middleware
+    # still calls with three, so every request raises TypeError before it
+    # reaches a route. FastAPI's own floor is `>=1.44.0`, so nothing stops the
+    # broken version being resolved. The lock pins an older FastAPI, so this
+    # only bites where the lock is not used; capped so a lock refresh cannot
+    # reintroduce it. A ceiling on a transitive dependency and nothing else.
+    "opentelemetry-api<1.46",
 ]
 
 [project.optional-dependencies]
