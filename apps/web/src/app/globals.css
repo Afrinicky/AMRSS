@@ -337,6 +337,295 @@ body {
  * that entries exist past the right edge, and a clinician on a shared facility
  * phone would never find "Coverage". Momentum scrolling and scroll-snap keep it
  * feeling deliberate rather than accidental. */
+/* --- The navigation dock --------------------------------------------------
+ *
+ * One floating pill: mark, destinations, account. It replaced a full-width
+ * header whose middle third was a horizontally scrolling row — see
+ * `nav-pill.tsx` for why that row had to go.
+ *
+ * The colours are the chrome scale the old header already used, so the
+ * navigation did not change colour when it changed shape; what changed is
+ * that the band is now a detached object on the page rather than an edge of
+ * it, and the gold that used to be a 2px rule along the bottom is now a
+ * hairline all the way round. */
+
+.nav-dock {
+  /* The page's own colour, so content scrolls away behind the dock cleanly
+   * instead of showing through the gap around the pill. */
+  background: var(--color-surface-muted);
+}
+
+.nav-pill {
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
+  color: var(--color-on-brand);
+  border-radius: 1.75rem;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 26%, transparent),
+    0 16px 36px -20px rgb(0 0 0 / 0.7);
+}
+
+.nav-tab {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  min-width: 4.5rem;
+  padding: 0.5rem 0.7rem 0.75rem;
+  border-radius: 1rem;
+  color: var(--color-chrome-ink-muted);
+  transition:
+    color 140ms ease,
+    background-color 140ms ease,
+    transform 110ms var(--ease-out);
+}
+
+.nav-tab-label {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.nav-tab.is-current {
+  color: var(--color-chrome-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-tab:hover {
+    color: var(--color-chrome-ink);
+    background-color: rgb(255 255 255 / 0.08);
+  }
+}
+
+.nav-tab:active {
+  transform: scale(0.97);
+}
+
+.nav-tab:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* The sliding indicator. Registered so it interpolates as a length rather
+ * than flipping at the end of the transition. */
+@property --mark-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.nav-mark {
+  position: absolute;
+  bottom: 0.2rem;
+  left: -28px;
+  width: 56px;
+  height: 0.625rem;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(var(--mark-x));
+}
+
+/* A pool of light above the arch, so the mark reads as lit rather than drawn
+ * on. It travels with the arch because it is the same element. */
+.nav-mark::before {
+  content: "";
+  position: absolute;
+  inset: -1.5rem 0 0;
+  background: radial-gradient(
+    62% 100% at 50% 100%,
+    color-mix(in srgb, var(--color-accent) 20%, transparent),
+    transparent 72%
+  );
+}
+
+.nav-mark[data-shown] {
+  opacity: 1;
+}
+
+/* Applied one frame after the first measurement: the opening position paints
+ * without motion, and every move after it has some. */
+.nav-mark[data-ready] {
+  transition:
+    --mark-x 240ms var(--ease-in-out),
+    opacity 180ms var(--ease-out);
+}
+
+.nav-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* The account end of the pill. */
+.nav-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: none;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-chrome-ink);
+}
+
+.nav-action {
+  display: flex;
+  align-items: center;
+  height: 2.25rem;
+  padding-inline: 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  color: var(--color-chrome-ink-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.nav-action:hover {
+  background-color: rgb(255 255 255 / 0.1);
+  color: var(--color-chrome-ink);
+}
+
+/* The one call to action on the public pages, which should not read as the
+ * same weight as a secondary account control. */
+.nav-action-strong {
+  color: var(--color-chrome-ink);
+  font-weight: 500;
+  border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.nav-action-strong:hover {
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+}
+
+/* Below `lg`, everything behind one button. */
+/* `display` deliberately absent: the element carries Tailwind's `flex` and
+ * `xl:hidden`, and a `display` here would sit later in the stylesheet than
+ * both and win over the one that hides it. */
+.nav-compact {
+  align-items: center;
+  gap: 0.55rem;
+  height: 2.5rem;
+  padding-inline: 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-chrome-ink);
+  transition: background-color 140ms ease;
+}
+
+.nav-compact:hover {
+  background-color: rgb(255 255 255 / 0.1);
+}
+
+.nav-burger {
+  display: grid;
+  gap: 4px;
+  width: 15px;
+}
+
+.nav-burger > span {
+  display: block;
+  height: 1.6px;
+  border-radius: 1px;
+  background: currentColor;
+  transition: transform 220ms var(--ease-out);
+}
+
+.nav-burger.is-open > span:first-child {
+  transform: translateY(2.8px) rotate(45deg);
+}
+
+.nav-burger.is-open > span:last-child {
+  transform: translateY(-2.8px) rotate(-45deg);
+}
+
+/* The panel behind "More", and the whole set below `lg`. Carries the dock's
+ * own surface rather than the page's: it is part of the dock, not a card that
+ * happens to be under it. */
+.nav-panel {
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
+  color: var(--color-on-brand);
+  border-radius: 1.25rem;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 22%, transparent),
+    0 22px 48px -24px rgb(0 0 0 / 0.75);
+  transform-origin: top center;
+  animation: nav-panel-in 180ms var(--ease-out);
+}
+
+@keyframes nav-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+.nav-panel-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.85rem;
+  font-size: 0.875rem;
+  color: var(--color-chrome-ink-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.nav-panel-item.is-current {
+  color: var(--color-chrome-ink);
+  background-color: rgb(255 255 255 / 0.1);
+}
+
+.nav-panel-item.is-current svg {
+  color: var(--color-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-panel-item:hover {
+    color: var(--color-chrome-ink);
+    background-color: rgb(255 255 255 / 0.08);
+  }
+}
+
+@keyframes nav-panel-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-mark[data-ready] {
+    transition: opacity 180ms var(--ease-out);
+  }
+
+  .nav-tab:active {
+    transform: none;
+  }
+
+  .nav-burger > span {
+    transition: none;
+  }
+
+  .nav-panel {
+    animation: nav-panel-fade 180ms var(--ease-out);
+  }
+}
+
 .scroll-row {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-accent) 45%, transparent) transparent;
