@@ -20,6 +20,7 @@ from amrss.models.region import (
     RegionalBlock,
 )
 from amrss.models.reports import GeneratedReport
+from amrss.models.settings import PlatformSetting
 from amrss.models.surveillance import (
     AstResult,
     Isolate,
@@ -47,6 +48,7 @@ __all__ = [
     "Isolate",
     "MethodologyVersion",
     "PhenotypeFlag",
+    "PlatformSetting",
     "QcAttestation",
     "RegionalBlock",
     "UploadBatch",

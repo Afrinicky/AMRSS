@@ -149,6 +149,12 @@ export default async function AdminPage() {
               }
             />
             <ConsoleCard
+              href="/console/admin/settings"
+              title="Settings"
+              body="Where resistance turns amber and red on the map, and which organisms the programme watches. Set nationally so a colour means the same thing everywhere."
+              available
+            />
+            <ConsoleCard
               href="/console/admin/audit"
               title="Audit trail"
               body="Every consequential action, append-only. Who did what, when, and what the value was before."

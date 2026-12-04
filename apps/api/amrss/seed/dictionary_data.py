@@ -1666,3 +1666,80 @@ SPECIMEN_TYPES: list[SpecimenSeed] = [
     {"code": "la", "name": "Other specimen", "infection_site": "other", "is_sterile_site": False},
     {"code": "h", "name": "Other specimen", "infection_site": "other", "is_sterile_site": False},
 ]
+
+
+# ---------------------------------------------------------------------------
+# Where an organism sits on the published priority lists
+# ---------------------------------------------------------------------------
+
+#: Tier by organism code, with the list it comes from.
+#:
+#: This is reference information, not a programme decision: it records what WHO
+#: published, so an administrator deciding whether to watch an organism can see
+#: what the evidence base says. The editable decision is
+#: ``is_organism_of_special_importance``, which the console owns.
+#:
+#: Two sources, because one does not cover fungi:
+#:
+#:   * WHO Bacterial Priority Pathogens List 2024 — 15 pathogen-resistance
+#:     combinations across 15 families, in critical, high and medium groups.
+#:   * WHO Fungal Priority Pathogens List 2022 — the first of its kind, with a
+#:     critical group of four.
+#:
+#: Mapped onto this dictionary's codes, which are WHONET's. Three BPPL entries
+#: have no code here and are absent rather than invented: rifampicin-resistant
+#: *Mycobacterium tuberculosis* (TB is a separate national programme with its
+#: own reporting), ampicillin-resistant *Haemophilus influenzae*, and
+#: *Neisseria gonorrhoeae* — the dictionary carries only ``ne-``, Neisseria at
+#: genus level, and tiering a genus that also covers commensals would flag
+#: throat isolates as critical.
+#:
+#: The BPPL names resistant *phenotypes* — "carbapenem-resistant Acinetobacter
+#: baumannii", not Acinetobacter. A tier here therefore means "this organism is
+#: the subject of a WHO priority entry", and which resistance makes it an alert
+#: is the ``map.alert_phenotypes`` setting's job, not this table's.
+WHO_BPPL_2024 = "WHO Bacterial Priority Pathogens List 2024"
+WHO_FPPL_2022 = "WHO Fungal Priority Pathogens List 2022"
+
+SURVEILLANCE_TIERS: dict[str, tuple[str, str]] = {
+    # Critical — carbapenem-resistant Acinetobacter baumannii; Enterobacterales
+    # resistant to third-generation cephalosporins or to carbapenems.
+    "aba": ("critical", WHO_BPPL_2024),
+    "eco": ("critical", WHO_BPPL_2024),
+    "kpn": ("critical", WHO_BPPL_2024),
+    "kl-": ("critical", WHO_BPPL_2024),
+    "kox": ("critical", WHO_BPPL_2024),
+    "eae": ("critical", WHO_BPPL_2024),
+    "ecl": ("critical", WHO_BPPL_2024),
+    "ent": ("critical", WHO_BPPL_2024),
+    "en-": ("critical", WHO_BPPL_2024),
+    "cfr": ("critical", WHO_BPPL_2024),
+    "cdi": ("critical", WHO_BPPL_2024),
+    "ci-": ("critical", WHO_BPPL_2024),
+    "sma": ("critical", WHO_BPPL_2024),
+    "pmi": ("critical", WHO_BPPL_2024),
+    "pvu": ("critical", WHO_BPPL_2024),
+    "pr-": ("critical", WHO_BPPL_2024),
+    "mmo": ("critical", WHO_BPPL_2024),
+    "pre": ("critical", WHO_BPPL_2024),
+    # High — fluoroquinolone-resistant Salmonella and Shigella,
+    # vancomycin-resistant Enterococcus faecium, carbapenem-resistant
+    # Pseudomonas aeruginosa, methicillin-resistant Staphylococcus aureus.
+    "sal": ("high", WHO_BPPL_2024),
+    "shi": ("high", WHO_BPPL_2024),
+    "efm": ("high", WHO_BPPL_2024),
+    "pae": ("high", WHO_BPPL_2024),
+    "sau": ("high", WHO_BPPL_2024),
+    # Medium — macrolide-resistant group A streptococci and Streptococcus
+    # pneumoniae, penicillin-resistant group B streptococci.
+    "spy": ("medium", WHO_BPPL_2024),
+    "spn": ("medium", WHO_BPPL_2024),
+    "sag": ("medium", WHO_BPPL_2024),
+    # The fungal list is separate and its critical group is four.
+    "cau": ("critical", WHO_FPPL_2022),
+    "cne": ("critical", WHO_FPPL_2022),
+    "cal": ("critical", WHO_FPPL_2022),
+    "cgl": ("high", WHO_FPPL_2022),
+    "ctr": ("high", WHO_FPPL_2022),
+    "cpa": ("high", WHO_FPPL_2022),
+}

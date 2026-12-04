@@ -17,6 +17,11 @@ from amrss.api.routers import (
     surveillance,
     users,
 )
+
+# Aliased: `settings` is already the name this module gives the deployment
+# configuration a few lines down, and a router module called the same thing
+# would be shadowed by it before it was ever mounted.
+from amrss.api.routers import settings as settings_router
 from amrss.config import get_settings
 
 DESCRIPTION = """
@@ -76,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(reports.router, prefix="/api/v1")
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(enrollment.router, prefix="/api/v1")
+    app.include_router(settings_router.router, prefix="/api/v1")
 
     @app.get(
         "/.well-known/amrss-deployment.json",

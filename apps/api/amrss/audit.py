@@ -75,6 +75,11 @@ class AuditAction(StrEnum):
     BREAKPOINTS_IMPORTED = "breakpoints.imported"
     RESULTS_INTERPRETED = "results.interpreted"
     ALERT_LIST_CONFIGURED = "alert.list_configured"
+    #: A platform setting was changed. Recorded with the value in force before
+    #: and after, not with the stored row — the first edit is almost always
+    #: against no row at all, and an entry reading "before: nothing" would be
+    #: true about the table and useless to whoever is reading the trail.
+    SETTING_CHANGED = "setting.changed"
 
     SIGNAL_ACKNOWLEDGED = "signal.acknowledged"
     REPORT_GENERATED = "report.generated"

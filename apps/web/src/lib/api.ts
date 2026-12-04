@@ -303,6 +303,12 @@ export const api = {
     effective_from: string;
     description?: string;
   }) => send<BreakpointPublished>("/api/v1/breakpoints/draft/publish", "POST", payload),
+  settings: () => request<PlatformSettings>("/api/v1/settings"),
+  saveSetting: (key: string, value: Record<string, unknown>) =>
+    send<PlatformSettings>(`/api/v1/settings/${key}`, "PUT", { value }),
+  watchList: () => request<WatchList>("/api/v1/settings/watch-list"),
+  saveWatchList: (organismIds: string[]) =>
+    send<WatchList>("/api/v1/settings/watch-list", "PUT", { organism_ids: organismIds }),
   dictionarySummary: () => request<DictionarySummary>("/api/v1/admin/dictionary/summary"),
   createDistrict: (regionalBlockId: string, name: string) =>
     send<DistrictRef>(
@@ -862,6 +868,46 @@ export interface DistrictRef {
   name: string;
   regional_block_id: string;
   facility_count: number;
+}
+
+
+/** A platform setting as the console sees it: the value in force, plus whether
+ * anybody has ever changed it. ``is_default`` matters — presenting a shipped
+ * guess as a decision somebody made is how a provisional threshold becomes
+ * policy by accident. */
+export interface PlatformSetting {
+  key: string;
+  label: string;
+  description: string;
+  value: Record<string, number | string | string[]>;
+  is_default: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface PlatformSettings {
+  settings: PlatformSetting[];
+  can_edit: boolean;
+}
+
+/** An organism and whether the programme watches it.
+ *
+ * ``is_watched`` is the editable decision; ``tier`` and ``source`` are facts
+ * about the published lists, shown beside it so a decision to stop watching
+ * something is made with the evidence in view. */
+export interface WatchedOrganism {
+  id: string;
+  code: string;
+  name: string;
+  kingdom: string;
+  is_watched: boolean;
+  tier: string | null;
+  source: string | null;
+}
+
+export interface WatchList {
+  organisms: WatchedOrganism[];
+  can_edit: boolean;
 }
 
 /** What a laboratory supplies when it enrols. Everything past the first three
