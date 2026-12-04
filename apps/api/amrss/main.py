@@ -6,6 +6,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from amrss import __version__
 from amrss.api.routers import (
+    access,
     admin,
     auth,
     breakpoints,
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
     app.include_router(quality.router, prefix="/api/v1")
     app.include_router(reports.router, prefix="/api/v1")
     app.include_router(users.router, prefix="/api/v1")
+    app.include_router(access.router, prefix="/api/v1")
     app.include_router(enrollment.router, prefix="/api/v1")
     app.include_router(settings_router.router, prefix="/api/v1")
 

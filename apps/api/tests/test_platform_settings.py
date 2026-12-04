@@ -298,9 +298,14 @@ def test_a_tier_carries_the_list_it_came_from(db: Session) -> None:
 
 def test_replacing_the_watch_list_is_refused_without_alert_configure(db: Session) -> None:
     """National authority is necessary and not sufficient: the list drives
-    below-threshold alerting as well as the map."""
+    below-threshold alerting as well as the map.
 
-    principal = account(db, Role.AUDITOR)
+    A clinician stands for the read-only case here. It is a role that can see
+    the alerting the list drives and holds nothing that configures it, which is
+    the shape this guard exists for.
+    """
+
+    principal = account(db, Role.CLINICIAN)
     with pytest.raises(HTTPException) as refusal:
         settings_router.write_watch_list(
             request(), db, principal, settings_router.WatchListUpdate(organism_ids=[])

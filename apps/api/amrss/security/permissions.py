@@ -9,7 +9,7 @@ across route handlers where a single missed check silently widens access.
 
 from enum import StrEnum
 
-from amrss.models.enums import Role
+from amrss.models.enums import Role, ViewScope
 
 
 class Permission(StrEnum):
@@ -79,8 +79,12 @@ class Permission(StrEnum):
 #:
 #: Two separations are deliberate and must not be collapsed.
 #:
-#: **The Auditor** reads the trail but holds no operational permission, so
-#: accountability stays independent of the administration it examines.
+#: **The audit trail is read nationally.** ``READ_AUDIT`` belongs to the
+#: superadmin alone, so the account that examines the administration is never
+#: one of the administrators it examines. The separate auditor role that used to
+#: hold it is retired; a named person who needs the trail without national
+#: authority is granted the permission on their own account, which is itself an
+#: entry in the trail.
 #:
 #: **Authority is a ladder, and each rung is bounded by the one above.** The
 #: Superadmin holds every permission there is; the Regional AMR Administrator
@@ -90,6 +94,13 @@ class Permission(StrEnum):
 #: of these three roles would read identically from this table — so the table
 #: says what may be done and ``amrss.security.scope`` says to what.
 #:
+#: This table is the *default* for a role, not the last word on an account. An
+#: administrator may grant or revoke single permissions per user
+#: (``user_permission_grant``), and the superadmin may define whole custom roles
+#: (``role_definition``). Both are resolved in ``Principal.permissions``, so an
+#: endpoint still asks one question — does this caller hold this permission —
+#: and gets an answer that already accounts for every layer.
+#:
 #: The regional role lacks outright the three permissions that are national by
 #: nature — creating a regional block, publishing the
 #: programme's breakpoint table, and permitting a facility to depart from it.
@@ -97,32 +108,27 @@ class Permission(StrEnum):
 #: one that could publish breakpoints would put a second definition of
 #: resistance into a shared dataset.
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
+    #: The laboratory scientist. Contributes for one laboratory — its own, and
+    #: never another's, which ``scope_facility_ids`` enforces from the account's
+    #: facility rather than from this table — and reads as far as its view scope
+    #: reaches, which is a district by default.
     Role.LABORATORY_STAFF: frozenset(
         {
             Permission.UPLOAD_SUBMIT,
             Permission.QC_ATTEST,
             Permission.VIEW_OWN_FACILITY,
+            Permission.VIEW_CROSS_FACILITY,
         }
     ),
     Role.FACILITY_ADMINISTRATOR: frozenset(
         {
             Permission.VIEW_OWN_FACILITY,
+            Permission.VIEW_CROSS_FACILITY,
             Permission.MANAGE_FACILITY_USERS,
             # Holding this does not by itself allow a local departure from the
             # national table: the facility must also carry the superadmin's
             # grant. See amrss.security.breakpoint_scope.may_edit_locally.
             Permission.EDIT_LOCAL_BREAKPOINTS,
-        }
-    ),
-    Role.DATA_STEWARD: frozenset(
-        {
-            Permission.VIEW_REGIONAL,
-            Permission.VIEW_CROSS_FACILITY,
-            Permission.REVIEW_BATCH,
-            Permission.RETRACT_BATCH,
-            Permission.MANAGE_DICTIONARY,
-            Permission.REVIEW_MAPPING,
-            Permission.MANAGE_QC_GATING,
         }
     ),
     Role.REGIONAL_AMR_ADMINISTRATOR: frozenset(
@@ -185,15 +191,30 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             # Deliberately absent, and each for the same reason: they decide how
             # the *block* behaves, so a district holding one would move figures
             # belonging to districts beside it. MANAGE_BLOCK, CONFIGURE_ALERTS,
-            # MANAGE_METHODOLOGY, MANAGE_DICTIONARY, MANAGE_QC_GATING.
+            # MANAGE_METHODOLOGY, MANAGE_DICTIONARY, MANAGE_QC_GATING. The
+            # retired data steward held the last two; they went to the regional
+            # tier, which is the level they act at. A district that needs one
+            # can be granted it on the account — see
+            # ``amrss.models.identity.UserPermissionGrant`` — which records who
+            # decided it and when, rather than widening the role for everyone.
             #
             # Also absent: SYSTEM_ADMIN and PURGE_DATA, which are irreversible;
-            # READ_AUDIT, which belongs to the auditor alone so accountability
-            # stays independent; and the three national acts.
+            # READ_AUDIT, which is national, so the account examining the
+            # administration is never one of the administrators; and the three
+            # national acts.
         }
     ),
-    Role.CLINICIAN: frozenset({Permission.VIEW_REGIONAL}),
-    Role.AUDITOR: frozenset({Permission.READ_AUDIT}),
+    #: Reads, and only reads. A clinician choosing empiric therapy needs the
+    #: pattern across the laboratories around them, which is what the view
+    #: scope on the account decides; it carries no permission that writes,
+    #: reviews or configures anything, so no view scope can turn one into a
+    #: contributor.
+    Role.CLINICIAN: frozenset(
+        {
+            Permission.VIEW_REGIONAL,
+            Permission.VIEW_CROSS_FACILITY,
+        }
+    ),
     # The national authority: everything, without exception. Written as "every
     # member of Permission" rather than as a list, so a permission added later
     # cannot be one the superadmin silently lacks.
@@ -211,9 +232,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
 #: *authority over accounts*, not about seniority in a laboratory.
 ROLE_RANK: dict[Role, int] = {
     Role.CLINICIAN: 0,
-    Role.AUDITOR: 0,
     Role.LABORATORY_STAFF: 0,
-    Role.DATA_STEWARD: 1,
     Role.FACILITY_ADMINISTRATOR: 2,
     Role.DISTRICT_AMR_ADMINISTRATOR: 3,
     Role.REGIONAL_AMR_ADMINISTRATOR: 4,
@@ -238,3 +257,130 @@ def permissions_for(role: Role) -> frozenset[Permission]:
 
 def role_has(role: Role, permission: Permission) -> bool:
     return permission in permissions_for(role)
+
+
+#: How far each role reads when nobody has said otherwise.
+#:
+#: The two that changed are the point of the table. A clinician and a
+#: laboratory scientist both default to **district**: a resistance pattern is
+#: only a pattern across laboratories, and a clinician who can see one
+#: hospital's figures has been given a number, not a picture. Neither default
+#: lets them *write* anywhere new — the write boundary is the account's facility
+#: and is resolved separately (``scope_facility_ids``), which is what lets a
+#: scientist read a district and contribute to one laboratory.
+#:
+#: An administrator reads exactly as far as it administers, so these mirror the
+#: tiers rather than widening them.
+DEFAULT_VIEW_SCOPE: dict[Role, ViewScope] = {
+    Role.CLINICIAN: ViewScope.DISTRICT,
+    Role.LABORATORY_STAFF: ViewScope.DISTRICT,
+    Role.FACILITY_ADMINISTRATOR: ViewScope.FACILITY,
+    Role.DISTRICT_AMR_ADMINISTRATOR: ViewScope.DISTRICT,
+    Role.REGIONAL_AMR_ADMINISTRATOR: ViewScope.REGIONAL,
+    Role.SUPERADMIN: ViewScope.NATIONAL,
+}
+
+#: Width, so "no wider than your own" is a comparison rather than a matrix.
+SCOPE_RANK: dict[ViewScope, int] = {
+    ViewScope.FACILITY: 0,
+    ViewScope.DISTRICT: 1,
+    ViewScope.REGIONAL: 2,
+    ViewScope.NATIONAL: 3,
+}
+
+#: The widest view an administrator may hand out, by its own tier.
+#:
+#: A regional administrator may lift one of its people to a regional view and no
+#: further; a district administrator may move its own between facility and
+#: district. Only the national authority can grant a national view, which is the
+#: rule that stops a region quietly appointing itself a second pair of eyes over
+#: the country.
+MAX_GRANTABLE_SCOPE: dict[Role, ViewScope] = {
+    Role.SUPERADMIN: ViewScope.NATIONAL,
+    Role.REGIONAL_AMR_ADMINISTRATOR: ViewScope.REGIONAL,
+    Role.DISTRICT_AMR_ADMINISTRATOR: ViewScope.DISTRICT,
+    Role.FACILITY_ADMINISTRATOR: ViewScope.FACILITY,
+}
+
+#: Permissions only the national authority may hand to anybody, however senior
+#: the administrator asking.
+#:
+#: Each would let a region act beyond itself if a regional administrator could
+#: grant it: creating a second block to administer, publishing a second
+#: definition of resistance into a shared dataset, permitting departures from
+#: it, reading the trail that records the granter's own actions, or wiping data
+#: irreversibly. ``SYSTEM_ADMIN`` is deliberately *not* here — a regional
+#: administrator holds it for its own block already.
+NATIONAL_ONLY_PERMISSIONS: frozenset[Permission] = frozenset(
+    {
+        Permission.CREATE_BLOCK,
+        Permission.PUBLISH_NATIONAL_BREAKPOINTS,
+        Permission.GRANT_BREAKPOINT_OVERRIDE,
+        Permission.READ_AUDIT,
+        Permission.PURGE_DATA,
+    }
+)
+
+
+def default_view_scope(role: Role) -> ViewScope:
+    """The view scope a role carries when the account names none.
+
+    Defaults to the narrowest rather than the widest: a role added later and
+    forgotten here sees one facility, not the country.
+    """
+    return DEFAULT_VIEW_SCOPE.get(role, ViewScope.FACILITY)
+
+
+def scope_at_most(scope: ViewScope, ceiling: ViewScope) -> bool:
+    return SCOPE_RANK[scope] <= SCOPE_RANK[ceiling]
+
+
+def max_grantable_scope(role: Role) -> ViewScope:
+    """The widest view this role may set on somebody else's account."""
+    return MAX_GRANTABLE_SCOPE.get(role, ViewScope.FACILITY)
+
+
+def may_grant_permission(
+    actor_role: Role, actor_permissions: frozenset[Permission], permission: Permission
+) -> bool:
+    """Whether this administrator may hand out — or take back — one permission.
+
+    Three rules, and all three are needed:
+
+    1. **You cannot give what you do not hold.** The rule the user stated as
+       "what you cannot do cannot be seen and or done by you", applied to
+       granting: an administrator that could grant a permission it lacks has
+       that permission, by way of one disposable account.
+    2. **National acts are national.** See ``NATIONAL_ONLY_PERMISSIONS``.
+    3. **Granting is itself an administrative act**, so the caller needs user
+       administration — checked by the endpoint, not here, because it also
+       decides *whose* accounts.
+    """
+    if permission not in actor_permissions:
+        return False
+    return not (permission in NATIONAL_ONLY_PERMISSIONS and actor_role is not Role.SUPERADMIN)
+
+
+def grantable_permissions(
+    actor_role: Role, actor_permissions: frozenset[Permission]
+) -> frozenset[Permission]:
+    return frozenset(
+        permission
+        for permission in Permission
+        if may_grant_permission(actor_role, actor_permissions, permission)
+    )
+
+
+def effective_permissions(
+    base: frozenset[Permission],
+    granted: frozenset[Permission] = frozenset(),
+    revoked: frozenset[Permission] = frozenset(),
+) -> frozenset[Permission]:
+    """A role's permissions, as adjusted for one account.
+
+    Revocation wins over a grant for the same permission. The two cannot both
+    be stored for one account and one permission — the table has a unique
+    constraint — but resolving in a fixed order means a future caller that
+    passes overlapping sets gets the safe answer rather than an arbitrary one.
+    """
+    return (base | granted) - revoked

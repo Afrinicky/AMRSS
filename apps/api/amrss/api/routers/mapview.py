@@ -38,8 +38,13 @@ from amrss.models import (
     RegionalBlock,
     UploadBatch,
 )
-from amrss.models.enums import BatchStatus, FacilityStatus
-from amrss.security.scope import Principal, resolve_block_id, visible_facility_ids
+from amrss.models.enums import BatchStatus, FacilityStatus, ViewScope
+from amrss.security.scope import (
+    Principal,
+    read_block_id,
+    read_district_id,
+    visible_facility_ids,
+)
 
 router = APIRouter(prefix="/map", tags=["surveillance"])
 
@@ -121,7 +126,10 @@ class MapResponse(BaseModel):
 @router.get("", response_model=MapResponse)
 def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
     scope = resolve(db, principal)
-    block_id = resolve_block_id(db, principal)
+    # The read boundary, not the administrative one: an account granted a wider
+    # view sees the map its figures come from, or the map contradicts the
+    # figures beside it.
+    block_id = read_block_id(db, principal)
     visible = visible_facility_ids(db, principal)
 
     bands_value = platform_settings.resolve(db, platform_settings.RESISTANCE_BANDS, block_id)
@@ -198,7 +206,7 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
     # labelled "0 of 0 laboratories", which is not withholding — it is a false
     # statement about districts this caller cannot see into.
     only_districts = (
-        {row.district_id for row in rows} if principal.home_facility_id is not None else None
+        {row.district_id for row in rows} if principal.read_facility_id is not None else None
     )
     districts, regions = _areas(db, block_id, principal, by_district, bands, only_districts)
 
@@ -206,7 +214,7 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
         ceiling=_ceiling(principal),
         home_region_boundary_code=_home_region_code(db, block_id),
         home_district_boundary_code=_home_district_code(db, principal),
-        home_facility_id=principal.home_facility_id,
+        home_facility_id=principal.read_facility_id,
         bands=MapBands(
             amber_at=bands.amber_at,
             red_at=bands.red_at,
@@ -219,13 +227,19 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
 
 
 def _ceiling(principal: Principal) -> str:
-    if principal.is_national:
-        return "national"
-    if principal.home_facility_id is not None:
-        return "facility"
-    if principal.home_district_id is not None:
-        return "district"
-    return "region"
+    """How far the map may zoom out, which is how far this account reads.
+
+    Taken from the view scope rather than from the role, so a scientist granted
+    a regional view can pull back to the region whose figures they are being
+    shown. "region" rather than "regional" because the client has used that
+    word since the first version of the map.
+    """
+    return {
+        ViewScope.NATIONAL: "national",
+        ViewScope.REGIONAL: "region",
+        ViewScope.DISTRICT: "district",
+        ViewScope.FACILITY: "facility",
+    }[principal.view_scope]
 
 
 def _alerts(place: mapping.Place) -> list[MapAlert]:
@@ -377,8 +391,9 @@ def _areas(
     )
     if block_id is not None:
         district_stmt = district_stmt.where(District.regional_block_id == block_id)
-    if principal.home_district_id is not None:
-        district_stmt = district_stmt.where(District.id == principal.home_district_id)
+    view_district = read_district_id(db, principal)
+    if view_district is not None:
+        district_stmt = district_stmt.where(District.id == view_district)
     # Not folded into the clause above: a district administrator whose district
     # holds no laboratory must still get its own outline, so that filter stays
     # keyed to the account rather than to what the facility query returned.
@@ -441,7 +456,7 @@ def _home_region_code(db: Session, block_id: uuid.UUID | None) -> str | None:
 
 
 def _home_district_code(db: Session, principal: Principal) -> str | None:
-    district_id = principal.home_district_id
+    district_id = read_district_id(db, principal)
     if district_id is None:
         return None
     return db.scalar(select(District.boundary_code).where(District.id == district_id))

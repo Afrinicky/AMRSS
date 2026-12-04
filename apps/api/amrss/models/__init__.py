@@ -11,7 +11,7 @@ from amrss.models.governance import (
     EmergingSignal,
     MethodologyVersion,
 )
-from amrss.models.identity import AppUser
+from amrss.models.identity import AppUser, RoleDefinition, UserPermissionGrant
 from amrss.models.quality import EqaRecord, QcAttestation
 from amrss.models.region import (
     District,
@@ -51,6 +51,8 @@ __all__ = [
     "PlatformSetting",
     "QcAttestation",
     "RegionalBlock",
+    "RoleDefinition",
     "UploadBatch",
     "UploadQcFinding",
+    "UserPermissionGrant",
 ]

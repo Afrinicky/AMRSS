@@ -1,0 +1,645 @@
+"""The access-control surface: what permissions exist, and what roles there are.
+
+Two things live here, and they are the halves of one answer to "who may do
+what":
+
+- **The permission catalogue.** Every permission the platform defines, named and
+  explained in a sentence, with a flag saying whether *this* caller may hand it
+  out. A console that has to invent its own labels for ``breakpoints:publish_national``
+  will eventually invent a wrong one, and a console that cannot tell which
+  permissions the caller may grant has to teach the rules by refusal.
+- **Role definitions.** The built-in roles, listed as data so one screen can
+  show what each may do, plus the custom roles the national authority defines.
+  A built-in row is read-only: its permissions live in
+  ``amrss.security.permissions.ROLE_PERMISSIONS`` and that table stays
+  authoritative, because a built-in role editable at runtime means the code and
+  the database disagreeing about who may publish breakpoints, with the code
+  winning silently.
+
+A custom role is a permission set attached to a built-in **tier**. It cannot
+invent a new rung on the authority ladder — the first custom role that could
+would be a way to outrank whoever created it — so it borrows its rank and its
+geography from the tier, and every scope rule keeps working unchanged.
+"""
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from amrss import audit
+from amrss.api.deps import CurrentPrincipal, DbSession, client_context, national_only
+from amrss.audit import AuditAction
+from amrss.models import AppUser, RoleDefinition
+from amrss.models.enums import Role, ViewScope
+from amrss.security.permissions import (
+    NATIONAL_ONLY_PERMISSIONS,
+    Permission,
+    default_view_scope,
+    grantable_permissions,
+    max_grantable_scope,
+    outranks_or_equals,
+    permissions_for,
+    scope_at_most,
+)
+from amrss.security.scope import Principal
+
+router = APIRouter(prefix="/admin/access", tags=["administration"])
+
+
+#: One sentence per permission, in the terms of the work rather than of the code.
+#:
+#: Kept here rather than on the enum because the enum is read by the security
+#: layer on every request and has no business carrying prose. Every member is
+#: present; a test asserts it, so adding a permission without explaining it
+#: fails rather than showing a bare string to whoever is deciding who gets it.
+PERMISSION_LABELS: dict[Permission, tuple[str, str]] = {
+    Permission.UPLOAD_SUBMIT: (
+        "Submit uploads",
+        "Send a batch of results for a laboratory. Bounded to the account's own "
+        "facility unless the account administers a wider scope.",
+    ),
+    Permission.QC_ATTEST: (
+        "Attest quality control",
+        "Record that a laboratory's quality control was run and passed for a period.",
+    ),
+    Permission.VIEW_OWN_FACILITY: (
+        "Read own facility",
+        "Read the account's own laboratory's figures, un-suppressed.",
+    ),
+    Permission.VIEW_REGIONAL: (
+        "Read surveillance",
+        "Read the aggregated surveillance picture, as far as the account's view scope reaches.",
+    ),
+    Permission.VIEW_CROSS_FACILITY: (
+        "Compare facilities",
+        "Read one named facility's figures rather than only the aggregate — "
+        "within the account's view scope, and with small-cell suppression applied.",
+    ),
+    Permission.REVIEW_BATCH: (
+        "Review batches",
+        "Accept or reject what laboratories submit, and read the quality findings against it.",
+    ),
+    Permission.RETRACT_BATCH: (
+        "Retract batches",
+        "Pull back a batch already accepted, removing its isolates from every figure.",
+    ),
+    Permission.MANAGE_DICTIONARY: (
+        "Curate the dictionary",
+        "Add and correct the canonical organisms, antibiotics and specimen types "
+        "every facility's codes are mapped onto.",
+    ),
+    Permission.REVIEW_MAPPING: (
+        "Approve code mappings",
+        "Decide how one laboratory's local codes map onto the canonical dictionary.",
+    ),
+    Permission.MANAGE_QC_GATING: (
+        "Set quality gating",
+        "Decide which quality findings block a batch and which only warn. Applies "
+        "across the whole block.",
+    ),
+    Permission.ENROLL_FACILITY: (
+        "Enrol laboratories",
+        "Bring a laboratory into the programme and issue its enrollment code.",
+    ),
+    Permission.MANAGE_BLOCK: (
+        "Run the region",
+        "Configure the region the account belongs to, and create districts within it.",
+    ),
+    Permission.CONFIGURE_ALERTS: (
+        "Configure alerting",
+        "Set the resistance thresholds and priority organisms the region's alerts fire on.",
+    ),
+    Permission.ACKNOWLEDGE_SIGNAL: (
+        "Acknowledge signals",
+        "Mark an emerging-resistance signal as seen and acted on.",
+    ),
+    Permission.MANAGE_METHODOLOGY: (
+        "Set methodology",
+        "Choose the deduplication rule, suppression threshold and breakpoint "
+        "edition the region's figures are computed under.",
+    ),
+    Permission.CREATE_BLOCK: (
+        "Create a region",
+        "Bring a new regional block into existence, or retire one. National: a "
+        "role that could do this could give itself a second region to administer.",
+    ),
+    Permission.PUBLISH_NATIONAL_BREAKPOINTS: (
+        "Publish breakpoints",
+        "Publish the breakpoint table the whole programme interprets against. "
+        "National: two publishers means two definitions of resistance in one dataset.",
+    ),
+    Permission.GRANT_BREAKPOINT_OVERRIDE: (
+        "Permit local breakpoints",
+        "Allow one laboratory to depart from the national table. National, "
+        "because permitting the exception and defining the rule are one job.",
+    ),
+    Permission.EDIT_LOCAL_BREAKPOINTS: (
+        "Edit local breakpoints",
+        "Edit a laboratory's own breakpoints — only where that laboratory has "
+        "been granted an override.",
+    ),
+    Permission.READ_AUDIT: (
+        "Read the audit trail",
+        "Read the record of who did what. National, so the account examining the "
+        "administration is never one of the administrators.",
+    ),
+    Permission.MANAGE_FACILITY_USERS: (
+        "Administer facility accounts",
+        "Create and manage the accounts of one laboratory.",
+    ),
+    Permission.MANAGE_USERS: (
+        "Administer accounts",
+        "Create and manage accounts across the scope the account administers.",
+    ),
+    Permission.SYSTEM_ADMIN: (
+        "Platform administration",
+        "The platform's own settings and operational screens for the administered scope.",
+    ),
+    Permission.PURGE_DATA: (
+        "Delete data irreversibly",
+        "Delete a laboratory with everything it submitted, or a whole region. "
+        "National, and irreversible.",
+    ),
+}
+
+#: Which part of the system each permission belongs to, so a screen can group
+#: two dozen checkboxes into something a person can read.
+PERMISSION_GROUPS: dict[str, tuple[Permission, ...]] = {
+    "Surveillance": (
+        Permission.VIEW_REGIONAL,
+        Permission.VIEW_CROSS_FACILITY,
+        Permission.VIEW_OWN_FACILITY,
+    ),
+    "Contributing data": (
+        Permission.UPLOAD_SUBMIT,
+        Permission.QC_ATTEST,
+        Permission.REVIEW_BATCH,
+        Permission.RETRACT_BATCH,
+    ),
+    "Data quality": (
+        Permission.MANAGE_DICTIONARY,
+        Permission.REVIEW_MAPPING,
+        Permission.MANAGE_QC_GATING,
+    ),
+    "Running a region": (
+        Permission.ENROLL_FACILITY,
+        Permission.MANAGE_BLOCK,
+        Permission.CONFIGURE_ALERTS,
+        Permission.ACKNOWLEDGE_SIGNAL,
+        Permission.MANAGE_METHODOLOGY,
+    ),
+    "Breakpoints": (
+        Permission.EDIT_LOCAL_BREAKPOINTS,
+        Permission.PUBLISH_NATIONAL_BREAKPOINTS,
+        Permission.GRANT_BREAKPOINT_OVERRIDE,
+    ),
+    "Accounts and the platform": (
+        Permission.MANAGE_FACILITY_USERS,
+        Permission.MANAGE_USERS,
+        Permission.SYSTEM_ADMIN,
+        Permission.READ_AUDIT,
+        Permission.CREATE_BLOCK,
+        Permission.PURGE_DATA,
+    ),
+}
+
+VIEW_SCOPE_LABELS: dict[ViewScope, tuple[str, str]] = {
+    ViewScope.FACILITY: (
+        "Own laboratory",
+        "Reads one laboratory's figures and no other's.",
+    ),
+    ViewScope.DISTRICT: (
+        "District",
+        "Reads every laboratory in the account's own district, and the district aggregate.",
+    ),
+    ViewScope.REGIONAL: (
+        "Region",
+        "Reads the whole region the account belongs to.",
+    ),
+    ViewScope.NATIONAL: (
+        "National",
+        "Reads every region. Granted by the national authority alone.",
+    ),
+}
+
+
+class PermissionInfo(BaseModel):
+    value: str
+    label: str
+    description: str
+    group: str
+    #: Whether the caller may grant or revoke this on somebody else's account.
+    #: False either because the caller does not hold it, or because it is
+    #: national and the caller is not.
+    grantable: bool
+    #: True when the only reason it is not grantable is that it is national.
+    national_only: bool
+
+
+class ScopeInfo(BaseModel):
+    value: str
+    label: str
+    description: str
+    grantable: bool
+
+
+class RoleInfo(BaseModel):
+    """One role, with everything a screen needs to show and edit it."""
+
+    #: Present for a stored definition; absent for a built-in that has no row
+    #: yet (which is only the case before the seeding migration runs).
+    id: uuid.UUID | None
+    key: str
+    name: str
+    description: str
+    is_builtin: bool
+    is_active: bool
+    base_role: str
+    permissions: list[str]
+    default_view_scope: str
+    #: How many live accounts hold it. A role with accounts on it cannot be
+    #: deleted, and a screen that does not say so offers a button that fails.
+    account_count: int
+    #: Whether this caller may edit or delete it.
+    editable: bool
+
+
+class AccessCatalogue(BaseModel):
+    permissions: list[PermissionInfo]
+    groups: list[str]
+    scopes: list[ScopeInfo]
+    roles: list[RoleInfo]
+    #: The caller's own tier and permissions, so a screen can explain why the
+    #: list stops where it does rather than simply appearing short.
+    acting_as: str
+    may_define_roles: bool
+
+
+class RoleWrite(BaseModel):
+    name: str = Field(min_length=2, max_length=128)
+    description: str = Field(default="", max_length=1024)
+    #: The built-in tier the role inherits its rank and geography from.
+    base_role: Role
+    permissions: list[str] = Field(default_factory=list)
+    default_view_scope: ViewScope | None = None
+
+
+class RoleEdit(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=128)
+    description: str | None = Field(default=None, max_length=1024)
+    permissions: list[str] | None = None
+    default_view_scope: ViewScope | None = None
+    is_active: bool | None = None
+
+
+def _validated(values: list[str]) -> list[str]:
+    """Permission strings, or a 422 naming the ones that are not permissions.
+
+    Refused rather than dropped. A role silently saved without the permission
+    somebody thought they were giving it is the kind of mistake that is only
+    discovered when the person it was for cannot do their job.
+    """
+    known = {p.value for p in Permission}
+    unknown = sorted(set(values) - known)
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Not permissions: {', '.join(unknown)}.",
+        )
+    return sorted(set(values))
+
+
+def _assert_within_tier(base_role: Role, permissions: list[str]) -> None:
+    """A custom role may not carry a permission its tier does not.
+
+    Without this, "custom role" is a way to mint national authority: define one
+    based on the clinician tier, give it ``data:purge``, assign it to yourself.
+    Only the national authority can define roles at all, so this is not about
+    distrusting the caller — it is about the role staying meaningful. A role
+    based on the laboratory tier that could publish breakpoints is not a
+    laboratory role, and every rule that reads the tier would be wrong about it.
+    """
+    ceiling = permissions_for(base_role)
+    over = sorted(set(permissions) - {p.value for p in ceiling})
+    if over:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"The {base_role.value} tier does not carry: {', '.join(over)}. "
+                "Choose a tier that does, or leave them out."
+            ),
+        )
+
+
+def _role_info(db: DbSession, principal: Principal, definition: RoleDefinition) -> RoleInfo:
+    permissions = (
+        sorted(p.value for p in permissions_for(definition.base_role))
+        if definition.is_builtin
+        else sorted(definition.permissions)
+    )
+    count = (
+        db.scalar(select(func.count(AppUser.id)).where(AppUser.role_definition_id == definition.id))
+        or 0
+    )
+    if definition.is_builtin:
+        count = (
+            db.scalar(
+                select(func.count(AppUser.id)).where(
+                    AppUser.role == definition.base_role,
+                    AppUser.role_definition_id.is_(None),
+                )
+            )
+            or 0
+        )
+    return RoleInfo(
+        id=definition.id,
+        key=definition.key,
+        name=definition.name,
+        description=definition.description,
+        is_builtin=definition.is_builtin,
+        is_active=definition.is_active,
+        base_role=definition.base_role.value,
+        permissions=permissions,
+        default_view_scope=(
+            definition.default_view_scope or default_view_scope(definition.base_role)
+        ).value,
+        account_count=count,
+        editable=not definition.is_builtin and principal.is_national,
+    )
+
+
+@router.get("", response_model=AccessCatalogue)
+def catalogue(db: DbSession, principal: CurrentPrincipal) -> AccessCatalogue:
+    """Everything an access-control screen needs, in one call.
+
+    Gated on administering accounts rather than on a permission of its own: the
+    catalogue is what a user-administration screen draws its controls from, and
+    anybody who can reach that screen needs it. What it says is *grantable* is
+    narrowed per caller, which is the half that matters.
+    """
+    if not (
+        principal.has(Permission.MANAGE_USERS) or principal.has(Permission.MANAGE_FACILITY_USERS)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Requires permission: {Permission.MANAGE_USERS}",
+        )
+
+    own = principal.permissions
+    grantable = grantable_permissions(principal.role, own)
+    group_of = {
+        permission: group for group, members in PERMISSION_GROUPS.items() for permission in members
+    }
+    ceiling = max_grantable_scope(principal.role)
+
+    definitions = list(db.scalars(select(RoleDefinition).order_by(RoleDefinition.name)))
+
+    return AccessCatalogue(
+        permissions=[
+            PermissionInfo(
+                value=permission.value,
+                label=PERMISSION_LABELS[permission][0],
+                description=PERMISSION_LABELS[permission][1],
+                group=group_of.get(permission, "Other"),
+                grantable=permission in grantable,
+                national_only=permission in NATIONAL_ONLY_PERMISSIONS,
+            )
+            for permission in Permission
+        ],
+        groups=list(PERMISSION_GROUPS),
+        scopes=[
+            ScopeInfo(
+                value=scope.value,
+                label=VIEW_SCOPE_LABELS[scope][0],
+                description=VIEW_SCOPE_LABELS[scope][1],
+                grantable=scope_at_most(scope, ceiling),
+            )
+            for scope in ViewScope
+        ],
+        roles=[
+            _role_info(db, principal, definition)
+            for definition in definitions
+            if outranks_or_equals(principal.role, definition.base_role)
+        ],
+        acting_as=principal.role.value,
+        may_define_roles=principal.is_national,
+    )
+
+
+@router.post("/roles", response_model=RoleInfo, status_code=status.HTTP_201_CREATED)
+def create_role(
+    request: Request,
+    db: DbSession,
+    payload: RoleWrite,
+    principal: Principal = Depends(national_only),
+) -> RoleInfo:
+    """Define a role.
+
+    National only, and not because of the permissions it hands out — those are
+    already bounded by the tier — but because a role is a statement about how
+    the programme is organised. A region inventing its own roles means two
+    regions with the same job title and different authority, which makes every
+    later question about who may do what unanswerable.
+    """
+    permissions = _validated(payload.permissions)
+    _assert_within_tier(payload.base_role, permissions)
+
+    key = _slug(payload.name)
+    if db.scalar(select(RoleDefinition).where(RoleDefinition.key == key)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A role named {payload.name!r} already exists.",
+        )
+
+    definition = RoleDefinition(
+        key=key,
+        name=payload.name.strip(),
+        description=payload.description.strip(),
+        is_builtin=False,
+        base_role=payload.base_role,
+        permissions=permissions,
+        default_view_scope=payload.default_view_scope,
+        is_active=True,
+        created_by_id=principal.user_id,
+        created_by_label=principal.label,
+    )
+    db.add(definition)
+    db.flush()
+
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.PERMISSION_CHANGED,
+        entity="role_definition",
+        entity_id=definition.id,
+        principal=principal,
+        after={
+            "key": key,
+            "name": definition.name,
+            "base_role": payload.base_role.value,
+            "permissions": permissions,
+        },
+        source_ip=ip,
+        user_agent=agent,
+        note=f"Role {definition.name!r} defined on the {payload.base_role.value} tier",
+    )
+    db.commit()
+    db.refresh(definition)
+    return _role_info(db, principal, definition)
+
+
+@router.patch("/roles/{role_id}", response_model=RoleInfo)
+def edit_role(
+    request: Request,
+    db: DbSession,
+    role_id: uuid.UUID,
+    payload: RoleEdit,
+    principal: Principal = Depends(national_only),
+) -> RoleInfo:
+    """Change a custom role. A built-in one is refused.
+
+    The refusal is the point of ``is_builtin``. A built-in role's permissions
+    are a table in source, reviewed with the code that depends on them; letting
+    this endpoint write over them would leave the database saying one thing and
+    the security layer doing another, with no way to tell from either which was
+    meant.
+    """
+    definition = db.get(RoleDefinition, role_id)
+    if definition is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown role")
+    if definition.is_builtin:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{definition.name} is a built-in role and is defined in the "
+                "platform's source, not here. Define a custom role instead."
+            ),
+        )
+
+    before = {
+        "name": definition.name,
+        "permissions": sorted(definition.permissions),
+        "default_view_scope": (
+            definition.default_view_scope.value if definition.default_view_scope else None
+        ),
+        "is_active": definition.is_active,
+    }
+
+    changes = payload.model_dump(exclude_unset=True)
+    if payload.permissions is not None:
+        permissions = _validated(payload.permissions)
+        _assert_within_tier(definition.base_role, permissions)
+        definition.permissions = permissions
+    if payload.name is not None:
+        definition.name = payload.name.strip()
+    if payload.description is not None:
+        definition.description = payload.description.strip()
+    if "default_view_scope" in changes:
+        definition.default_view_scope = payload.default_view_scope
+    if payload.is_active is not None:
+        definition.is_active = payload.is_active
+
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.PERMISSION_CHANGED,
+        entity="role_definition",
+        entity_id=definition.id,
+        principal=principal,
+        before=before,
+        after={
+            "name": definition.name,
+            "permissions": sorted(definition.permissions),
+            "default_view_scope": (
+                definition.default_view_scope.value if definition.default_view_scope else None
+            ),
+            "is_active": definition.is_active,
+        },
+        source_ip=ip,
+        user_agent=agent,
+        note=f"Role {definition.name!r} changed",
+    )
+    db.commit()
+    db.refresh(definition)
+    return _role_info(db, principal, definition)
+
+
+class RoleDeletion(BaseModel):
+    #: Must equal the role's name, so deleting the wrong one takes a keystroke.
+    confirm: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/roles/{role_id}/delete", status_code=status.HTTP_200_OK)
+def delete_role(
+    request: Request,
+    db: DbSession,
+    role_id: uuid.UUID,
+    payload: RoleDeletion,
+    principal: Principal = Depends(national_only),
+) -> dict[str, str]:
+    """Delete a custom role, once no account holds it.
+
+    Refused while accounts hold it rather than cascading. The column is
+    ``ON DELETE SET NULL``, so a cascade would quietly drop every one of those
+    accounts back to its tier's default permissions — which might be wider than
+    the role they were given.
+    """
+    definition = db.get(RoleDefinition, role_id)
+    if definition is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown role")
+    if definition.is_builtin:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{definition.name} is a built-in role and cannot be deleted.",
+        )
+    if payload.confirm.strip().lower() != definition.name.lower():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Type the role's name ({definition.name}) to confirm.",
+        )
+    held = (
+        db.scalar(select(func.count(AppUser.id)).where(AppUser.role_definition_id == definition.id))
+        or 0
+    )
+    if held:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{held} account(s) still hold {definition.name}. Move them to "
+                "another role first, or deactivating the role is the gentler step."
+            ),
+        )
+
+    name = definition.name
+    db.delete(definition)
+
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.PERMISSION_CHANGED,
+        entity="role_definition",
+        entity_id=role_id,
+        principal=principal,
+        before={"name": name, "permissions": sorted(definition.permissions)},
+        source_ip=ip,
+        user_agent=agent,
+        note=f"Role {name!r} deleted",
+    )
+    db.commit()
+    return {"message": f"{name} deleted."}
+
+
+def _slug(name: str) -> str:
+    """A stable key from a display name.
+
+    Lower-cased, non-alphanumerics collapsed to underscores. The key is what the
+    account rows and the audit trail reference, so renaming a role keeps its
+    identity — which is the behaviour you want when somebody fixes a typo in a
+    role two hundred accounts hold.
+    """
+    cleaned = "".join(ch if ch.isalnum() else "_" for ch in name.strip().lower())
+    while "__" in cleaned:
+        cleaned = cleaned.replace("__", "_")
+    return cleaned.strip("_")[:64] or "role"

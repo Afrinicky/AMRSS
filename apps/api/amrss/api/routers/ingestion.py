@@ -11,7 +11,7 @@ from amrss.ingestion import service
 from amrss.models import Facility, UploadBatch, UploadQcFinding
 from amrss.models.enums import BatchStatus, FacilityStatus, QcFindingSeverity
 from amrss.security.permissions import Permission
-from amrss.security.scope import Principal, resolve_block_id, scope_facility_ids
+from amrss.security.scope import Principal, facility_in_scope, scope_facility_ids
 
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
 
@@ -42,24 +42,21 @@ def _resolve_upload_facility(
             )
         return facility
 
-    # Not tied to one facility: only a cross-facility authority may upload this
-    # way, and only inside its block.
-    if not principal.has(Permission.VIEW_CROSS_FACILITY):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Upload accounts must be scoped to a facility",
-        )
+    # Not tied to one facility: an administrator uploading on a laboratory's
+    # behalf. What bounds it is the *act* scope, never the view scope — an
+    # account whose reading was widened to a district has not been given
+    # anything to write with, and gating this on a view permission would mean
+    # exactly that.
     facility = db.scalar(select(Facility).where(Facility.code == payload_facility_code))
     if facility is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No facility with code {payload_facility_code!r}",
         )
-    block_id = resolve_block_id(db, principal)
-    if block_id is not None and facility.regional_block_id != block_id:
+    if not facility_in_scope(db, principal, facility.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="That facility is outside your regional block.",
+            detail="That facility is outside the scope you may submit for.",
         )
     return facility
 

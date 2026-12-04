@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 
 from amrss.models import Facility
 from amrss.security.permissions import Permission
-from amrss.security.scope import Principal
+from amrss.security.scope import Principal, facility_in_scope
 
 
 @dataclass(frozen=True)
@@ -104,7 +104,11 @@ def authority(
         return refused("This role does not edit breakpoint tables.")
     if target is None:
         return refused("Name the facility whose table you mean to edit.")
-    if not principal.may_read_facility(target):
+    # The *act* boundary, with the session to hand. Editing a facility's
+    # breakpoints is an act on it, so a view scope widened to a district gives
+    # no part of this — which is exactly the separation the view scope exists
+    # to make.
+    if not facility_in_scope(db, principal, target):
         # 'Unknown' rather than 'forbidden': see the 404 convention in users.py.
         return refused("Unknown facility.")
 

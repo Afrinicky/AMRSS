@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from amrss.models.enums import Role
+from amrss.models.enums import Role, ViewScope
 from amrss.security.permissions import ROLE_PERMISSIONS, Permission, permissions_for
 from amrss.security.scope import Principal
 
@@ -11,7 +11,14 @@ FACILITY_B = uuid.UUID("00000000-0000-0000-0000-0000000000c2")
 BLOCK = uuid.UUID("00000000-0000-0000-0000-0000000000f0")
 
 
-def principal(role: Role, *, facility_id=None, regional_block_id=None) -> Principal:
+def principal(
+    role: Role, *, facility_id=None, regional_block_id=None, view_scope=None
+) -> Principal:
+    """A principal as ``principal_from_user`` would build one.
+
+    ``view_scope`` is the override set on the account; left out, the principal
+    reads as far as its role's own default says.
+    """
     return Principal(
         user_id=uuid.uuid4(),
         email="user@example.test",
@@ -19,6 +26,7 @@ def principal(role: Role, *, facility_id=None, regional_block_id=None) -> Princi
         role=role,
         facility_id=facility_id,
         regional_block_id=regional_block_id,
+        declared_view_scope=view_scope,
     )
 
 
@@ -48,11 +56,20 @@ def test_clinician_can_view_regional_surveillance():
     assert principal(Role.CLINICIAN).has(Permission.VIEW_REGIONAL)
 
 
-def test_auditor_reads_the_trail_and_holds_no_operational_permission():
-    """Accountability has to be independent of the administration it examines."""
-    auditor = permissions_for(Role.AUDITOR)
+def test_the_audit_trail_is_read_nationally_and_by_nobody_operational():
+    """Accountability has to be independent of the administration it examines.
 
-    assert auditor == frozenset({Permission.READ_AUDIT})
+    The separate auditor role that used to hold ``READ_AUDIT`` is retired, so
+    the separation is now expressed the other way round: the permission belongs
+    to the national authority alone, which administers no single region, and no
+    regional or district administrator can read the record of its own actions.
+    A named person who needs the trail without national authority is granted the
+    permission on their own account — which is itself an entry in it — and no
+    administrator below national may grant it (see NATIONAL_ONLY_PERMISSIONS).
+    """
+    readers = {role for role in Role if Permission.READ_AUDIT in permissions_for(role)}
+
+    assert readers == {Role.SUPERADMIN}
 
 
 def test_regional_administrator_is_the_single_overall_authority():
@@ -92,20 +109,20 @@ def test_purge_data_is_held_only_by_the_overall_authorities():
     assert holders == {Role.REGIONAL_AMR_ADMINISTRATOR, Role.SUPERADMIN}
 
 
-def test_the_auditor_holds_the_audit_trail_and_nothing_else():
-    """The separation that matters is the auditor's, and it runs one way.
-
-    The auditor must hold *no* operational permission, so the account examining
-    the administration cannot also perform it. It was never the converse — that
-    nobody else may read the trail — and asserting that would have made the
-    national authority the one role unable to review its own programme. Reading
-    is not tampering: the trail is append-only and hash-chained at the database,
-    so a superadmin who reads it still cannot alter it (see test_audit_chain).
-    """
-    assert permissions_for(Role.AUDITOR) == frozenset({Permission.READ_AUDIT})
-
-    readers = {role for role in Role if Permission.READ_AUDIT in permissions_for(role)}
-    assert readers == {Role.AUDITOR, Role.SUPERADMIN}
+def test_no_administrator_below_national_reads_the_trail():
+    """Reading is not tampering — the trail is append-only and hash-chained at
+    the database, so the national authority that reads it still cannot alter it
+    (see test_audit_chain). What matters is that the administrators whose
+    actions it records cannot read it, and cannot grant themselves the ability
+    to."""
+    for role in (
+        Role.REGIONAL_AMR_ADMINISTRATOR,
+        Role.DISTRICT_AMR_ADMINISTRATOR,
+        Role.FACILITY_ADMINISTRATOR,
+        Role.LABORATORY_STAFF,
+        Role.CLINICIAN,
+    ):
+        assert Permission.READ_AUDIT not in permissions_for(role)
 
 
 def test_facility_administrator_cannot_upload_or_edit_surveillance_data():
@@ -117,7 +134,17 @@ def test_facility_administrator_cannot_upload_or_edit_surveillance_data():
 
 
 def test_facility_scoped_user_cannot_read_another_facility():
-    lab = principal(Role.LABORATORY_STAFF, facility_id=FACILITY_A)
+    lab = principal(Role.LABORATORY_STAFF, facility_id=FACILITY_A, view_scope=ViewScope.FACILITY)
+
+    assert lab.may_read_facility(FACILITY_A)
+    assert not lab.may_read_facility(FACILITY_B)
+
+
+def test_a_district_view_does_not_answer_for_a_sibling_facility_without_a_session():
+    """``may_read_facility`` reads the account alone, and a district-wide view
+    is a set of rows. It refuses rather than guessing in the caller's favour;
+    ``facility_readable`` is the one with the database to hand."""
+    lab = principal(Role.LABORATORY_STAFF, facility_id=FACILITY_A, view_scope=ViewScope.DISTRICT)
 
     assert lab.may_read_facility(FACILITY_A)
     assert not lab.may_read_facility(FACILITY_B)
@@ -134,8 +161,11 @@ def test_only_the_owning_facility_sees_unsuppressed_cells():
     assert not regional.sees_unsuppressed(FACILITY_A)
 
 
-def test_regional_roles_may_read_across_facilities():
-    steward = principal(Role.DATA_STEWARD, regional_block_id=BLOCK)
+def test_a_regional_view_reads_across_facilities():
+    """What decides this is the view scope, not the role. The retired data
+    steward was the case this used to cover; a clinician lifted to a regional
+    view is the same shape, which is the point of making the scope grantable."""
+    wide = principal(Role.CLINICIAN, regional_block_id=BLOCK, view_scope=ViewScope.REGIONAL)
 
-    assert steward.may_read_facility(FACILITY_A)
-    assert steward.may_read_facility(FACILITY_B)
+    assert wide.may_read_facility(FACILITY_A)
+    assert wide.may_read_facility(FACILITY_B)

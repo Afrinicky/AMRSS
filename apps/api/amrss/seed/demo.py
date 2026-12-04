@@ -184,11 +184,10 @@ USERS = [
         None,
         DEMO_DISTRICT_INDEX,
     ),
-    ("steward@amrss-demo.org", "Demo Data Steward", Role.DATA_STEWARD, None, None),
-    ("auditor@amrss-demo.org", "Demo Auditor", Role.AUDITOR, None, None),
     # The regional AMR administrator above is now the single overall authority —
-    # it holds what a separate system administrator used to, so the demo no
-    # longer seeds one.
+    # it holds what a separate system administrator used to, and what the
+    # retired data steward used to, so the demo no longer seeds either. The
+    # audit trail is the superadmin's to read, so there is no auditor account.
     ("lab@amrss-demo.org", "Demo Laboratory Scientist", Role.LABORATORY_STAFF, "AHA-001", None),
     (
         "facility.admin@amrss-demo.org",
