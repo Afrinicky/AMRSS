@@ -361,7 +361,8 @@ body {
 .nav-pill {
   background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
   color: var(--color-on-brand);
-  border-radius: 1.75rem;
+  /* A stadium, as the reference draws it, not a rounded rectangle. */
+  border-radius: 999px;
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--color-accent) 26%, transparent),
     0 16px 36px -20px rgb(0 0 0 / 0.7);
@@ -381,7 +382,6 @@ body {
   color: var(--color-chrome-ink-muted);
   transition:
     color 140ms ease,
-    background-color 140ms ease,
     transform 110ms var(--ease-out);
 }
 
@@ -397,10 +397,25 @@ body {
   color: var(--color-chrome-ink);
 }
 
+/* The reference fills the active glyph; fifteen second drawings is a poor
+ * trade for that, so the active one takes the accent and a slightly heavier
+ * stroke, which reads the same at 20px. */
+.nav-tab.is-current svg {
+  color: var(--color-accent);
+  stroke-width: 1.9;
+}
+
+/* The rail follows the pointer, so while someone is hovering elsewhere the
+ * weight and the gold glyph are all that say which page this is. */
+.nav-tab.is-current .nav-tab-label {
+  font-weight: 600;
+}
+
+/* No background on hover: the rail already travels to whatever is under the
+ * pointer, and a chip behind the same entry is the same statement twice. */
 @media (hover: hover) and (pointer: fine) {
   .nav-tab:hover {
     color: var(--color-chrome-ink);
-    background-color: rgb(255 255 255 / 0.08);
   }
 }
 
@@ -413,55 +428,144 @@ body {
   outline-offset: 2px;
 }
 
-/* The sliding indicator. Registered so it interpolates as a length rather
- * than flipping at the end of the transition. */
-@property --mark-x {
+/* The indicator rail.
+ *
+ * The reference is one continuous line along the bar that rises into a hump
+ * around whatever is active — not a mark parked underneath it — so this is
+ * three pieces rather than one: a straight run to the left, the hump, a
+ * straight run to the right.
+ *
+ * A path cannot be tweened with a transform, but a scale and a translate can.
+ * The runs are 2px lines scaled horizontally, which leaves them 2px lines; the
+ * hump is a fixed 84px and only moves. All three values are registered and
+ * share one transition, and each is affine in the tab's measured centre, so
+ * the three pieces stay welded together at every frame of the move rather than
+ * only at its two ends. */
+
+@property --rail-x {
   syntax: "<length>";
-  inherits: false;
+  inherits: true;
   initial-value: 0px;
 }
 
-.nav-mark {
+@property --rail-s {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --rail-l {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --rail-r {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+.nav-rail {
   position: absolute;
-  bottom: 0.2rem;
-  left: -28px;
-  width: 56px;
-  height: 0.625rem;
+  inset-inline: 0;
+  bottom: 0;
+  /* The height of a tab, so the hump arcs over the whole entry the way the
+   * reference does rather than passing under its label. */
+  height: 3.5rem;
   opacity: 0;
   pointer-events: none;
-  transform: translateX(var(--mark-x));
+  color: color-mix(in srgb, var(--color-accent) 78%, transparent);
 }
 
-/* A pool of light above the arch, so the mark reads as lit rather than drawn
- * on. It travels with the arch because it is the same element. */
-.nav-mark::before {
-  content: "";
-  position: absolute;
-  inset: -1.5rem 0 0;
-  background: radial-gradient(
-    62% 100% at 50% 100%,
-    color-mix(in srgb, var(--color-accent) 20%, transparent),
-    transparent 72%
-  );
-}
-
-.nav-mark[data-shown] {
+.nav-rail[data-shown] {
   opacity: 1;
 }
 
 /* Applied one frame after the first measurement: the opening position paints
  * without motion, and every move after it has some. */
-.nav-mark[data-ready] {
+.nav-rail[data-ready] {
   transition:
-    --mark-x 240ms var(--ease-in-out),
+    --rail-x 260ms var(--ease-in-out),
+    --rail-s 260ms var(--ease-in-out),
+    --rail-l 260ms var(--ease-in-out),
+    --rail-r 260ms var(--ease-in-out),
     opacity 180ms var(--ease-out);
 }
 
-.nav-mark svg {
+.nav-rail-run {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 1.9px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.nav-rail-run-left {
+  left: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--rail-l));
+}
+
+.nav-rail-run-right {
+  right: 0;
+  transform-origin: right center;
+  transform: scaleX(var(--rail-r));
+}
+
+.nav-rail-hump {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100px;
+  height: 100%;
+  transform-origin: left center;
+  transform: translateX(var(--rail-x)) scaleX(var(--rail-s));
+}
+
+.nav-rail-hump svg {
   display: block;
   width: 100%;
   height: 100%;
   overflow: visible;
+}
+
+/* A pool of light inside the hump, so the active entry sits in it rather than
+ * merely above a line. */
+.nav-rail-hump::before {
+  content: "";
+  position: absolute;
+  inset: 0.15rem 0.3rem 0.12rem;
+  border-radius: 1.1rem 1.1rem 0.4rem 0.4rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent) 13%, transparent),
+    transparent 85%
+  );
+}
+
+/* The mark end of the pill. The reference seats its logo in a circle at the
+ * end of the bar, larger and brighter than anything else on it, so the bar
+ * has a head rather than simply starting. */
+.nav-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.7rem;
+  color: var(--color-chrome-ink);
+}
+
+.nav-brand-badge {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  flex: none;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 42%, transparent);
+  color: var(--color-on-brand);
 }
 
 /* The account end of the pill. */
@@ -612,7 +716,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nav-mark[data-ready] {
+  .nav-rail[data-ready] {
     transition: opacity 180ms var(--ease-out);
   }
 

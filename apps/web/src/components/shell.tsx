@@ -142,11 +142,10 @@ export function Shell({
         items={inRow}
         overflow={inMenu}
         brand={
-          <Link
-            href="/console"
-            className="flex shrink-0 items-center gap-2.5 rounded-xl text-on-brand"
-          >
-            <CultureMark className="size-8" />
+          <Link href="/console" className="nav-brand">
+            <span className="nav-brand-badge">
+              <CultureMark className="size-7" />
+            </span>
             <span className="text-lg font-semibold tracking-tight">
               AMR<span className="accent-text">SS</span>
             </span>

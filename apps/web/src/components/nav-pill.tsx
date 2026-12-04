@@ -41,6 +41,14 @@ import { NavGlyph, type NavIcon } from "@/components/nav-icons";
  * when you point at it, and not otherwise.
  */
 
+/** The hump's drawing width. It is scaled to whatever tab it is cradling, so
+ *  this is only the unit the scale is expressed in. */
+const HUMP = 100;
+
+/** How far the cradle reaches past the tab on each side. Without it the
+ *  curve's shoulders come down through the ends of the label. */
+const CRADLE_PAD = 15;
+
 export interface PillItem {
   href: string;
   label: string;
@@ -66,7 +74,12 @@ export function NavPill({
   const [menu, setMenu] = useState(false);
   const [compact, setCompact] = useState(false);
   const [pointing, setPointing] = useState<number | null>(null);
-  const [markX, setMarkX] = useState<number | null>(null);
+  const [rail, setRail] = useState<{
+    x: number;
+    scale: number;
+    left: number;
+    right: number;
+  } | null>(null);
   const [ready, setReady] = useState(false);
 
   const dock = useRef<HTMLDivElement>(null);
@@ -88,12 +101,27 @@ export function NavPill({
     const container = row.current;
     const tab = target >= 0 ? tabs.current[target] : null;
     if (!container || !tab) {
-      setMarkX(null);
+      setRail(null);
       return;
     }
     const outer = container.getBoundingClientRect();
     const inner = tab.getBoundingClientRect();
-    setMarkX(inner.left - outer.left + inner.width / 2);
+    const left = inner.left - outer.left;
+    const width = outer.width || 1;
+    const span = inner.width + CRADLE_PAD * 2;
+    setRail({
+      x: left - CRADLE_PAD,
+      // The hump takes the tab's own width plus a margin, so the cradle hugs
+      // whatever it is around rather than cutting across a long label.
+      scale: span / HUMP,
+      // Fractions of the row, so the two straight runs can be scaled rather
+      // than resized. Every one of these is affine in the measured left and
+      // width and they share one transition, which is what keeps the three
+      // pieces welded at every frame of the move rather than only at its two
+      // ends.
+      left: Math.max(0, (left - CRADLE_PAD) / width),
+      right: Math.max(0, (width - (left - CRADLE_PAD + span)) / width),
+    });
   }, [target]);
 
   useLayoutEffect(measure, [measure]);
@@ -109,10 +137,10 @@ export function NavPill({
   // One frame after the first placement, so the opening position paints
   // without a transition and every move after it has one.
   useEffect(() => {
-    if (ready || markX === null) return;
+    if (ready || rail === null) return;
     const frame = requestAnimationFrame(() => setReady(true));
     return () => cancelAnimationFrame(frame);
-  }, [ready, markX]);
+  }, [ready, rail]);
 
   const closeAll = useCallback(() => {
     setMenu(false);
@@ -204,24 +232,42 @@ export function NavPill({
             ) : null}
           </nav>
 
-          {/* The gold arch. Its own `left: -28px` puts its centre on the row's
-              origin, so the measured tab centre is the whole translation. */}
+          {/* The rail: two straight runs and one travelling hump, which is
+              how the reference draws it — a single line along the bar that
+              rises to cradle whatever is active rather than a mark parked
+              under it. Three pieces because a shape cannot be tweened with a
+              transform, but a scale and a translate can: the runs scale
+              horizontally (a 2px line scaled sideways is still a 2px line)
+              and the hump, fixed at 84px, only moves. */}
           <span
             aria-hidden
-            className="nav-mark"
+            className="nav-rail"
             data-ready={ready ? "" : undefined}
-            data-shown={markX !== null ? "" : undefined}
-            style={markX !== null ? ({ "--mark-x": `${markX}px` } as React.CSSProperties) : undefined}
+            data-shown={rail ? "" : undefined}
+            style={
+              rail
+                ? ({
+                    "--rail-x": `${rail.x}px`,
+                    "--rail-s": rail.scale,
+                    "--rail-l": rail.left,
+                    "--rail-r": rail.right,
+                  } as React.CSSProperties)
+                : undefined
+            }
           >
-            <svg viewBox="0 0 56 10" fill="none" preserveAspectRatio="none">
-              <path
-                d="M1 8.6C10 8.6 14 1.6 28 1.6S46 8.6 55 8.6"
-                stroke="var(--color-accent)"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            </svg>
+            <span className="nav-rail-run nav-rail-run-left" />
+            <span className="nav-rail-hump">
+              <svg viewBox="0 0 100 56" fill="none" preserveAspectRatio="none">
+                <path
+                  d="M0 54C20 54 20 12 50 12S80 54 100 54"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+            </span>
+            <span className="nav-rail-run nav-rail-run-right" />
           </span>
         </div>
 

@@ -39,7 +39,7 @@ export function PublicShell({
       <NavPill
         items={PUBLIC_NAV.map((item) => ({ ...item, active: item.href === current }))}
         brand={
-          <Link href="/" className="flex shrink-0 items-center gap-2.5 text-on-brand">
+          <Link href="/" className="nav-brand">
             <CultureMark />
             <span className="text-lg font-semibold tracking-tight">
               AMR<span className="accent-text">SS</span>
@@ -77,11 +77,8 @@ export function PublicShell({
  *  system. Kept local to avoid the public bundle importing the console shell. */
 function CultureMark() {
   return (
-    <span
-      aria-hidden
-      className="flex size-8 items-center justify-center rounded-full bg-white/12 ring-1 ring-white/20"
-    >
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+    <span aria-hidden className="nav-brand-badge">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
         <circle cx="12" cy="12" r="9" stroke="var(--color-accent)" strokeWidth="2" />
         <circle cx="9.5" cy="10" r="1.6" fill="var(--color-accent)" />
         <circle cx="14.5" cy="11.5" r="1.2" fill="var(--color-accent)" />
