@@ -114,6 +114,7 @@ def resolve(
     db: Session,
     principal: Principal,
     *,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     organism_ids: list[uuid.UUID] | None = None,
@@ -138,6 +139,18 @@ def resolve(
     # ``read_block_id`` returns None for a national view, so an account granted
     # one is not silently re-bounded by the block it happens to sit in.
     block_id = read_block_id(db, principal)
+
+    # A national caller may narrow to one block — that is what clicking a
+    # region on the map does. It can only ever narrow: a caller already bounded
+    # to a block and asking for another gets the same 404 a district outside
+    # their own would give, because confirming that a block exists is itself a
+    # disclosure to somebody who cannot read it.
+    if regional_block_id is not None:
+        if block_id is not None and block_id != regional_block_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+        if db.get(RegionalBlock, regional_block_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+        block_id = regional_block_id
 
     # A facility-wide view is pinned to its own facility whatever the request
     # asks for. Honouring the parameter would let it read a neighbouring

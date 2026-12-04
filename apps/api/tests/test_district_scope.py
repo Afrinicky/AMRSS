@@ -299,6 +299,46 @@ class TestSurveillanceIsBoundedByDistrict:
             resolve_scope(db, geo.principal("district"), district_id=geo.far.id)
         assert caught.value.status_code == 404
 
+    def test_a_national_caller_may_narrow_to_one_region(
+        self, db: Session, geo: Geography
+    ) -> None:
+        """What clicking a region on the map does. Narrowing is the only thing
+        it can do: the parameter cannot reach past the caller's own
+        boundary."""
+        scope = resolve_scope(db, geo.principal("national"), regional_block_id=geo.block.id)
+        assert scope.filters.regional_block_id == geo.block.id
+        assert scope.regional_block_id == geo.block.id
+
+    def test_naming_the_next_region_is_refused_rather_than_widening(
+        self, db: Session, geo: Geography
+    ) -> None:
+        """404, like every other refusal in this layer: confirming that the
+        block next door exists is itself a disclosure to somebody who cannot
+        read it."""
+        for which in ("regional", "district", "lab"):
+            with pytest.raises(HTTPException) as caught:
+                resolve_scope(db, geo.principal(which), regional_block_id=geo.other_block.id)
+            assert caught.value.status_code == 404
+
+    def test_naming_a_region_that_does_not_exist_is_refused(
+        self, db: Session, geo: Geography
+    ) -> None:
+        """Otherwise an unknown identifier is indistinguishable from a block
+        with no data in it, and the screen says "no isolates" rather than
+        "no such region"."""
+        with pytest.raises(HTTPException) as caught:
+            resolve_scope(db, geo.principal("national"), regional_block_id=uuid.uuid4())
+        assert caught.value.status_code == 404
+
+    def test_a_regional_caller_naming_its_own_region_is_allowed(
+        self, db: Session, geo: Geography
+    ) -> None:
+        """The link the map builds does not know who is clicking it, so it
+        always carries the region. Refusing a caller its own block would
+        break the map for everybody below national."""
+        scope = resolve_scope(db, geo.principal("regional"), regional_block_id=geo.block.id)
+        assert scope.filters.regional_block_id == geo.block.id
+
     def test_naming_a_facility_in_the_next_district_is_refused(
         self, db: Session, geo: Geography
     ) -> None:
