@@ -328,8 +328,9 @@ def _sync_state(
     """Staged batches and the latest acceptance, per facility."""
     if not facility_ids:
         return {}
-    staged = dict(
-        db.execute(
+    staged: dict[uuid.UUID, int] = {
+        facility_id: count
+        for facility_id, count in db.execute(
             select(UploadBatch.facility_id, func.count())
             .where(
                 UploadBatch.facility_id.in_(facility_ids),
@@ -337,9 +338,10 @@ def _sync_state(
             )
             .group_by(UploadBatch.facility_id)
         ).all()
-    )
-    accepted = dict(
-        db.execute(
+    }
+    accepted: dict[uuid.UUID, datetime] = {
+        facility_id: uploaded_at
+        for facility_id, uploaded_at in db.execute(
             select(UploadBatch.facility_id, func.max(UploadBatch.uploaded_at))
             .where(
                 UploadBatch.facility_id.in_(facility_ids),
@@ -347,7 +349,7 @@ def _sync_state(
             )
             .group_by(UploadBatch.facility_id)
         ).all()
-    )
+    }
     return {
         facility_id: (staged.get(facility_id, 0), accepted.get(facility_id))
         for facility_id in facility_ids
@@ -412,13 +414,13 @@ def _areas(
         region_stmt = region_stmt.where(RegionalBlock.id == block_id)
 
     regions: list[MapArea] = []
-    for row in db.execute(region_stmt).all():
-        place = by_region.get(row.id) or mapping.Place()
+    for region in db.execute(region_stmt).all():
+        place = by_region.get(region.id) or mapping.Place()
         regions.append(
             MapArea(
-                id=row.id,
-                name=row.name,
-                boundary_code=row.boundary_code,
+                id=region.id,
+                name=region.name,
+                boundary_code=region.boundary_code,
                 isolate_count=place.isolate_count,
                 interpretable=place.interpretable,
                 resistant_percent=place.resistant_percent,

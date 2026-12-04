@@ -197,7 +197,8 @@ def write_watch_list(
             detail=f"{len(unknown)} of those organisms are not in the dictionary.",
         )
 
-    added, removed = [], []
+    added: list[str] = []
+    removed: list[str] = []
     for organism in organisms:
         should_watch = organism.id in wanted
         if should_watch == organism.is_organism_of_special_importance:
