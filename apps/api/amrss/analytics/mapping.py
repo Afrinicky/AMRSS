@@ -29,7 +29,7 @@ not dilute it.
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from amrss.analytics import phenotype, statistics
@@ -269,3 +269,166 @@ __all__ = [
     "is_syncing",
     "summarise_facilities",
 ]
+
+
+# ---------------------------------------------------------------------------
+# What a laboratory's pin says when you point at it
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class OrganismShare:
+    """One organism's contribution to a laboratory's non-susceptibility."""
+
+    organism_id: uuid.UUID
+    name: str
+    interpretable: int
+    non_susceptible: int
+    resistant_percent: float
+
+
+@dataclass(frozen=True, slots=True)
+class TrendPoint:
+    """One month of a laboratory's non-susceptibility.
+
+    ``resistant_percent`` is null where the month is too thin to report, which
+    is the same floor the pin's colour uses. A gap in the line is the honest
+    drawing of a month nobody can say anything about; a point at zero would be
+    a claim.
+    """
+
+    month: str
+    interpretable: int
+    resistant_percent: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Patterns:
+    """The detail behind one pin: the split, the drivers and the direction.
+
+    Computed from the same retained records the pin's colour comes from, so
+    the card cannot disagree with the dot it is attached to. Everything here
+    obeys the configured reporting floor: a thin month or a thin organism is
+    withheld rather than rounded into a number somebody might act on.
+    """
+
+    susceptible: int
+    intermediate: int
+    resistant: int
+    organisms: list[OrganismShare]
+    trend: list[TrendPoint]
+
+
+#: How many months of history a pin's sparkline carries. A year, so a seasonal
+#: swing reads as a swing rather than as a trend.
+TREND_MONTHS = 12
+
+#: How many organisms the card names. Four fits the card without scrolling,
+#: and past the fourth the bars are too short to compare anyway.
+TOP_ORGANISMS = 4
+
+
+def _month(value: date) -> str:
+    return f"{value.year:04d}-{value.month:02d}"
+
+
+def _months_ending(anchor: date, count: int) -> list[str]:
+    months: list[str] = []
+    year, month = anchor.year, anchor.month
+    for _ in range(count):
+        months.append(f"{year:04d}-{month:02d}")
+        month -= 1
+        if month == 0:
+            year, month = year - 1, 12
+    return list(reversed(months))
+
+
+def summarise_patterns(
+    records: Iterable[IsolateRecord],
+    organism_names: Mapping[uuid.UUID, str],
+    *,
+    minimum_isolates: int,
+    anchor: date | None = None,
+) -> dict[uuid.UUID, Patterns]:
+    """Per-laboratory detail for the map's hover card.
+
+    One pass over the records the map already loaded. Doing it here rather
+    than in a second endpoint is what makes pointing at a pin instant: the
+    alternative is a request per hover, which on a map of a hundred pins is a
+    request per flick of the wrist.
+
+    ``anchor`` is the month the twelve-month window ends on. It defaults to the
+    latest specimen in the data rather than to today, so a programme looking at
+    last quarter's extract sees a line instead of twelve empty months.
+    """
+    rows = list(records)
+    if anchor is None:
+        anchor = max((record.specimen_date for record in rows), default=date.today())
+    window = _months_ending(anchor, TREND_MONTHS)
+    index = {month: position for position, month in enumerate(window)}
+
+    totals: dict[uuid.UUID, list[int]] = {}
+    by_organism: dict[uuid.UUID, dict[uuid.UUID, list[int]]] = {}
+    by_month: dict[uuid.UUID, list[list[int]]] = {}
+
+    for record in rows:
+        summary = statistics.summarise(list(record.results.values()))
+        susceptible = summary.susceptible + summary.susceptible_dose_dependent
+        resistant = summary.resistant + summary.non_susceptible
+
+        split = totals.setdefault(record.facility_id, [0, 0, 0])
+        split[0] += susceptible
+        split[1] += summary.intermediate
+        split[2] += resistant
+
+        organisms = by_organism.setdefault(record.facility_id, {})
+        counts = organisms.setdefault(record.organism_id, [0, 0])
+        counts[0] += summary.interpretable
+        counts[1] += resistant
+
+        position = index.get(_month(record.specimen_date))
+        if position is not None:
+            months = by_month.setdefault(record.facility_id, [[0, 0] for _ in window])
+            months[position][0] += summary.interpretable
+            months[position][1] += resistant
+
+    patterns: dict[uuid.UUID, Patterns] = {}
+    for facility_id, split in totals.items():
+        shares = [
+            OrganismShare(
+                organism_id=organism_id,
+                name=organism_names.get(organism_id, "Unidentified"),
+                interpretable=counts[0],
+                non_susceptible=counts[1],
+                resistant_percent=round(100.0 * counts[1] / counts[0], 1),
+            )
+            for organism_id, counts in by_organism.get(facility_id, {}).items()
+            # Below the floor the percentage is noise, and a bar drawn from
+            # noise is the one a clinician remembers. Zero is excluded on its
+            # own account, not by the floor: a programme may set the floor to
+            # zero, and an organism whose whole panel came back uninterpretable
+            # has no percentage to report at any setting.
+            if counts[0] > 0 and counts[0] >= minimum_isolates
+        ]
+        shares.sort(key=lambda share: (-share.resistant_percent, -share.interpretable, share.name))
+
+        months = by_month.get(facility_id) or [[0, 0] for _ in window]
+        patterns[facility_id] = Patterns(
+            susceptible=split[0],
+            intermediate=split[1],
+            resistant=split[2],
+            organisms=shares[:TOP_ORGANISMS],
+            trend=[
+                TrendPoint(
+                    month=month,
+                    interpretable=counts[0],
+                    resistant_percent=(
+                        round(100.0 * counts[1] / counts[0], 1)
+                        if counts[0] > 0 and counts[0] >= minimum_isolates
+                        else None
+                    ),
+                )
+                for month, counts in zip(window, months, strict=True)
+            ],
+        )
+    return patterns

@@ -389,6 +389,101 @@ def test_an_untested_agent_is_not_read_as_a_negative_finding() -> None:
 
 
 # ---------------------------------------------------------------------------
+# What the card behind a pin says
+# ---------------------------------------------------------------------------
+
+
+def dated(facility_id: uuid.UUID, when: date, results: list[SirResult], organism=None):
+    return replace(isolate(facility_id, results, organism), specimen_date=when)
+
+
+def test_the_split_counts_sdd_as_susceptible_and_ns_as_resistant() -> None:
+    """The card's bar has to add up to the same population the percentage
+    beside it was computed from, or the two contradict each other on one
+    card."""
+    facility = uuid.uuid4()
+    found = mapping.summarise_patterns(
+        [
+            isolate(
+                facility,
+                [
+                    SirResult.SUSCEPTIBLE,
+                    SirResult.SUSCEPTIBLE_DOSE_DEPENDENT,
+                    SirResult.INTERMEDIATE,
+                    SirResult.RESISTANT,
+                    SirResult.NON_SUSCEPTIBLE,
+                    SirResult.NOT_INTERPRETABLE,
+                ],
+            )
+        ],
+        {},
+        minimum_isolates=0,
+    )[facility]
+    assert (found.susceptible, found.intermediate, found.resistant) == (2, 1, 2)
+
+
+def test_a_thin_organism_is_withheld_rather_than_drawn_from_noise() -> None:
+    """Same floor the pin's colour uses. A bar reading "100% resistant" off two
+    results is the one somebody remembers."""
+    facility, thin, thick = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    records = [isolate(facility, [SirResult.RESISTANT], thin)]
+    records += [isolate(facility, [SirResult.RESISTANT], thick) for _ in range(5)]
+    found = mapping.summarise_patterns(records, {thick: "Thick"}, minimum_isolates=5)[facility]
+    assert [share.name for share in found.organisms] == ["Thick"]
+
+
+def test_the_organisms_are_ordered_by_resistance_so_the_card_leads_with_the_worst() -> None:
+    facility, mild, severe = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    records = [isolate(facility, [SirResult.SUSCEPTIBLE], mild) for _ in range(4)]
+    records += [isolate(facility, [SirResult.RESISTANT], severe) for _ in range(4)]
+    found = mapping.summarise_patterns(
+        records, {mild: "Mild", severe: "Severe"}, minimum_isolates=1
+    )[facility]
+    assert [share.name for share in found.organisms] == ["Severe", "Mild"]
+
+
+def test_the_trend_is_twelve_months_ending_at_the_latest_specimen() -> None:
+    """Anchored on the data, not on today: a programme reading last quarter's
+    extract would otherwise be shown twelve empty months."""
+    facility = uuid.uuid4()
+    found = mapping.summarise_patterns(
+        [dated(facility, date(2026, 3, 14), [SirResult.RESISTANT])],
+        {},
+        minimum_isolates=1,
+    )[facility]
+    assert len(found.trend) == 12
+    assert found.trend[-1].month == "2026-03"
+    assert found.trend[0].month == "2025-04"
+    assert found.trend[-1].resistant_percent == 100.0
+
+
+def test_a_month_below_the_floor_is_a_gap_and_not_a_zero() -> None:
+    """A gap says the month cannot be spoken for. A zero says it was a good
+    month, which is a different and unearned claim."""
+    facility = uuid.uuid4()
+    found = mapping.summarise_patterns(
+        [dated(facility, date(2026, 3, 14), [SirResult.SUSCEPTIBLE])],
+        {},
+        minimum_isolates=30,
+    )[facility]
+    assert all(point.resistant_percent is None for point in found.trend)
+    assert found.trend[-1].interpretable == 1
+
+
+def test_an_isolate_older_than_the_window_leaves_the_trend_alone() -> None:
+    facility = uuid.uuid4()
+    found = mapping.summarise_patterns(
+        [
+            dated(facility, date(2026, 3, 14), [SirResult.RESISTANT]),
+            dated(facility, date(2020, 1, 1), [SirResult.RESISTANT]),
+        ],
+        {},
+        minimum_isolates=1,
+    )[facility]
+    assert sum(point.interpretable for point in found.trend) == 1
+
+
+# ---------------------------------------------------------------------------
 # Who sees which laboratories
 # ---------------------------------------------------------------------------
 
@@ -584,3 +679,51 @@ def test_a_laboratory_without_coordinates_is_still_returned(db: Session) -> None
     assert response.facilities, "the demo block should have laboratories"
     for facility in response.facilities:
         assert (facility.latitude is None) == (facility.longitude is None)
+
+
+def test_a_laboratory_is_on_the_map_from_the_moment_it_is_enrolled(db: Session) -> None:
+    """Not from the moment somebody finishes verifying it. The map answers
+    "who is in this programme"; restricted to active laboratories it answered
+    "whose paperwork is done", and a laboratory enrolled this morning was
+    indistinguishable from one that does not exist."""
+    from amrss.models import Facility
+    from amrss.models.enums import FacilityStatus
+
+    facility = db.scalars(select(Facility).where(Facility.status == FacilityStatus.ACTIVE)).first()
+    if facility is None:
+        pytest.skip("no active facility is loaded")
+    facility.status = FacilityStatus.PENDING
+    db.flush()
+
+    response = map_for(db, "super.admin@amrss-demo.org")
+    drawn = {row.id: row for row in response.facilities}
+    assert facility.id in drawn
+    assert drawn[facility.id].status == FacilityStatus.PENDING
+
+
+def test_a_retired_laboratory_is_off_the_map(db: Session) -> None:
+    """The one status that does come off it: a laboratory that has left the
+    programme is not a gap in coverage, it is not coverage."""
+    from amrss.models import Facility
+    from amrss.models.enums import FacilityStatus
+
+    facility = db.scalars(select(Facility).where(Facility.status == FacilityStatus.ACTIVE)).first()
+    if facility is None:
+        pytest.skip("no active facility is loaded")
+    facility.status = FacilityStatus.RETIRED
+    db.flush()
+
+    response = map_for(db, "super.admin@amrss-demo.org")
+    assert facility.id not in {row.id for row in response.facilities}
+
+
+def test_every_laboratory_on_the_map_carries_its_card(db: Session) -> None:
+    """Sent with the map, not fetched per hover. A laboratory with no isolates
+    gets an empty card rather than no card, so the client has one shape to
+    draw and not two."""
+    response = map_for(db, "super.admin@amrss-demo.org")
+    if not response.facilities:
+        pytest.skip("no facilities are loaded")
+    for facility in response.facilities:
+        assert facility.patterns is not None
+        assert len(facility.patterns.trend) in (0, 12)

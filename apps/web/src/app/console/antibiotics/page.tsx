@@ -25,6 +25,7 @@ export default async function AntibioticsPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    regional_block_id?: string;
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
@@ -74,6 +75,7 @@ export default async function AntibioticsPage({
 
         <FilterBar
           scope={scope}
+          regionalBlockId={params.regional_block_id}
           districtId={params.district_id}
           facilityId={params.facility_id}
           careSetting={params.care_setting}

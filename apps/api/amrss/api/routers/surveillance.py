@@ -35,6 +35,7 @@ from amrss.models import (
     CanonicalSpecimenType,
     District,
     Facility,
+    RegionalBlock,
 )
 from amrss.models.enums import AgeBand, CareSetting, FacilityStatus, OrganismKingdom
 from amrss.security.permissions import Permission
@@ -130,6 +131,7 @@ def _ref(entry: CanonicalOrganism | CanonicalAntibiotic | CanonicalSpecimenType)
 def get_antibiogram(
     db: DbSession,
     principal: CurrentPrincipal,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     organism_id: FilterQuery = None,
@@ -142,6 +144,7 @@ def get_antibiogram(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         organism_ids=organism_id,
@@ -343,6 +346,7 @@ def get_empiric(
     db: DbSession,
     principal: CurrentPrincipal,
     site: str,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
@@ -355,6 +359,7 @@ def get_empiric(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         specimen_type_ids=resolved.specimen_type_ids,
@@ -421,6 +426,7 @@ def get_trend(
     organism_id: uuid.UUID,
     antibiotic_id: uuid.UUID,
     bucket: trends.TimeBucket = trends.TimeBucket.MONTH,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
@@ -433,6 +439,7 @@ def get_trend(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         organism_ids=[organism_id],
@@ -547,6 +554,7 @@ class AlertsResponse(BaseModel):
 def get_alerts(
     db: DbSession,
     principal: CurrentPrincipal,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     date_from: date | None = None,
@@ -555,6 +563,7 @@ def get_alerts(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         date_from=date_from,
@@ -696,6 +705,14 @@ def get_coverage(db: DbSession, principal: CurrentPrincipal) -> CoverageResponse
     )
 
 
+class ScopeRegion(BaseModel):
+    id: uuid.UUID
+    name: str
+    #: Key into the bundled geometry, so a client that draws the map can line a
+    #: filterable region up with the shape a user clicked.
+    boundary_code: str | None = None
+
+
 class ScopeDistrict(BaseModel):
     id: uuid.UUID
     name: str
@@ -721,6 +738,11 @@ class ScopeResponse(BaseModel):
     under their district without either list having to be walked twice.
     """
 
+    #: The regions a caller may narrow to — every one for a national view, and
+    #: the caller's own alone for anybody bounded to a block, which is exactly
+    #: what ``resolve`` will accept. A single entry means there is nothing to
+    #: choose, so an interface should state the region rather than offer it.
+    regions: list[ScopeRegion]
     districts: list[ScopeDistrict]
     #: Empty unless the caller may see facility-level data. A list of
     #: participating laboratories is the enrolment roster, and withholding the
@@ -743,6 +765,11 @@ def get_scope(db: DbSession, principal: CurrentPrincipal) -> ScopeResponse:
     except by editing a URL.
     """
     block_id = read_block_id(db, principal)
+
+    region_query = select(RegionalBlock).order_by(RegionalBlock.name)
+    if block_id is not None:
+        region_query = region_query.where(RegionalBlock.id == block_id)
+    regions = list(db.scalars(region_query))
 
     district_query = select(District).order_by(District.name)
     if block_id is not None:
@@ -777,6 +804,10 @@ def get_scope(db: DbSession, principal: CurrentPrincipal) -> ScopeResponse:
         counts[facility.district_id] = counts.get(facility.district_id, 0) + 1
 
     return ScopeResponse(
+        regions=[
+            ScopeRegion(id=region.id, name=region.name, boundary_code=region.boundary_code)
+            for region in regions
+        ],
         districts=[
             ScopeDistrict(
                 id=district.id,
@@ -897,6 +928,7 @@ POOLING_CAVEAT = (
 def get_antibiotic_explorer(
     db: DbSession,
     principal: CurrentPrincipal,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
@@ -907,6 +939,7 @@ def get_antibiotic_explorer(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
@@ -986,6 +1019,7 @@ class OrganismExplorerResponse(BaseModel):
 def get_organism_explorer(
     db: DbSession,
     principal: CurrentPrincipal,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
@@ -998,6 +1032,7 @@ def get_organism_explorer(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
@@ -1099,6 +1134,7 @@ class SpecimenExplorerResponse(BaseModel):
 def get_specimen_explorer(
     db: DbSession,
     principal: CurrentPrincipal,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
@@ -1109,6 +1145,7 @@ def get_specimen_explorer(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
@@ -1256,6 +1293,7 @@ def get_organism_detail(
     principal: CurrentPrincipal,
     organism_id: uuid.UUID,
     antibiotic_id: uuid.UUID | None = None,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
@@ -1272,6 +1310,7 @@ def get_organism_detail(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         organism_ids=[organism_id],
@@ -1336,6 +1375,7 @@ def get_antibiotic_detail(
     db: DbSession,
     principal: CurrentPrincipal,
     antibiotic_id: uuid.UUID,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
@@ -1346,6 +1386,7 @@ def get_antibiotic_detail(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
@@ -1545,6 +1586,7 @@ def get_comparison(
     principal: CurrentPrincipal,
     dimension: str = "district",
     organism_id: uuid.UUID | None = None,
+    regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
     date_from: date | None = None,
@@ -1574,6 +1616,7 @@ def get_comparison(
     scope = resolve(
         db,
         principal,
+        regional_block_id=regional_block_id,
         district_id=district_id,
         organism_ids=[organism_id] if organism_id else None,
         care_setting=care_setting,

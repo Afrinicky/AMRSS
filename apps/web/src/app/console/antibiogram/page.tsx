@@ -21,6 +21,7 @@ export default async function AntibiogramPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    regional_block_id?: string;
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
@@ -73,6 +74,7 @@ export default async function AntibiogramPage({
 
         <FilterBar
           scope={scope}
+          regionalBlockId={params.regional_block_id}
           districtId={params.district_id}
           facilityId={params.facility_id}
           careSetting={params.care_setting}

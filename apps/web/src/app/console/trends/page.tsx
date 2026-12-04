@@ -33,6 +33,7 @@ export default async function TrendsPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    regional_block_id?: string;
     district_id?: string;
     facility_id?: string;
     organism_id?: string;
@@ -121,6 +122,7 @@ export default async function TrendsPage({
 
         <FilterBar
           scope={scope}
+          regionalBlockId={params.regional_block_id}
           districtId={params.district_id}
           facilityId={params.facility_id}
           careSetting={params.care_setting}

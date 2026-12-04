@@ -65,3 +65,30 @@ export function guessDistrictCode(regionCode: string, name: string): string {
     .replace(/^-+|-+$/g, "");
   return `${regionCode}.${slug}`;
 }
+
+/** The words a published name carries that an administrative one usually does
+ *  not: "Ahafo Region" against "Ahafo", "Tano North Municipal" against "Tano
+ *  North". */
+const DECORATION = /\s+(region|municipality|municipal|metropolitan|metropolis|district)$/i;
+
+function stem(name: string): string {
+  let out = name.trim();
+  // Twice, because a published name can carry two of them.
+  out = out.replace(DECORATION, "").replace(DECORATION, "");
+  return out.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/**
+ * The published shape whose name is the one given, or undefined.
+ *
+ * Used to propose a link, never to make one. An administrator still saves it,
+ * because a boundary link is an assertion that this district *is* that
+ * polygon and a wrong one is close to undetectable — the map still looks like
+ * a map. What this removes is the part that was genuinely unreasonable:
+ * knowing that `GH-AF.tano-north` was a string somebody could type.
+ */
+export function matchByName(places: Place[], name: string): Place | undefined {
+  const wanted = stem(name);
+  if (!wanted) return undefined;
+  return places.find((place) => stem(place.name) === wanted);
+}

@@ -8,6 +8,14 @@
  * clicks a region and is shown a different picture has to work out what they
  * are looking at, while a user who watches the country zoom in already knows.
  *
+ * Two gestures, kept apart on purpose. A *click* asks what is happening here,
+ * and is answered by the antibiogram filtered to that place — the map draws a
+ * figure, and clicking it goes to the working that produced it. *Zoom* asks to
+ * see more closely, and is the wheel, the two camera buttons, and the badge
+ * that appears on the place under the pointer. Collapsing the two into one
+ * click is what made the map a thing you could only look at: every attempt to
+ * read a district either navigated away or never reached it.
+ *
  * Everything the map draws comes from two places and neither is guessed here.
  * The outlines are the bundled geometry (ADR-0007); the colours, counts and
  * alerts are the `/map` endpoint, which applies the caller's scope and the
@@ -17,11 +25,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { HoverCard, type MapCard } from "@/components/map-card";
 import type { MapArea, MapFacility, MapPayload } from "@/lib/api";
 import {
   type Camera,
   type Geography,
-  type Shape,
   WHOLE,
   frame,
   loadGeography,
@@ -31,6 +39,13 @@ import {
 
 type Level = "national" | "region" | "district";
 
+/** What a click asks for: the patterns of one place. */
+export interface MapTarget {
+  kind: "region" | "district" | "facility";
+  id: string;
+  name: string;
+}
+
 /**
  * How far the pointer must travel before a press counts as a drag.
  *
@@ -38,6 +53,31 @@ type Level = "national" | "region" | "district";
  * pointer capture a drag needs would steal the click from the shape under it.
  */
 const DRAG_THRESHOLD = 4;
+
+/** How far the camera may push past the framing of the current level. */
+const MAX_ZOOM = 6;
+
+/** One press of a camera button. */
+const ZOOM_STEP = 1.5;
+
+/**
+ * The absolute scale the camera will not pass.
+ *
+ * The outlines are simplified so the bundled files stay small, and past this
+ * the simplification itself becomes the thing on screen: a coastline drawn as
+ * four straight lines. The limit is lower than `MAX_ZOOM` allows inside a
+ * single district, which already frames at up to fourteen.
+ */
+const MAX_SCALE = 24;
+
+/**
+ * The zoom at which districts appear over the whole country.
+ *
+ * Entering a region reveals its districts whatever the zoom; this is the other
+ * half of the same promise, for a user who would rather wheel into the middle
+ * of the country than pick a region first.
+ */
+const DISTRICTS_AT = 1.8;
 
 /** How far a caller may zoom out, as the API reports it. */
 const CEILING_LEVEL: Record<string, Level> = {
@@ -53,22 +93,38 @@ interface View {
   districtCode: string | null;
 }
 
-interface Hover {
-  /** Client coordinates, so the card can follow the pointer without re-layout. */
-  x: number;
-  y: number;
-  title: string;
-  subtitle: string;
-  lines: string[];
-  tone: string;
+/**
+ * The last place the pointer was over, which the chrome offers to zoom into.
+ *
+ * Sticky on purpose. The obvious place for a "zoom into this" affordance is on
+ * the shape itself, and that is where it was — but a shape's centre is exactly
+ * where laboratories with no recorded coordinates are drawn, so on the
+ * districts that most need opening up the badge sat under a pin. Remembering
+ * the place instead lets the button live in the chrome, where it can always be
+ * reached, and stay there long enough for the pointer to travel to it.
+ */
+interface Spot {
+  code: string;
+  name: string;
+  level: "region" | "district";
 }
 
 export function SurveillanceMap({
   data,
-  onFacility,
+  onOpen,
+  changed,
+  live,
 }: {
   data: MapPayload;
-  onFacility?: (facility: MapFacility) => void;
+  /** Where a click goes. Routing is the page's business — a component that
+   * navigates is a component that cannot be rendered anywhere else. */
+  onOpen?: (target: MapTarget) => void;
+  /** Place and facility identifiers whose figures have just moved. They are
+   * marked for a moment, because a map that changes while somebody is reading
+   * it should say which part of it did. */
+  changed?: ReadonlySet<string>;
+  /** When the figures were last refreshed, if they are being refreshed at all. */
+  live?: number | null;
 }) {
   const ceiling = CEILING_LEVEL[data.ceiling] ?? "national";
 
@@ -76,7 +132,8 @@ export function SurveillanceMap({
   const [districts, setDistricts] = useState<Geography | null>(null);
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<View>(() => openingView(data, ceiling));
-  const [hover, setHover] = useState<Hover | null>(null);
+  const [card, setCard] = useState<MapCard | null>(null);
+  const [spot, setSpot] = useState<Spot | null>(null);
   const [dragging, setDragging] = useState(false);
   const surface = useRef<SVGSVGElement>(null);
   const [panelAspect, setPanelAspect] = useState(0);
@@ -103,60 +160,9 @@ export function SurveillanceMap({
     };
   }, []);
 
-  // Districts arrive on the first drill-down, and on mount for a caller whose
-  // view already starts below the national level — a regional administrator
-  // opens inside their own region, so waiting for a click they will never
-  // make would leave them looking at an empty outline.
-  const unplaced = useMemo(
-    () => data.facilities.some((facility) => facility.latitude === null),
-    [data.facilities],
-  );
-  const needDistricts = view.level !== "national" || unplaced;
-  useEffect(() => {
-    if (!needDistricts || districts) return;
-    let live = true;
-    loadGeography("districts")
-      .then((loaded) => live && setDistricts(loaded))
-      .catch(() => live && setFailed(true));
-    return () => {
-      live = false;
-    };
-  }, [needDistricts, districts]);
-
   const byRegionCode = useMemo(() => index(data.regions), [data.regions]);
   const byDistrictCode = useMemo(() => index(data.districts), [data.districts]);
 
-  const districtShapes = useMemo(() => {
-    if (!districts || !view.regionCode) return [];
-    return districts.shapes.filter((shape) => shape.region === view.regionCode);
-  }, [districts, view.regionCode]);
-
-  // Pins are placed from their own coordinates where a laboratory has them,
-  // and from their district's centroid where nobody has recorded any. Dropping
-  // the unplaced ones would make a real laboratory invisible on a map of
-  // laboratories, which reads as a laboratory that does not exist.
-  const pins = useMemo(() => {
-    if (!regions) return [];
-    const centroids = new Map(
-      (districts?.shapes ?? []).map((shape) => [shape.code, shape.centroid]),
-    );
-    return data.facilities
-      .filter((facility) => inView(facility, view))
-      .map((facility) => {
-        const placed =
-          facility.latitude !== null && facility.longitude !== null
-            ? project(regions.projection, facility.latitude, facility.longitude)
-            : (centroids.get(facility.district_boundary_code ?? "") ?? null);
-        return placed ? { facility, at: placed, approximate: facility.latitude === null } : null;
-      })
-      .filter((pin): pin is { facility: MapFacility; at: [number, number]; approximate: boolean } =>
-        Boolean(pin),
-      );
-  }, [regions, districts, data.facilities, view]);
-
-  // The camera frames against the surface actually on screen, not against the
-  // full square: framing to a box a quarter of which is never drawn would
-  // offset every zoom to the left.
   const surfaceBounds = useMemo<[number, number, number, number]>(() => {
     if (!regions) return [0, 0, 1000, 1000];
     const box = union(regions.shapes) ?? regions.viewBox;
@@ -184,34 +190,135 @@ export function SurveillanceMap({
     return [x, y - (shown - height) / 2, width, shown];
   }, [surfaceBounds, panelAspect]);
 
-  const camera = useMemo(() => {
+  // The framing of the current level. Free zoom and panning are held apart
+  // from it in `manual`, so leaving a region always returns to a known frame
+  // rather than to wherever the last gesture happened to leave the camera.
+  const framed = useMemo(() => {
     if (!regions) return WHOLE;
     if (view.level === "national") return WHOLE;
-    if (view.level === "district" && view.districtCode) {
-      const shape = districtShapes.find((d) => d.code === view.districtCode);
+    if (view.level === "district" && view.districtCode && districts) {
+      const shape = districts.shapes.find((d) => d.code === view.districtCode);
       if (shape) return frame(shape.bounds, visible, 0.12);
     }
     const region = regions.shapes.find((r) => r.code === view.regionCode);
     if (region) return frame(region.bounds, visible, 0.08);
-    const box = union(districtShapes);
-    return box ? frame(box, visible, 0.08) : WHOLE;
-  }, [regions, districtShapes, visible, view]);
+    return WHOLE;
+  }, [regions, districts, visible, view]);
 
-  // Panning sets the camera directly, so it tracks the pointer rather than
-  // easing towards it. `manual` wins until the view changes, which is what
-  // makes a drag feel attached and a drill-down feel like a camera move.
+  // Panning and wheel zoom set the camera directly, so they track the pointer
+  // rather than easing towards it. `manual` wins until the view changes, which
+  // is what makes a drag feel attached and a drill-down feel like a move.
   const [manual, setManual] = useState<Camera | null>(null);
   useEffect(() => setManual(null), [view]);
-  const active = manual ?? camera;
+  const active = manual ?? framed;
+  const zoom = active.k / framed.k;
+
+  // Districts arrive on the first drill-down, on the first deep zoom, and on
+  // mount for a caller whose view already starts below the national level — a
+  // regional administrator opens inside their own region, so waiting for a
+  // click they will never make would leave them looking at an empty outline.
+  const unplaced = useMemo(
+    () => data.facilities.some((facility) => facility.latitude === null),
+    [data.facilities],
+  );
+  const showDistricts = view.level !== "national" || zoom >= DISTRICTS_AT;
+  const needDistricts = showDistricts || unplaced;
+  useEffect(() => {
+    if (!needDistricts || districts) return;
+    let live = true;
+    loadGeography("districts")
+      .then((loaded) => live && setDistricts(loaded))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [needDistricts, districts]);
+
+  const districtShapes = useMemo(() => {
+    if (!districts) return [];
+    if (view.regionCode) return districts.shapes.filter((s) => s.region === view.regionCode);
+    return districts.shapes;
+  }, [districts, view.regionCode]);
+
+  // Pins are placed from their own coordinates where a laboratory has them,
+  // and from their district's centroid where nobody has recorded any. Dropping
+  // the unplaced ones would make a real laboratory invisible on a map of
+  // laboratories, which reads as a laboratory that does not exist.
+  const pins = useMemo(() => {
+    if (!regions) return [];
+    const centroids = new Map(
+      (districts?.shapes ?? []).map((shape) => [shape.code, shape.centroid]),
+    );
+    return data.facilities
+      .filter((facility) => inView(facility, view))
+      .map((facility) => {
+        const placed =
+          facility.latitude !== null && facility.longitude !== null
+            ? project(regions.projection, facility.latitude, facility.longitude)
+            : (centroids.get(facility.district_boundary_code ?? "") ?? null);
+        return placed ? { facility, at: placed, approximate: facility.latitude === null } : null;
+      })
+      .filter(
+        (
+          pin,
+        ): pin is {
+          facility: MapFacility;
+          at: [number, number];
+          approximate: boolean;
+        } => Boolean(pin),
+      );
+  }, [regions, districts, data.facilities, view]);
 
   const moveTo = useCallback(
     (next: View) => {
-      const clamped = clamp(next, ceiling, data);
-      setHover(null);
-      setView(clamped);
+      setCard(null);
+      setSpot(null);
+      setView(clamp(next, ceiling, data));
     },
     [ceiling, data],
   );
+
+  const open = useCallback(
+    (target: MapTarget) => {
+      setCard(null);
+      onOpen?.(target);
+    },
+    [onOpen],
+  );
+
+  /** Zoom about a point in surface units, or about the middle of the panel. */
+  const zoomBy = useCallback(
+    (factor: number, anchor?: [number, number]) => {
+      const base = manual ?? framed;
+      const now = base.k / framed.k;
+      const ceilingZoom = Math.max(1, Math.min(MAX_ZOOM, MAX_SCALE / framed.k));
+      const next = Math.min(Math.max(now * factor, 1), ceilingZoom);
+      if (Math.abs(next - now) < 0.001) return;
+      const step = next / now;
+      const point = anchor ?? [visible[0] + visible[2] / 2, visible[1] + visible[3] / 2];
+      setCard(null);
+      setManual({
+        k: base.k * step,
+        x: point[0] - step * (point[0] - base.x),
+        y: point[1] - step * (point[1] - base.y),
+      });
+    },
+    [manual, framed, visible],
+  );
+
+  // A non-passive listener, because React's own wheel handler cannot call
+  // preventDefault — and without that the page scrolls away underneath the
+  // gesture that was meant to zoom the map.
+  useEffect(() => {
+    const element = surface.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      zoomBy(Math.exp(-event.deltaY * 0.0016), pointerIn(element, event));
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [zoomBy]);
 
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
@@ -232,6 +339,7 @@ export function SurveillanceMap({
     if (!dragging) {
       if (travelled < DRAG_THRESHOLD) return;
       setDragging(true);
+      setCard(null);
       event.currentTarget.setPointerCapture(event.pointerId);
     }
 
@@ -254,6 +362,189 @@ export function SurveillanceMap({
     }
   };
 
+  const regionLayer = useMemo(() => {
+    if (!regions) return null;
+    return regions.shapes.map((shape, order) => {
+      const area = byRegionCode.get(shape.code);
+      const dimmed = view.regionCode !== null && view.regionCode !== shape.code;
+      const enter = () => moveTo({ level: "region", regionCode: shape.code, districtCode: null });
+      return (
+        <path
+          key={shape.code}
+          d={shape.d}
+          className={`map-area tone-${tone(area)} ${dimmed ? "is-dimmed" : ""} ${
+            area && changed?.has(area.id) ? "is-changed" : ""
+          }`}
+          style={{ "--order": order } as React.CSSProperties}
+          tabIndex={area && ceiling === "national" ? 0 : -1}
+          role={area ? "button" : undefined}
+          aria-label={area ? `${shape.name}, ${describe(area)}` : shape.name}
+          onClick={() => area && open({ kind: "region", id: area.id, name: area.name })}
+          onKeyDown={(event) => {
+            if (!area) return;
+            if (event.key === "Enter") open({ kind: "region", id: area.id, name: area.name });
+            if (event.key === "+" || event.key === "=") enter();
+          }}
+          onPointerMove={(event) => {
+            if (!area) return;
+            setCard(areaCard(event, shape.name, area, "Region"));
+            remember(setSpot, {
+              code: shape.code,
+              name: shape.name,
+              level: "region",
+            });
+          }}
+        />
+      );
+    });
+  }, [regions, byRegionCode, view.regionCode, ceiling, moveTo, open, changed]);
+
+  const districtLayer = useMemo(() => {
+    if (!showDistricts) return null;
+    return districtShapes.map((shape, order) => {
+      const area = byDistrictCode.get(shape.code);
+      const dimmed = view.districtCode !== null && view.districtCode !== shape.code;
+      const enter = () =>
+        moveTo({
+          level: "district",
+          regionCode: shape.region ?? view.regionCode,
+          districtCode: shape.code,
+        });
+      return (
+        <path
+          key={shape.code}
+          d={shape.d}
+          className={`map-area is-district tone-${tone(area)} ${dimmed ? "is-dimmed" : ""} ${
+            area && changed?.has(area.id) ? "is-changed" : ""
+          }`}
+          style={{ "--order": order } as React.CSSProperties}
+          tabIndex={area ? 0 : -1}
+          role={area ? "button" : undefined}
+          aria-label={area ? `${shape.name}, ${describe(area)}` : shape.name}
+          onClick={() => area && open({ kind: "district", id: area.id, name: area.name })}
+          onKeyDown={(event) => {
+            if (!area) return;
+            if (event.key === "Enter") open({ kind: "district", id: area.id, name: area.name });
+            if (event.key === "+" || event.key === "=") enter();
+          }}
+          onPointerMove={(event) => {
+            if (!area) return;
+            setCard(areaCard(event, shape.name, area, "District"));
+            remember(setSpot, {
+              code: shape.code,
+              name: shape.name,
+              level: "district",
+            });
+          }}
+        />
+      );
+    });
+  }, [
+    showDistricts,
+    districtShapes,
+    byDistrictCode,
+    view.districtCode,
+    view.regionCode,
+    moveTo,
+    open,
+    changed,
+  ]);
+
+  // Region borders again, over the districts: a region boundary that is only
+  // the edge of a fill disappears the moment districts are drawn on top of it,
+  // and with it the one line that says which region a district is in.
+  const borderLayer = useMemo(() => {
+    if (!regions) return null;
+    return (
+      <g className="map-borders" aria-hidden>
+        {regions.shapes.map((shape) => (
+          <path
+            key={shape.code}
+            d={shape.d}
+            className={`map-border ${
+              view.regionCode !== null && view.regionCode !== shape.code ? "is-dimmed" : ""
+            }`}
+          />
+        ))}
+      </g>
+    );
+  }, [regions, view.regionCode]);
+
+  const pinLayer = useMemo(
+    () => (
+      <g className="map-pins">
+        {pins.map(({ facility, at, approximate }, order) => (
+          <g
+            key={facility.id}
+            className="map-pin-anchor"
+            style={
+              {
+                "--pin-x": at[0],
+                "--pin-y": at[1],
+                "--order": order,
+              } as React.CSSProperties
+            }
+          >
+            {facility.is_syncing ? <circle r={7} className="map-pin-pulse" /> : null}
+            <circle
+              r={7}
+              className={`map-pin tone-${facility.tone} ${
+                facility.is_syncing ? "is-syncing" : ""
+              } ${approximate ? "is-approximate" : ""} ${
+                changed?.has(facility.id) ? "is-changed" : ""
+              }`}
+              tabIndex={0}
+              role="button"
+              aria-label={`${facility.name}, ${describe(facility)}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                open({
+                  kind: "facility",
+                  id: facility.id,
+                  name: facility.name,
+                });
+              }}
+              onKeyDown={(event) =>
+                event.key === "Enter" &&
+                open({ kind: "facility", id: facility.id, name: facility.name })
+              }
+              onPointerMove={(event) => {
+                event.stopPropagation();
+                setCard(facilityCard(event, facility, approximate));
+              }}
+            />
+          </g>
+        ))}
+      </g>
+    ),
+    [pins, open, changed],
+  );
+
+  // What the chrome offers to open up: the last place the pointer was over,
+  // unless that is already the place being looked at.
+  const zoomInto = useMemo(() => {
+    if (!spot) return null;
+    const shapes = spot.level === "region" ? (regions?.shapes ?? []) : districtShapes;
+    const shape = shapes.find((s) => s.code === spot.code);
+    if (!shape) return null;
+    const already =
+      spot.level === "region" ? view.regionCode === shape.code : view.districtCode === shape.code;
+    if (already) return null;
+    return {
+      name: shape.name,
+      go: () =>
+        moveTo(
+          spot.level === "region"
+            ? { level: "region", regionCode: shape.code, districtCode: null }
+            : {
+                level: "district",
+                regionCode: shape.region ?? view.regionCode,
+                districtCode: shape.code,
+              },
+        ),
+    };
+  }, [spot, regions, districtShapes, view, moveTo]);
+
   if (failed) {
     return (
       <div className="flex h-full min-h-[22rem] items-center justify-center rounded-[--radius-card] border border-line bg-surface-muted">
@@ -262,9 +553,7 @@ export function SurveillanceMap({
     );
   }
 
-  const ready = regions !== null && (view.level === "national" || districts !== null);
-  const regionTone = (code: string) => tone(byRegionCode.get(code));
-  const districtTone = (code: string) => tone(byDistrictCode.get(code));
+  const ready = regions !== null && (!showDistricts || districts !== null);
 
   return (
     <div className="relative h-full">
@@ -278,7 +567,7 @@ export function SurveillanceMap({
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={() => setCard(null)}
       >
         <g
           className="map-camera"
@@ -290,99 +579,10 @@ export function SurveillanceMap({
             } as React.CSSProperties
           }
         >
-          {regions?.shapes.map((shape) => {
-            const area = byRegionCode.get(shape.code);
-            const dimmed = view.regionCode !== null && view.regionCode !== shape.code;
-            return (
-              <path
-                key={shape.code}
-                d={shape.d}
-                className={`map-area tone-${regionTone(shape.code)} ${dimmed ? "is-dimmed" : ""}`}
-                tabIndex={area && ceiling === "national" ? 0 : -1}
-                role={area ? "button" : undefined}
-                aria-label={area ? `${shape.name}, ${describe(area)}` : shape.name}
-                onClick={() =>
-                  area && moveTo({ level: "region", regionCode: shape.code, districtCode: null })
-                }
-                onKeyDown={(event) =>
-                  event.key === "Enter" &&
-                  area &&
-                  moveTo({ level: "region", regionCode: shape.code, districtCode: null })
-                }
-                onPointerMove={(event) =>
-                  area && setHover(areaHover(event, shape.name, area, "Region"))
-                }
-              />
-            );
-          })}
-
-          {view.level !== "national" &&
-            districtShapes.map((shape) => {
-              const area = byDistrictCode.get(shape.code);
-              const dimmed = view.districtCode !== null && view.districtCode !== shape.code;
-              return (
-                <path
-                  key={shape.code}
-                  d={shape.d}
-                  className={`map-area is-district tone-${districtTone(shape.code)} ${
-                    dimmed ? "is-dimmed" : ""
-                  }`}
-                  tabIndex={area ? 0 : -1}
-                  role={area ? "button" : undefined}
-                  aria-label={area ? `${shape.name}, ${describe(area)}` : shape.name}
-                  onClick={() =>
-                    area &&
-                    moveTo({
-                      level: "district",
-                      regionCode: shape.region ?? view.regionCode,
-                      districtCode: shape.code,
-                    })
-                  }
-                  onKeyDown={(event) =>
-                    event.key === "Enter" &&
-                    area &&
-                    moveTo({
-                      level: "district",
-                      regionCode: shape.region ?? view.regionCode,
-                      districtCode: shape.code,
-                    })
-                  }
-                  onPointerMove={(event) =>
-                    area && setHover(areaHover(event, shape.name, area, "District"))
-                  }
-                />
-              );
-            })}
-
-          <g className="map-pins">
-            {pins.map(({ facility, at, approximate }) => (
-              <g
-                key={facility.id}
-                className="map-pin-anchor"
-                style={{ "--pin-x": at[0], "--pin-y": at[1] } as React.CSSProperties}
-              >
-                <circle
-                  r={7}
-                  className={`map-pin tone-${facility.tone} ${
-                    facility.is_syncing ? "is-syncing" : ""
-                  } ${approximate ? "is-approximate" : ""}`}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`${facility.name}, ${describe(facility)}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onFacility?.(facility);
-                  }}
-                  onKeyDown={(event) => event.key === "Enter" && onFacility?.(facility)}
-                  onPointerMove={(event) => {
-                    event.stopPropagation();
-                    setHover(facilityHover(event, facility, approximate));
-                  }}
-                />
-                {facility.is_syncing ? <circle r={7} className="map-pin-pulse" /> : null}
-              </g>
-            ))}
-          </g>
+          {regionLayer}
+          {districtLayer}
+          {borderLayer}
+          {pinLayer}
         </g>
       </svg>
 
@@ -399,11 +599,18 @@ export function SurveillanceMap({
         districtName={byDistrictCode.get(view.districtCode ?? "")?.name}
         onUp={() => moveTo(up(view, ceiling))}
         canGoUp={canGoUp(view, ceiling)}
+        zoomInto={zoomInto}
+        onZoomIn={() => zoomBy(ZOOM_STEP)}
+        onZoomOut={() => zoomBy(1 / ZOOM_STEP)}
+        canZoomIn={zoom < MAX_ZOOM - 0.001}
+        canZoomOut={zoom > 1.001}
       />
 
       <Legend bands={data.bands} />
 
-      {hover ? <HoverCard hover={hover} /> : null}
+      {live ? <LiveChip at={live} /> : null}
+
+      {card ? <HoverCard card={card} /> : null}
     </div>
   );
 }
@@ -419,6 +626,11 @@ function MapControls({
   districtName,
   onUp,
   canGoUp,
+  zoomInto,
+  onZoomIn,
+  onZoomOut,
+  canZoomIn,
+  canZoomOut,
 }: {
   view: View;
   ceiling: Level;
@@ -426,6 +638,11 @@ function MapControls({
   districtName?: string;
   onUp: () => void;
   canGoUp: boolean;
+  zoomInto: { name: string; go: () => void } | null;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  canZoomIn: boolean;
+  canZoomOut: boolean;
 }) {
   const here =
     view.level === "district"
@@ -437,21 +654,75 @@ function MapControls({
           : (regionName ?? "Region");
 
   return (
-    <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
-      {canGoUp ? (
+    <>
+      <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
+        {canGoUp ? (
+          <button
+            type="button"
+            onClick={onUp}
+            className="map-chip pointer-events-auto"
+            aria-label="Zoom out one level"
+          >
+            ←
+          </button>
+        ) : null}
+        <span className="map-chip">{here}</span>
+        {zoomInto ? (
+          <button
+            type="button"
+            onClick={zoomInto.go}
+            className="map-chip map-into pointer-events-auto"
+          >
+            <span aria-hidden>⊕</span>
+            {zoomInto.name}
+          </button>
+        ) : null}
+      </div>
+
+      <div className="absolute right-3 top-3 flex flex-col gap-1">
         <button
           type="button"
-          onClick={onUp}
-          className="map-chip pointer-events-auto"
-          aria-label="Zoom out one level"
+          onClick={onZoomIn}
+          disabled={!canZoomIn}
+          className="map-chip map-zoom"
+          aria-label="Zoom in"
         >
-          ←
+          +
         </button>
-      ) : null}
-      <span className="map-chip">{here}</span>
-    </div>
+        <button
+          type="button"
+          onClick={onZoomOut}
+          disabled={!canZoomOut}
+          className="map-chip map-zoom"
+          aria-label="Zoom out"
+        >
+          −
+        </button>
+      </div>
+    </>
   );
 }
+
+/**
+ * That the figures are current, and as of when.
+ *
+ * Small, but it is the difference between a colour somebody trusts and a
+ * colour somebody has to go and check. Without it a map polled every thirty
+ * seconds and a map rendered at nine this morning look exactly alike.
+ */
+function LiveChip({ at }: { at: number }) {
+  return (
+    <span className="map-chip map-live absolute bottom-3 right-3">
+      <span className="map-live-dot" aria-hidden />
+      {CLOCK.format(at)}
+    </span>
+  );
+}
+
+const CLOCK = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 function Legend({ bands }: { bands: MapPayload["bands"] }) {
   const entries: [string, string][] = [
@@ -469,35 +740,6 @@ function Legend({ bands }: { bands: MapPayload["bands"] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/**
- * The hover card.
- *
- * Positioned from the pointer's own client coordinates rather than anchored to
- * the shape, because the thing being hovered may be the size of the whole
- * panel or the size of a full stop.
- */
-function HoverCard({ hover }: { hover: Hover }) {
-  return (
-    <div
-      className="map-hover"
-      style={{ left: hover.x, top: hover.y }}
-      role="tooltip"
-      aria-hidden
-    >
-      <div className="flex items-baseline gap-2">
-        <span className={`map-swatch tone-${hover.tone}`} aria-hidden />
-        <p className="text-xs font-medium text-ink">{hover.title}</p>
-      </div>
-      <p className="tabular mt-0.5 text-[11px] text-ink-muted">{hover.subtitle}</p>
-      {hover.lines.map((line) => (
-        <p key={line} className="tabular mt-0.5 text-[11px] text-ink-muted">
-          {line}
-        </p>
-      ))}
-    </div>
   );
 }
 
@@ -528,6 +770,23 @@ function surfaceBox(regions: Geography | null) {
   ].join(" ");
 }
 
+/** A client point in the surface's own units, exactly — viewBox scaling and all. */
+function pointerIn(
+  svg: SVGSVGElement,
+  event: { clientX: number; clientY: number },
+): [number, number] | undefined {
+  const matrix = svg.getScreenCTM();
+  if (!matrix) return undefined;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  return [point.x, point.y];
+}
+
+/** Keep the same spot object while the pointer stays on one shape, so moving
+ * across a district does not re-run everything that watches it. */
+function remember(set: (next: (current: Spot | null) => Spot | null) => void, spot: Spot) {
+  set((current) => (current?.code === spot.code ? current : spot));
+}
+
 function index<T extends { boundary_code: string | null }>(areas: T[]) {
   const map = new Map<string, T>();
   for (const area of areas) if (area.boundary_code) map.set(area.boundary_code, area);
@@ -544,7 +803,11 @@ function openingView(data: MapPayload, ceiling: Level): View {
     };
   }
   if (ceiling === "region" || data.home_region_boundary_code) {
-    return { level: "region", regionCode: data.home_region_boundary_code, districtCode: null };
+    return {
+      level: "region",
+      regionCode: data.home_region_boundary_code,
+      districtCode: null,
+    };
   }
   return { level: "national", regionCode: null, districtCode: null };
 }
@@ -561,7 +824,11 @@ function clamp(view: View, ceiling: Level, data: MapPayload): View {
   if (ceiling === "region") {
     return view.regionCode === data.home_region_boundary_code
       ? view
-      : { level: "region", regionCode: data.home_region_boundary_code, districtCode: null };
+      : {
+          level: "region",
+          regionCode: data.home_region_boundary_code,
+          districtCode: null,
+        };
   }
   return {
     level: "district",
@@ -606,12 +873,7 @@ function describe(place: MapArea | MapFacility) {
   return `${place.resistant_percent}% non-susceptible, n=${COUNT.format(place.isolate_count)}`;
 }
 
-function areaHover(
-  event: React.PointerEvent,
-  name: string,
-  area: MapArea,
-  kind: string,
-): Hover {
+function areaCard(event: React.PointerEvent, name: string, area: MapArea, kind: string): MapCard {
   const lines = [
     `${area.reporting_facilities} of ${area.facilities} laboratories reporting`,
     ...area.alerts.slice(0, 2).map((alert) => `${alert.label} · ${COUNT.format(alert.count)}`),
@@ -626,15 +888,16 @@ function areaHover(
   };
 }
 
-function facilityHover(
+function facilityCard(
   event: React.PointerEvent,
   facility: MapFacility,
   approximate: boolean,
-): Hover {
+): MapCard {
   const lines = facility.alerts
     .slice(0, 3)
     .map((alert) => `${alert.label} · ${COUNT.format(alert.count)}`);
   if (facility.is_syncing) lines.unshift("Receiving results");
+  if (facility.isolate_count === 0) lines.push(statusLine(facility.status));
   if (approximate) lines.push("Position approximate: district centre");
   return {
     x: event.clientX,
@@ -642,6 +905,25 @@ function facilityHover(
     title: facility.name,
     subtitle: `${facility.code} · ${describe(facility)}`,
     lines,
+    patterns: facility.patterns,
     tone: facility.tone,
   };
+}
+
+/**
+ * Why a laboratory on the map has nothing to show.
+ *
+ * A grey pin is ambiguous in a way that matters: a laboratory that enrolled
+ * last week and one that has stopped sending look identical, and only the
+ * second is a problem. The status says which.
+ */
+const WAITING: Record<string, string> = {
+  pending: "Enrolled, not yet activated",
+  under_verification: "Enrolled, under verification",
+  suspended: "Suspended",
+  inactive: "Inactive",
+};
+
+function statusLine(status: string) {
+  return WAITING[status] ?? "No results in this period";
 }

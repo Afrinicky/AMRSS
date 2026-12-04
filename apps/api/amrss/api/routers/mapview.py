@@ -85,10 +85,44 @@ class MapArea(BaseModel):
     is_syncing: bool
 
 
+class MapOrganismShare(BaseModel):
+    """One organism behind a laboratory's figure, for the card's bar chart."""
+
+    name: str
+    interpretable: int
+    resistant_percent: float
+
+
+class MapTrendPoint(BaseModel):
+    """One month of a laboratory's non-susceptibility.
+
+    Null where the month is too thin to report. The client draws a gap, which
+    is what a month nobody can speak for looks like."""
+
+    month: str
+    interpretable: int
+    resistant_percent: float | None
+
+
+class MapPatterns(BaseModel):
+    """What the card shows when somebody points at a pin."""
+
+    susceptible: int
+    intermediate: int
+    resistant: int
+    organisms: list[MapOrganismShare]
+    trend: list[MapTrendPoint]
+
+
 class MapFacility(BaseModel):
     id: uuid.UUID
     code: str
     name: str
+    #: Where in enrollment this laboratory is. On the map from the moment it is
+    #: enrolled — a laboratory that exists and is not yet sending is a fact a
+    #: surveillance officer needs, and leaving it off made the map a drawing of
+    #: who had finished their paperwork.
+    status: FacilityStatus
     district_id: uuid.UUID
     district_boundary_code: str | None
     region_boundary_code: str | None
@@ -105,6 +139,11 @@ class MapFacility(BaseModel):
     alerts: list[MapAlert]
     is_syncing: bool
     last_upload_at: datetime | None
+    #: The detail behind the dot. Sent with the map rather than fetched per
+    #: hover: a request every time the pointer crosses a pin is a request per
+    #: flick of the wrist, and the card would always arrive after the pointer
+    #: had moved on.
+    patterns: MapPatterns
 
 
 class MapResponse(BaseModel):
@@ -153,8 +192,13 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
     )
 
     places = mapping.summarise_facilities(retained)
-
     organisms, antibiotic_codes = _phenotype_dictionaries(db)
+    patterns = mapping.summarise_patterns(
+        retained,
+        _organism_names(db),
+        minimum_isolates=bands.minimum_isolates,
+    )
+
     overlay = mapping.alert_overlay(
         _within_window(retained, int(phenotype_value["window_days"])),
         methodology.phenotype_rules,
@@ -188,6 +232,7 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
                 id=row.id,
                 code=row.code,
                 name=row.name,
+                status=row.status,
                 district_id=row.district_id,
                 district_boundary_code=row.district_boundary_code,
                 region_boundary_code=row.region_boundary_code,
@@ -200,6 +245,7 @@ def get_map(db: DbSession, principal: CurrentPrincipal) -> MapResponse:
                 alerts=_alerts(place),
                 is_syncing=place.is_syncing,
                 last_upload_at=place.last_upload_at,
+                patterns=_patterns(patterns.get(row.id)),
             )
         )
         by_district.setdefault(row.district_id, mapping.Place()).absorb(place)
@@ -255,6 +301,46 @@ def _alerts(place: mapping.Place) -> list[MapAlert]:
         )
         for alert in place.alert_list
     ]
+
+
+def _patterns(found: mapping.Patterns | None) -> MapPatterns:
+    """The card's content, or an empty one for a laboratory with no isolates.
+
+    Empty rather than absent, so the client has no second shape to handle: a
+    newly enrolled laboratory gets a card that says what it has sent, which is
+    nothing."""
+    if found is None:
+        return MapPatterns(susceptible=0, intermediate=0, resistant=0, organisms=[], trend=[])
+    return MapPatterns(
+        susceptible=found.susceptible,
+        intermediate=found.intermediate,
+        resistant=found.resistant,
+        organisms=[
+            MapOrganismShare(
+                name=share.name,
+                interpretable=share.interpretable,
+                resistant_percent=share.resistant_percent,
+            )
+            for share in found.organisms
+        ],
+        trend=[
+            MapTrendPoint(
+                month=point.month,
+                interpretable=point.interpretable,
+                resistant_percent=point.resistant_percent,
+            )
+            for point in found.trend
+        ],
+    )
+
+
+def _organism_names(db: Session) -> dict[uuid.UUID, str]:
+    """Organism names, for the card's bars. The dictionary's own names, never
+    a code dressed up as one."""
+    return {
+        row.id: row.name
+        for row in db.execute(select(CanonicalOrganism.id, CanonicalOrganism.name)).all()
+    }
 
 
 def _watched_organisms(db: Session) -> dict[uuid.UUID, str]:
@@ -322,12 +408,20 @@ def _facility_rows(
             Facility.district_id,
             Facility.latitude,
             Facility.longitude,
+            Facility.status,
             District.boundary_code.label("district_boundary_code"),
             RegionalBlock.boundary_code.label("region_boundary_code"),
         )
         .join(District, District.id == Facility.district_id)
         .join(RegionalBlock, RegionalBlock.id == District.regional_block_id)
-        .where(Facility.status == FacilityStatus.ACTIVE)
+        # Everything but a laboratory that has left the programme. Restricting
+        # this to ACTIVE meant a laboratory enrolled this morning was absent
+        # from the map until somebody finished verifying it, so the one view
+        # that should answer "who is in this programme" answered "who has
+        # finished their paperwork". A laboratory that is not yet reporting is
+        # drawn exactly as one that is reporting nothing — grey, below the
+        # floor — which is the truth about both.
+        .where(Facility.status != FacilityStatus.RETIRED)
         .order_by(Facility.name)
     )
     if block_id is not None:
