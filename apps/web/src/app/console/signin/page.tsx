@@ -57,7 +57,7 @@ export default async function SignInPage({
      * off the first screenful, and the form is the job.
      */
     <div className="grid min-h-screen lg:grid-cols-[1.05fr_minmax(26rem,0.95fr)]">
-      <aside className="brand-gradient culture-field relative hidden overflow-hidden lg:flex lg:flex-col lg:justify-between lg:gap-10 lg:px-14 lg:py-14">
+      <aside className="brand-gradient relative hidden overflow-hidden lg:flex lg:flex-col lg:justify-between lg:gap-10 lg:px-14 lg:py-14">
         <div>
           <div className="flex items-center gap-3 text-on-brand">
             <CultureMark className="size-9" />

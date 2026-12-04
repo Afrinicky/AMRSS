@@ -24,7 +24,7 @@ export default function Loading() {
           which is precisely what is not available yet. This mirrors its
           geometry — brand left, navigation row, account right — so the header
           does not visibly change height or colour when it replaces this. */}
-      <header className="brand-gradient brand-edge-bottom culture-field" aria-hidden>
+      <header className="brand-gradient brand-edge-bottom" aria-hidden>
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3 sm:px-6">
           <div className="order-1 flex items-center gap-2.5">
             <div className="skeleton-on-brand h-7 w-7 rounded-full" />

@@ -34,10 +34,6 @@
    * flat swatch: --chrome-ink 10.0:1, --chrome-ink-muted 7.0:1. */
   --color-chrome-from: #124a30;
   --color-chrome-to: #0d3a26;
-  /* The far, lighter end of the chrome gradient. Separate from `from`/`to` so
-   * the band keeps its light-to-dark life in both themes: in light it lifts
-   * towards the mid green, in dark it lifts barely at all. */
-  --color-chrome-lift: #1f7a4c;
   --color-chrome-ink: #eaf6ef;
   --color-chrome-ink-muted: #a9cfba;
 
@@ -119,7 +115,6 @@
      * exist precisely so the header does not invert into a light slab. */
     --color-chrome-from: #0d2c1d;
     --color-chrome-to: #071a11;
-    --color-chrome-lift: #123a25;
     --color-chrome-ink: #e4f2ea;
     --color-chrome-ink-muted: #8fb6a0;
 
@@ -189,23 +184,20 @@ body {
  * muted text at 2.4:1. The chrome scale darkens instead, and the measured
  * contrast on the rendered gradient is the same in both themes. */
 .brand-gradient {
-  background:
-    radial-gradient(
-      90% 120% at 96% 8%,
-      color-mix(in srgb, var(--color-accent-strong) 20%, transparent) 0%,
-      transparent 55%
-    ),
-    radial-gradient(
-      110% 130% at 82% -20%,
-      color-mix(in srgb, var(--color-chrome-lift) 70%, transparent) 0%,
-      transparent 62%
-    ),
-    linear-gradient(
-      135deg,
-      var(--color-chrome-to) 0%,
-      var(--color-chrome-from) 58%,
-      var(--color-chrome-lift) 100%
-    );
+  /* One gentle linear wash, and nothing else.
+   *
+   * This carried three stacked gradients: a gold radial at the top right, a
+   * lighter-green radial beside it, and a 135° linear running to the lift
+   * colour. Together they made the right-hand end of every green band read as
+   * green turning to yellow, which is not what a deep green band is for — the
+   * gold belongs on the hairline seam and on accent text, where it means
+   * something, not smeared across the surface behind readable text.
+   *
+   * Top to bottom rather than on a diagonal, so a band keeps the same two
+   * colours at both ends however wide the viewport is. A diagonal on a 1440px
+   * header puts a different colour under the account controls than under the
+   * wordmark, and that is the asymmetry that read as a mix. */
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
   color: var(--color-on-brand);
 }
 
@@ -263,25 +255,6 @@ body {
 /* A faint culture-plate lattice. Antimicrobial identity without putting
  * decoration anywhere near a susceptibility figure — it appears only on brand
  * chrome, never behind data. */
-.culture-field {
-  position: relative;
-  isolation: isolate;
-}
-.culture-field::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.5;
-  background-image:
-    radial-gradient(circle at 12% 30%, rgb(255 255 255 / 0.09) 0 2px, transparent 2.5px),
-    radial-gradient(circle at 32% 72%, rgb(255 255 255 / 0.07) 0 3px, transparent 3.5px),
-    radial-gradient(circle at 58% 22%, rgb(255 255 255 / 0.06) 0 2px, transparent 2.5px),
-    radial-gradient(circle at 76% 62%, rgb(255 255 255 / 0.08) 0 2.5px, transparent 3px),
-    radial-gradient(circle at 91% 38%, rgb(255 255 255 / 0.05) 0 3px, transparent 3.5px);
-  background-size: 220px 180px;
-}
 
 /* --- Susceptibility ring --------------------------------------------------
  *

@@ -65,7 +65,7 @@ export default async function OverviewPage() {
       <div className="space-y-6">
         {/* Green hero: the "what are we seeing now?" answer, with coverage as a
             ring because it is a true proportion of a whole. */}
-        <section className="enter brand-gradient brand-edge-bottom culture-field overflow-hidden rounded-[--radius-card]">
+        <section className="enter brand-gradient brand-edge-bottom overflow-hidden rounded-[--radius-card]">
           <div className="flex flex-wrap items-center justify-between gap-8 px-4 py-6 sm:px-6">
             <div className="min-w-[16rem] flex-1">
               <h1 className="text-2xl font-semibold tracking-tight text-on-brand">

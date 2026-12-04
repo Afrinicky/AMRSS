@@ -34,7 +34,7 @@ export function PublicShell({
         Skip to content
       </a>
 
-      <header className="brand-gradient brand-edge-bottom culture-field relative z-40">
+      <header className="brand-gradient brand-edge-bottom relative z-40">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3 sm:px-6">
           <Link href="/" className="order-1 flex items-center gap-2.5">
             <CultureMark />

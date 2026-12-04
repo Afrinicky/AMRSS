@@ -138,11 +138,10 @@ export function Shell({
           Above `lg` the navigation never wraps — the entries past the seventh
           are behind the "More" control, which is what keeps this header one row
           tall at every width instead of two. */}
-      {/* `z-40`: `.culture-field` sets `isolation: isolate`, so the header is
-          its own stacking context. Without an explicit z-index it paints in
-          document order, which put the page hero — also a `.culture-field` —
-          over the navigation menu. */}
-      <header className="brand-gradient brand-edge-bottom culture-field relative z-40">
+      {/* `z-40` is load-bearing: without it the header paints in document
+          order and the page hero below, which carries the same green chrome,
+          covers the open navigation menu. */}
+      <header className="brand-gradient brand-edge-bottom relative z-40">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-2.5 sm:px-6 lg:flex-nowrap">
           <Link href="/console" className="order-1 flex shrink-0 items-center gap-2.5">
             <CultureMark />
@@ -226,7 +225,7 @@ export function Shell({
         {children}
       </main>
 
-      <footer className="brand-gradient brand-edge-top culture-field mt-4">
+      <footer className="brand-gradient brand-edge-top mt-4">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-6">
           <div className="flex items-center gap-2.5">
             <CultureMark />
@@ -297,7 +296,7 @@ export function PageHeading({
   aside?: React.ReactNode;
 }) {
   return (
-    <section className="brand-gradient brand-edge-bottom culture-field mb-6 overflow-hidden rounded-[--radius-card]">
+    <section className="brand-gradient brand-edge-bottom mb-6 overflow-hidden rounded-[--radius-card]">
       <div className="flex flex-wrap items-center justify-between gap-6 px-4 py-5 sm:px-6">
         <div className="min-w-[16rem] flex-1">
           <h1 className="text-2xl font-semibold tracking-tight text-on-brand">{title}</h1>
