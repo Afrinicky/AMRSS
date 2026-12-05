@@ -153,7 +153,7 @@ let connectivity = {
   latencyMs: null as number | null,
   detail: "Not checked yet.",
 };
-let watcher: FSWatcher | null = null;
+let watchers: FSWatcher[] = [];
 let watchTimer: NodeJS.Timeout | null = null;
 let reloadTimer: NodeJS.Timeout | null = null;
 let connectivityTimer: NodeJS.Timeout | null = null;
@@ -375,22 +375,30 @@ function startConnectivityMonitor(): void {
 function startFileWatcher(): void {
   stopFileWatcher();
   const state = store.read();
-  if (!state.realtime.enabled || !state.whonetDatabasePath) return;
+  if (!state.realtime.enabled || state.whonetDatabasePaths.length === 0) return;
 
-  try {
-    watcher = watch(state.whonetDatabasePath, () => scheduleReload());
-  } catch {
-    // Unwatchable path (a network share, most often). The poll below still
-    // catches changes; it is slower, not absent.
+  // Every file is watched, not only the current year. A laboratory correcting
+  // an old result in its 2025 file should see the correction appear here just
+  // as quickly as a result entered this morning.
+  for (const path of state.whonetDatabasePaths) {
+    try {
+      watchers.push(watch(path, () => scheduleReload()));
+    } catch {
+      // Unwatchable path (a network share, most often). The poll below still
+      // catches changes; it is slower, not absent.
+    }
   }
 
   const seconds = Math.max(5, state.realtime.pollSeconds);
   watchTimer = setInterval(() => {
     const snapshot = workspace.snapshot();
-    if (!snapshot.path) return;
+    if (snapshot.sources.length === 0) return;
     try {
-      const stats = statSync(snapshot.path);
-      if (snapshot.fileModifiedMs !== null && stats.mtimeMs !== snapshot.fileModifiedMs) {
+      const changed = snapshot.sources.some((source) => {
+        if (source.fileModifiedMs === null) return false;
+        return statSync(source.path).mtimeMs !== source.fileModifiedMs;
+      });
+      if (changed) {
         scheduleReload();
       }
     } catch {
@@ -400,8 +408,8 @@ function startFileWatcher(): void {
 }
 
 function stopFileWatcher(): void {
-  watcher?.close();
-  watcher = null;
+  for (const open of watchers) open.close();
+  watchers = [];
   if (watchTimer) clearInterval(watchTimer);
   watchTimer = null;
 }
@@ -589,7 +597,7 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
   // rather than at the next restart.
   if (
     patch.realtime !== undefined ||
-    patch.whonetDatabasePath !== undefined ||
+    patch.whonetDatabasePaths !== undefined ||
     patch.includeUntestedIsolates !== undefined ||
     // Which method a laboratory reads changes what counts as covered, so the
     // coverage figure and the grid are recomputed rather than left stale.
@@ -603,33 +611,53 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
   return statusPayload(next);
 });
 
+/**
+ * Choose the WHONET files this laboratory contributes from.
+ *
+ * Several at once, because WHONET keeps a data file per year and a laboratory
+ * enrolling with three years of history should be able to say so in one pass
+ * rather than three. A laboratory that keeps one file for every year picks one
+ * and nothing else about the flow differs.
+ *
+ * The profile is detected against the first file chosen and applied to all of
+ * them: they are the same laboratory's exports from the same WHONET
+ * configuration, so a second detection would either agree or indicate that one
+ * of the files does not belong with the others — which the per-file read
+ * reports as a problem against that file rather than hiding.
+ */
 ipcMain.handle("setup:chooseWhonetFile", async () => {
   const result = await dialog.showOpenDialog({
-    title: "Select your WHONET data file",
-    properties: ["openFile"],
+    title: "Select your WHONET data file or files",
+    properties: ["openFile", "multiSelections"],
     filters: [
       { name: "WHONET database", extensions: ["sqlite", "sqlite3", "db", "mdb"] },
       { name: "All files", extensions: ["*"] },
     ],
   });
-  if (result.canceled || !result.filePaths[0]) return null;
+  if (result.canceled || result.filePaths.length === 0) return null;
 
-  const path = result.filePaths[0];
+  const paths = result.filePaths;
+  const path = paths[0] as string;
   try {
     const detection = detectProfile(path);
-    return { path, detection };
+    return { path, paths, detection };
   } catch (error) {
-    return { path, detection: null, error: (error as Error).message };
+    return { path, paths, detection: null, error: (error as Error).message };
   }
 });
 
 ipcMain.handle(
   "setup:confirmWhonetFile",
-  (_event, input: { path: string; profile: unknown }) => {
+  (_event, input: { path: string; paths?: string[]; profile: unknown; add?: boolean }) => {
     const state = store.read();
+    const chosen = (input.paths?.length ? input.paths : [input.path]).filter(Boolean);
+    // Adding keeps the existing files, and keeps the existing first one first:
+    // its row keys are what every correction already made is attached to.
+    const paths = input.add ? [...state.whonetDatabasePaths, ...chosen] : chosen;
+
     store.write({
       ...state,
-      whonetDatabasePath: input.path,
+      whonetDatabasePaths: [...new Set(paths)],
       profile: input.profile as UploaderState["profile"],
       setupCompletedAt: state.setupCompletedAt ?? new Date().toISOString(),
       approval: null,
@@ -639,6 +667,35 @@ ipcMain.handle(
     return statusPayload(store.read());
   },
 );
+
+/**
+ * Stop contributing from one file.
+ *
+ * Removing the primary is refused rather than quietly re-keying every row of
+ * whichever file became first: corrections are attached to the primary's keys,
+ * and silently detaching a laboratory's corrections is worse than asking it to
+ * choose its files again.
+ */
+ipcMain.handle("setup:removeWhonetFile", (_event, input: { path: string }) => {
+  const state = store.read();
+  const paths = state.whonetDatabasePaths;
+  if (paths.length > 1 && paths[0] === input.path) {
+    return {
+      ok: false,
+      message:
+        "This is the primary file — the one the column mapping was read from and the one your corrections are attached to. Choose your files again to change it.",
+      status: statusPayload(state),
+    };
+  }
+  store.write({
+    ...state,
+    whonetDatabasePaths: paths.filter((path) => path !== input.path),
+    approval: null,
+  });
+  startFileWatcher();
+  reloadAndNotify("setup");
+  return { ok: true, status: statusPayload(store.read()) };
+});
 
 ipcMain.handle(
   "auth:signIn",
@@ -1609,10 +1666,25 @@ async function syncBreakpoints(apiUrl: string): Promise<{ ok: boolean; message: 
  * user confirms, and it contains counts only — never a patient identifier, and
  * never the linkage keys themselves (SDD 8.2 item 9).
  */
+/**
+ * The date before which this facility does not contribute, where it set one.
+ *
+ * An unparseable stored date is treated as no floor rather than as the epoch or
+ * as today: a corrupt setting must not silently stop a laboratory contributing,
+ * and must not silently widen what it contributes either — "everything in the
+ * files" is what the facility gets by default anyway, and the Settings screen
+ * shows what is in force.
+ */
+function historyFloor(state: UploaderState): Date | undefined {
+  if (state.history.mode !== "from" || !state.history.from) return undefined;
+  const date = new Date(`${state.history.from}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 function prepareBatch(
   state: UploaderState,
 ): { ok: true; summary: unknown; checksum: string } | { ok: false; message: string } {
-  if (!state.profile || !state.whonetDatabasePath || !state.facilityCode) {
+  if (!state.profile || state.whonetDatabasePaths.length === 0 || !state.facilityCode) {
     return { ok: false, message: "Complete setup before preparing an upload." };
   }
   const dataset = workspace.appliedDataset;
@@ -1639,6 +1711,7 @@ function prepareBatch(
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
       alreadySent: new Set(state.sentRecordHashes),
+      earliestSpecimenDate: historyFloor(state),
     });
     pending = batch;
     return { ok: true, summary: batch.summary, checksum: batch.checksum };

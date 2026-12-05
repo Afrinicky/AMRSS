@@ -41,13 +41,15 @@ import { BreakpointIndex, coverageReport, type CoverageReport } from "../core/in
 import type { LocalStore, UploaderState } from "../core/store";
 import { setupComplete } from "../core/store";
 import { type ValidationReport, validate } from "../core/validation";
-import { readDataset, type WhonetDataset } from "../core/whonet";
+import { readDatasets, type WhonetDataset, type WhonetSource } from "../core/whonet";
 
 export interface WorkspaceSnapshot {
   loaded: boolean;
   /** Why the data could not be read, where it could not. */
   problem: string | null;
   path: string | null;
+  /** Every WHONET file read, with what each contributed. */
+  sources: WhonetSource[];
   readAt: string | null;
   fileModifiedMs: number | null;
   recordCount: number;
@@ -82,6 +84,7 @@ export class Workspace {
     criteria: [],
   });
   private problem: string | null = null;
+  private missing: string[] = [];
   private fingerprintValue = "empty";
 
   constructor(private readonly store: LocalStore) {}
@@ -116,24 +119,33 @@ export class Workspace {
   reload(state: UploaderState = this.store.read()): WorkspaceSnapshot {
     this.index = new BreakpointIndex(this.store.readBreakpoints());
     this.problem = null;
+    this.missing = [];
 
-    if (!state.whonetDatabasePath || !state.profile) {
+    const chosen = state.whonetDatabasePaths;
+    if (chosen.length === 0 || !state.profile) {
       this.reset("No WHONET file has been selected yet. Open Setup to choose one.");
       return this.snapshot();
     }
-    if (!existsSync(state.whonetDatabasePath)) {
+    // A file that has been moved or archived off the workstation is named, not
+    // guessed at, and the remaining years are still read. Only when every file
+    // has gone is there nothing to show.
+    const present = chosen.filter((path) => existsSync(path));
+    this.missing = chosen.filter((path) => !existsSync(path));
+    if (present.length === 0) {
       this.reset(
-        `The WHONET file is no longer at ${state.whonetDatabasePath}. If it moved, choose it again in Setup.`,
+        chosen.length === 1
+          ? `The WHONET file is no longer at ${chosen[0]}. If it moved, choose it again in Setup.`
+          : `None of the ${chosen.length} selected WHONET files are where they were. If they moved, choose them again in Setup.`,
       );
       return this.snapshot();
     }
 
     try {
-      this.dataset = readDataset(state.whonetDatabasePath, state.profile, {
+      this.dataset = readDatasets(present, state.profile, {
         includeUntestedIsolates: state.includeUntestedIsolates,
       });
     } catch (error) {
-      this.reset(`The WHONET file could not be read: ${(error as Error).message}`);
+      this.reset(`The WHONET data could not be read: ${(error as Error).message}`);
       return this.snapshot();
     }
 
@@ -168,6 +180,23 @@ export class Workspace {
       loaded: this.applied !== null,
       problem: this.problem,
       path: this.dataset?.path ?? null,
+      sources: [
+        ...(this.dataset?.sources ?? []),
+        // A file that is no longer on disk is listed with the others rather
+        // than dropped, so the laboratory sees which year stopped contributing.
+        ...this.missing.map((path) => ({
+          path,
+          label: path.split(/[\\/]/).pop() ?? path,
+          table: null,
+          recordCount: 0,
+          excludedCount: 0,
+          fileModifiedMs: null,
+          fileSizeBytes: null,
+          earliest: null,
+          latest: null,
+          problem: "This file is no longer where it was. If it moved, choose it again in Setup.",
+        })),
+      ],
       readAt: this.dataset?.readAt ?? null,
       fileModifiedMs: this.dataset?.fileModifiedMs ?? null,
       recordCount: this.applied?.records.length ?? 0,

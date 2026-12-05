@@ -10,9 +10,10 @@
  * interprets against.
  */
 
-import { api, type BreakpointTableRow, type Settings } from "../api.js";
+import { api, type BreakpointTableRow, type Settings, type WhonetSource } from "../api.js";
 import type { ViewContext } from "../app.js";
 import {
+  badge,
   button,
   card,
   checkbox,
@@ -93,7 +94,10 @@ export async function renderSettings(host: HTMLElement, context: ViewContext): P
 
   const panels: Record<string, () => Promise<HTMLElement> | HTMLElement> = {
     facility: () => facilityPanel(settings, context),
-    whonet: () => whonetPanel(settings, context),
+    whonet: () =>
+      el("div", {
+        children: [whonetPanel(settings, context), historyPanel(settings, context)],
+      }),
     schedule: () => schedulePanel(settings, context),
     behaviour: () => behaviourPanel(settings, context),
     breakpoints: () => breakpointsPanel(settings, context),
@@ -138,6 +142,143 @@ function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
   );
 }
 
+/**
+ * The files this laboratory contributes from, and what each one holds.
+ *
+ * A year that opened shows its isolate count and the dates it covers, so a
+ * laboratory can see at a glance that its 2025 file is contributing 2025 and
+ * not, say, a copy of 2026. A year that did not open says why, in the same
+ * list, rather than disappearing — a file silently contributing nothing is the
+ * failure this whole screen exists to make impossible.
+ */
+function whonetFileTable(sources: WhonetSource[], context: ViewContext): HTMLElement {
+  if (sources.length === 0) {
+    return notice(
+      "info",
+      "No WHONET file has been chosen yet. Choose one file, or select several at once if this laboratory keeps a file per year.",
+    );
+  }
+
+  // The first file is the primary: the column mapping was read from it, and it
+  // is the one every correction is keyed against. It cannot be dropped without
+  // re-keying the rest, so it has no Remove.
+  const primary = sources[0]?.path;
+
+  return table<WhonetSource>(
+    [
+      {
+        label: "File",
+        value: (source) =>
+          el("div", {
+            children: [
+              el("div", { text: source.label }),
+              el("div", { className: "small muted", text: source.path }),
+            ],
+          }),
+      },
+      {
+        label: "Covers",
+        value: (source) =>
+          source.earliest && source.latest
+            ? `${source.earliest} – ${source.latest}`
+            : source.problem
+              ? "—"
+              : "no dated isolates",
+      },
+      { label: "Isolates", numeric: true, value: (source) => (source.problem ? "—" : count(source.recordCount)) },
+      {
+        label: "",
+        value: (source) =>
+          source.problem
+            ? notice("bad", source.problem)
+            : source.path === primary && sources.length > 1
+              ? badge("", "primary")
+              : button("Remove", async () => {
+                  const outcome = await api.removeWhonetFile({ path: source.path });
+                  if (!outcome.ok) {
+                    toast(outcome.message ?? "That file could not be removed.", "warn");
+                    return;
+                  }
+                  await context.refresh();
+                  toast(`${source.label} is no longer contributed.`);
+                }),
+      },
+    ],
+    sources,
+  );
+}
+
+/**
+ * How far back this facility contributes.
+ *
+ * The default is everything the files hold, and that is the right default: a
+ * laboratory enrolling with three years of WHONET gives surveillance a
+ * baseline it can never buy later, and the first upload is the only cheap
+ * moment to establish one. But it is the facility's data, so the facility can
+ * name a date instead — because the programme began then, or because it will
+ * not stand behind what was recorded before.
+ *
+ * This governs only what leaves the building. Every isolate in the files stays
+ * visible in the grid, the validation queue and this laboratory's own
+ * analysis.
+ */
+function historyPanel(settings: Settings, context: ViewContext): HTMLElement {
+  const from = textInput(settings.history.from, { type: "date" });
+
+  return card(
+    "History contributed",
+    "How much of your WHONET history this laboratory sends. Your own screens always show everything in your files; this is only what is contributed to surveillance.",
+    el("div", {
+      className: "field",
+      children: [
+        select(
+          [
+            { value: "all", label: "Everything in the files" },
+            { value: "from", label: "Only specimens on or after a date" },
+          ],
+          settings.history.mode,
+          async (mode) => {
+            await api.saveSettings({
+              history: {
+                mode: mode as "all" | "from",
+                from: mode === "from" ? from.value || null : null,
+              },
+            });
+            await context.refresh();
+            toast("Saved.");
+          },
+        ),
+        el("div", {
+          className: "help",
+          text: "Chosen once, when this laboratory enrols. The first upload then carries everything agreed, however many years back it reaches.",
+        }),
+      ],
+    }),
+    settings.history.mode === "from"
+      ? el("div", {
+          className: "field",
+          children: [
+            el("label", { text: "Contribute specimens dated on or after" }),
+            from,
+            button(
+              "Save date",
+              async () => {
+                if (!from.value) {
+                  toast("Choose a date, or switch back to everything in the files.", "warn");
+                  return;
+                }
+                await api.saveSettings({ history: { mode: "from", from: from.value } });
+                await context.refresh();
+                toast("Saved.");
+              },
+              "primary",
+            ),
+          ],
+        })
+      : null,
+  );
+}
+
 function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
   const status = context.status;
   const detection = el("div");
@@ -147,11 +288,13 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
   });
   const standard = textInput(settings.astBreakpointStandard, { placeholder: "e.g. CLSI M100 Ed35" });
 
+  const chosenAlready = settings.whonetDatabasePaths.length > 0;
+
   return card(
     "WHONET data",
-    "Point this at your WHONET database once. It stays pointed there: every time WHONET records a result, this software sees it.",
+    "Point this at your WHONET data once. It stays pointed there: every time WHONET records a result, this software sees it. WHONET usually keeps a data file for each year — add every year this laboratory should contribute, and they are read together as one body of data.",
+    whonetFileTable(status.workspace.sources, context),
     definitionList([
-      ["Current file", settings.whonetDatabasePath ?? "none selected"],
       ["Last read", relativeTime(status.workspace.readAt)],
       ["Isolates loaded", count(status.workspace.recordCount)],
       [
@@ -164,7 +307,7 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
       className: "toolbar",
       children: [
         button(
-          settings.whonetDatabasePath ? "Choose a different file" : "Choose WHONET file",
+          chosenAlready ? "Add another year" : "Choose WHONET file",
           async () => {
             const chosen = await api.chooseWhonetFile();
             if (!chosen) return;
@@ -193,7 +336,10 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
                 )} from table "${chosen.detection.table}".`,
               ),
               definitionList([
-                ["File", chosen.path],
+                [
+                  chosen.paths.length > 1 ? "Files" : "File",
+                  chosen.paths.join("\n"),
+                ],
                 ["Patient identifier column", profile.patientIdentifier ?? "—"],
                 ["Specimen date column", profile.specimenDate ?? "—"],
                 ["Fallback date column", profile.specimenDateFallback ?? "not present"],
@@ -208,14 +354,27 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
                   )
                 : null,
               button(
-                "Use this file",
+                chosen.paths.length > 1
+                  ? `Use these ${chosen.paths.length} files`
+                  : chosenAlready
+                    ? "Add this file"
+                    : "Use this file",
                 async () => {
                   await api.confirmWhonetFile({
                     path: chosen.path,
+                    paths: chosen.paths,
                     profile: chosen.detection!.profile,
+                    // Adding rather than replacing keeps the file already in
+                    // use first, and the corrections attached to its rows.
+                    add: chosenAlready,
                   });
+                  detection.replaceChildren();
                   await context.refresh();
-                  toast("WHONET file confirmed. The uploader now follows it.");
+                  toast(
+                    chosen.paths.length > 1
+                      ? `${chosen.paths.length} WHONET files confirmed. The uploader now reads them together.`
+                      : "WHONET file confirmed. The uploader now follows it.",
+                  );
                 },
                 "primary",
               ),

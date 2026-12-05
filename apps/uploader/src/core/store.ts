@@ -104,7 +104,16 @@ export interface UploaderState {
   connectionSource: ConnectionSource;
   saltFingerprint: string | null;
   profile: ColumnProfile | null;
-  whonetDatabasePath: string | null;
+  /**
+   * Every WHONET data file this laboratory contributes from, read as one body
+   * of data. WHONET's own convention is a file per year, so a laboratory with
+   * history has several; one that keeps everything in one file has a list of
+   * one. The first is the primary: the profile was detected against it, and its
+   * row keys are the ones corrections are attached to.
+   */
+  whonetDatabasePaths: string[];
+  /** How much of those files' history this facility contributes. */
+  history: HistoryWindow;
   whonetConfigVersion: string | null;
   astBreakpointStandard: string | null;
   /** Whether this laboratory reads zone diameters, MICs, or both. Set once
@@ -130,6 +139,38 @@ export interface UploaderState {
    * does not lose its schedule. Read once and folded into `schedule`. */
   uploadSchedule?: "weekly" | "fortnightly" | "monthly" | "custom";
   uploadIntervalDays?: number | null;
+  /* The single file earlier versions pointed at. Folded into
+   * `whonetDatabasePaths` on first read, so an upgrade keeps the file the
+   * laboratory already chose and the corrections already attached to it. */
+  whonetDatabasePath?: string | null;
+}
+
+/**
+ * How far back this facility contributes.
+ *
+ * A laboratory enrolling today may have been recording in WHONET for years,
+ * and the honest default is to contribute all of it: surveillance is more
+ * useful with a baseline than without one, and the first upload is the only
+ * chance to establish one cheaply. But it is the facility's data and the
+ * facility's decision — a laboratory may have agreed to contribute from the
+ * date the programme began, or may know its earlier years were recorded under
+ * a configuration it would not stand behind.
+ *
+ * Nothing here hides data from the laboratory's own screens. The grid, the
+ * validation queue and the local analysis still show every isolate in the
+ * files; this governs only what leaves the building.
+ */
+export interface HistoryWindow {
+  mode: "all" | "from";
+  /** ISO date (YYYY-MM-DD). Used when `mode` is "from". */
+  from: string | null;
+}
+
+export const DEFAULT_HISTORY: HistoryWindow = { mode: "all", from: null };
+
+/** The file the profile was detected against, and the one corrections key on. */
+export function primaryWhonetPath(state: UploaderState): string | null {
+  return state.whonetDatabasePaths[0] ?? null;
 }
 
 const EMPTY_STATE: UploaderState = {
@@ -145,7 +186,8 @@ const EMPTY_STATE: UploaderState = {
   connectionSource: "unset",
   saltFingerprint: null,
   profile: null,
-  whonetDatabasePath: null,
+  whonetDatabasePaths: [],
+  history: DEFAULT_HISTORY,
   whonetConfigVersion: null,
   astBreakpointStandard: null,
   // Most laboratories run disks routinely and MICs for confirmation, so the
@@ -353,12 +395,36 @@ export class LocalStore {
   }
 }
 
+/**
+ * One file becomes a list of one.
+ *
+ * Versions before multi-file support stored a single `whonetDatabasePath`.
+ * Folding it in as the first — and therefore primary — entry keeps its row keys
+ * unchanged, so every correction the laboratory has already made stays attached
+ * to the row it corrected.
+ */
+function migrateWhonetPaths(state: UploaderState): UploaderState {
+  const { whonetDatabasePath: legacy, ...rest } = state;
+  const paths = Array.isArray(state.whonetDatabasePaths) ? [...state.whonetDatabasePaths] : [];
+  if (paths.length === 0 && legacy) paths.push(legacy);
+
+  return {
+    ...rest,
+    whonetDatabasePaths: [...new Set(paths.filter((path) => typeof path === "string" && path))],
+    history:
+      state.history && (state.history.mode === "all" || state.history.mode === "from")
+        ? state.history
+        : DEFAULT_HISTORY,
+  };
+}
+
 function saltFingerprintOf(salt: Buffer): string {
   return createHash("sha256").update(salt).digest("hex").slice(0, 16);
 }
 
 /** Fold settings written by an earlier version into their current shape. */
 function migrate(state: UploaderState): UploaderState {
+  state = migrateWhonetPaths(state);
   if (!state.uploadSchedule) return state;
 
   const legacyIntervalHours =
@@ -427,8 +493,11 @@ export function setupComplete(state: UploaderState): boolean {
   return Boolean(
     state.facilityCode &&
       state.apiUrl &&
-      state.whonetDatabasePath &&
       state.profile &&
-      existsSync(state.whonetDatabasePath),
+      // At least one of the chosen files is still where it was. A laboratory
+      // whose 2025 file has been archived off the workstation is not unset up;
+      // it is a laboratory with one fewer year to read, and the file list says
+      // which one.
+      state.whonetDatabasePaths.some((path) => existsSync(path)),
   );
 }

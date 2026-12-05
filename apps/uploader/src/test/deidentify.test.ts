@@ -255,3 +255,51 @@ test("a salt fingerprint detects a replaced salt file", () => {
   assert.ok(saltMatchesFingerprint(salt, saltFingerprint(salt)));
   assert.equal(saltMatchesFingerprint(randomBytes(32), saltFingerprint(salt)), false);
 });
+
+/* --- The history a facility agreed to contribute -------------------------- */
+
+test("a facility's history window holds back the years it did not agree to", () => {
+  const old2024 = source({
+    patientIdentifier: "HOSP-2024",
+    specimenNumber: "LAB-2024",
+    specimenDate: new Date(Date.UTC(2024, 10, 2)),
+  });
+  const first2025 = source({
+    patientIdentifier: "HOSP-2025",
+    specimenNumber: "LAB-2025",
+    specimenDate: new Date(Date.UTC(2025, 0, 1)),
+  });
+
+  const batch = buildBatch("TEST-001", [old2024, first2025, source()], {
+    ...options,
+    earliestSpecimenDate: new Date(Date.UTC(2025, 0, 1)),
+  });
+
+  // The boundary date itself is contributed: "from 1 January 2025" includes
+  // the first of January.
+  assert.equal(batch.summary.isolateCount, 2);
+  assert.equal(batch.summary.skippedBeforeHistoryStart, 1);
+  assert.equal(batch.summary.coverageStart, "2025-01-01");
+});
+
+test("with no history window every year in the files is contributed", () => {
+  const batch = buildBatch(
+    "TEST-001",
+    [source({ patientIdentifier: "A", specimenDate: new Date(Date.UTC(2025, 0, 2)) }), source()],
+    options,
+  );
+
+  assert.equal(batch.summary.isolateCount, 2);
+  assert.equal(batch.summary.skippedBeforeHistoryStart, 0);
+});
+
+test("a window that excludes everything says so, rather than reporting nothing new", () => {
+  assert.throws(
+    () =>
+      buildBatch("TEST-001", [source()], {
+        ...options,
+        earliestSpecimenDate: new Date(Date.UTC(2027, 0, 1)),
+      }),
+    /dated before the start of the history/,
+  );
+});
