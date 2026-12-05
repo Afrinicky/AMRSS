@@ -1,0 +1,226 @@
+# Connecting your first real laboratory
+
+`docs/DEPLOYMENT.md` is how the three services get created. This is the shorter
+path for a deployment where they already exist: confirm the wiring, enrol the
+laboratory, install the uploader, then turn the deployment from a demonstration
+into a production one.
+
+Work through it in order. Step 5 is deliberately last, because it cannot be
+undone from the console once real data is in.
+
+---
+
+## The shape of it, in one picture
+
+Nothing "connects the server to the app" by hand. Both halves follow the
+GitHub repository, and each watches a different part of it:
+
+```
+                        github.com/Afrinicky/AMRSS
+                                   │
+            ┌──────────────────────┴───────────────────────┐
+            │                                              │
+   Render watches the repo                       Vercel watches the repo
+   builds infra/docker/api.Dockerfile            builds apps/web
+   reads  infra/render/render.yaml               root directory: apps/web
+            │                                              │
+            ▼                                              ▼
+   https://YOUR-API.onrender.com  ◀── AMRSS_API_URL ──  https://YOUR-SITE.vercel.app
+            │                             (server-side only)             │
+            ▼                                                            ▼
+         Neon Postgres                                             the browser
+            ▲
+            │  one gzipped batch, up to 64 MB
+   the laboratory's uploader (Windows)
+```
+
+Three facts worth holding on to:
+
+- **A push to the development branch deploys nothing.** Both services build
+  from the branch you point them at. Merging to that branch is the deploy.
+- **The browser never talks to the API.** The dashboard calls it from Vercel's
+  own servers, so `AMRSS_API_URL` has no `NEXT_PUBLIC_` prefix and the API
+  address never reaches a browser.
+- **The uploader does not talk to Vercel at all.** It submits straight to
+  Render, which is why the API is a container there and not a Vercel function:
+  a 64 MB batch is far past what a serverless function will accept.
+
+---
+
+## 1. Confirm the three services are wired
+
+Four checks. Each tells you something different, and the order matters —
+a failure at one explains every failure below it.
+
+**Is the API alive, and can it reach the database?**
+
+```bash
+curl https://YOUR-API.onrender.com/health/ready
+```
+
+`{"status":"ready", ...}` means it reached Neon. `/health` answering `ok` only
+means the process started; it is the heartbeat's endpoint, not yours. If this
+hangs for about a minute and then answers, the service was asleep and that is
+normal on the free tier.
+
+**Is the dashboard pointed at that exact API?**
+
+Vercel → your project → Settings → Environment Variables. `AMRSS_API_URL` must
+be set for **Production** and **Preview**, with no trailing slash, and the
+hostname must match what you just curled. Render appends a suffix when a
+service name is taken, so `amrss-api` can really be `amrss-api-yklb` — a stale
+hostname here is the single commonest cause of a dashboard that loads but shows
+nothing.
+
+**Is Vercel building the dashboard and not the API?**
+
+Settings → Build and Deployment → Root Directory must read `apps/web`. Left at
+the repository root, Vercel finds the API's Python and tries to build that
+instead.
+
+**Is Render following the branch you are merging to?**
+
+Render → your service → Settings → Build & Deploy → Branch. Whatever it says is
+what deploys. Same question on Vercel: Settings → Git → Production Branch.
+
+Then confirm the round trip for real: open the dashboard, sign in, and check
+that a page with figures on it renders. That exercises browser → Vercel →
+Render → Neon in one go, which no amount of checking settings does.
+
+---
+
+## 2. Register the laboratory
+
+In the dashboard, as an account that may enrol facilities:
+
+1. **Administration → Facility enrollment**.
+2. Add the laboratory's **district** if it is not already there.
+3. **Register a laboratory** — its name, its district, and its coordinates if
+   you have them (they put it on the map).
+4. Note the **facility code** the platform issues. The uploader declares it with
+   every batch and the platform refuses a batch declaring a different one.
+5. **Issue an enrollment code** for that facility. It is single-use and expires.
+   It is how the laboratory's machine learns its own address and code without
+   anybody typing either.
+
+Give the laboratory the enrollment code by a channel you trust. It is a
+credential for the duration of its life.
+
+---
+
+## 3. Build and install the uploader
+
+The laboratory runs Windows; you probably do not. Build the installer on a
+GitHub-hosted Windows runner:
+
+- **Actions → Uploader installers → Run workflow.** Leave the release tag empty
+  for a build you download from the run, or fill in `uploader-v0.5.0` to
+  publish a GitHub Release — a durable link you can send a facility, rather
+  than a run artifact that expires and needs a GitHub account to fetch.
+
+The tag must match the version in `apps/uploader/package.json`, which is
+`0.5.0`.
+
+Before that build, set the repository variables the installer bakes in, so the
+laboratory is never asked for a server address (Settings → Secrets and
+variables → Actions → **Variables**):
+
+| Variable | Value |
+|---|---|
+| `AMRSS_API_URL` | `https://YOUR-API.onrender.com` |
+| `AMRSS_WEB_URL` | `https://YOUR-SITE.vercel.app` |
+| `AMRSS_SUPPORT_CONTACT` | who the software names when it cannot reach the service |
+
+`AMRSS_API_URL` is the same variable the heartbeat workflow reads to keep the
+free instance awake, so setting it does two jobs.
+
+**The installer is unsigned** until a code-signing certificate is bought.
+Windows will warn. Tell the facility's IT that, honestly, rather than coaching
+anyone to click through a security warning.
+
+---
+
+## 4. The laboratory's own setup, once
+
+On the laboratory workstation, in the uploader:
+
+1. **Redeem the enrollment code.** The machine learns its facility code and the
+   programme's addresses from it.
+2. **WHONET data — choose every year.** WHONET's own convention is a data file
+   per year, and the uploader reads several as one body of data. A laboratory
+   recording since 2025 selects its 2025 and 2026 files together. One that keeps
+   everything in one file chooses the one.
+3. **Confirm the column mapping** the uploader reports. Read it against the
+   laboratory's actual export rather than nodding it through. A column left
+   unmapped stops the upload and says so; a column mapped *wrongly* reads
+   plausibly and is wrong, and that is the highest-risk assumption in the whole
+   system.
+4. **History contributed** — leave it at everything in the files unless the
+   facility has agreed otherwise. This is what makes the backfill automatic:
+   the first upload carries every validated isolate in every file it was given,
+   2025 included, because the platform has accepted nothing from this facility
+   yet. Later uploads carry only what is new.
+5. **Work the validation queue down**, then prepare a batch. The review screen
+   states exactly what is in it before anything is sent.
+
+Then brief the facility on **salt custody**. The linkage key that lets repeat
+isolates from one patient be recognised is derived from a salt file that never
+leaves that computer. A facility that loses it cannot regenerate its historical
+keys and deduplication quietly degrades. The irreversibility is the point; the
+backup routine is an operational commitment.
+
+Expect the first upload to be the large one. A few years of one laboratory is
+well inside the 64 MB limit.
+
+---
+
+## 5. Turn the deployment production
+
+Only once a real laboratory's data is about to arrive, and **create your own
+administrator account first** — the platform refuses to leave itself with no
+one able to manage accounts, and that refusal is the safeguard working.
+
+1. Sign in as a seeded administrator, **Administration → Accounts**, create
+   your own system administrator, sign out, sign in as that account.
+2. Deactivate the seeded demonstration accounts.
+3. Drop the demonstration block's facilities, if you no longer want the
+   synthetic isolates.
+4. Render → Environment: set `AMRSS_ENVIRONMENT` to `production` and
+   `AMRSS_BOOTSTRAP` to `none`. Save, which redeploys.
+5. Re-check `/health/ready`, then sign in with your own account.
+
+`production` refuses synthetic data and known-password accounts, so the switch
+and the retiring of the demonstration data are the same act and cannot be
+half-done. That is deliberate, and it is why this step is last.
+
+Then the things that are not the software's to do for you:
+
+- [ ] **Load the breakpoint table.** Until a CLSI table is loaded, zone
+      diameters and MICs are stored but never interpreted, and the antibiogram
+      looks far emptier than the data behind it. `docs/DEPLOYMENT.md` §7.
+- [ ] **Neon**: enable point-in-time restore, and test a restore. A backup
+      nobody has restored is a belief, not a backup.
+- [ ] **Render**: a paid instance if a cold start is not acceptable once real
+      users depend on it.
+- [ ] Review the provisional methodology values (`docs/STANDARDS.md`). Every
+      figure computed under one says "provisional" until they are approved.
+
+Known gaps are listed plainly at the end of `docs/DEPLOYMENT.md`. The two that
+matter most on day one: there is **no MFA**, and there is **no self-service
+password recovery** — a forgotten password is reset by an administrator who can
+confirm who is asking, which needs an administrator to be reachable.
+
+---
+
+## When something is wrong
+
+| What you see | Where to look first |
+|---|---|
+| Dashboard loads, every page says it could not be loaded | `AMRSS_API_URL` on Vercel, against the real Render hostname |
+| Dashboard is slow on the first visit, then fine | The free instance was asleep. §2.1 of `docs/DEPLOYMENT.md` |
+| Vercel build fails mentioning FastAPI | Root Directory is not `apps/web` |
+| Render deploy fails on `invalid channel_binding` | A second `?` was appended to the Neon URL. §1 of `docs/DEPLOYMENT.md` |
+| Upload refused: facility code | The code in the uploader is not the code the platform issued |
+| Upload refused: uploader version | `AMRSS_MINIMUM_UPLOADER_VERSION` is above the installed build |
+| Antibiogram nearly empty, data present | No breakpoint table loaded |
+| A laboratory's older years are missing | Only one WHONET file was chosen, or the history window names a later date. Both are on the uploader's **Settings → WHONET data** |

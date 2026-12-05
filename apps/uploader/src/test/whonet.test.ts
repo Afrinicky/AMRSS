@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 import {
   detectProfile,
   matchAntibioticColumns,
+  readDatasets,
   readIsolates,
   summariseResultEncoding,
 } from "../core/whonet";
@@ -353,4 +354,131 @@ test("non-agent columns are never mistaken for agents", () => {
   );
 
   assert.deepEqual(matched, []);
+});
+
+/* --- Several files, one laboratory ---------------------------------------
+ *
+ * WHONET's own convention is a data file per year, so a laboratory enrolling
+ * with history hands the uploader a row of files rather than one database.
+ * These cover the three things that can go wrong when they are read together:
+ * a year going missing, two years' rows colliding, and one bad file taking
+ * the rest down with it.
+ */
+
+const YEAR_2025 = [
+  {
+    PATIENT_ID: "H-900",
+    SPEC_NUM: "L-900",
+    SPEC_DATE: "2025-02-10",
+    SPEC_TYPE: "ur",
+    ORGANISM: "eco",
+    AMP_ND10: "R",
+  },
+  {
+    PATIENT_ID: "H-901",
+    SPEC_NUM: "L-901",
+    SPEC_DATE: "2025-11-30",
+    SPEC_TYPE: "bl",
+    ORGANISM: "sau",
+    CIP_ND5: "S",
+  },
+];
+
+const YEAR_2026 = [
+  {
+    PATIENT_ID: "H-902",
+    SPEC_NUM: "L-902",
+    SPEC_DATE: "2026-01-06",
+    SPEC_TYPE: "ur",
+    ORGANISM: "eco",
+    MEM_NM: "S",
+  },
+];
+
+test("a laboratory's years are read as one body of data", () => {
+  const first = makeWhonetFile("W26.sqlite", YEAR_2026);
+  const second = makeWhonetFile("W25.sqlite", YEAR_2025);
+  const profile = detectProfile(first).profile!;
+
+  const dataset = readDatasets([first, second], profile);
+
+  assert.equal(dataset.records.length, 3);
+  assert.deepEqual(
+    dataset.sources.map((source) => [source.label, source.recordCount]),
+    [
+      ["W26.sqlite", 1],
+      ["W25.sqlite", 2],
+    ],
+  );
+  // Each file reports the span it actually covers, so a laboratory can see at
+  // a glance that the file it labelled 2025 holds 2025.
+  assert.deepEqual(
+    dataset.sources.map((source) => [source.earliest, source.latest]),
+    [
+      ["2026-01-06", "2026-01-06"],
+      ["2025-02-10", "2025-11-30"],
+    ],
+  );
+});
+
+test("rows from different years never collide, and the first file keeps its keys", () => {
+  // Both files number their rows from one. Without namespacing, a correction
+  // made to row 1 of 2025 would also land on row 1 of 2026.
+  const first = makeWhonetFile("primary.sqlite", YEAR_2026);
+  const second = makeWhonetFile("older.sqlite", YEAR_2025);
+  const profile = detectProfile(first).profile!;
+
+  const alone = readDatasets([first], profile);
+  const together = readDatasets([first, second], profile);
+
+  const keys = together.records.map((record) => record.key);
+  assert.equal(new Set(keys).size, keys.length, "every row key is distinct");
+
+  // The primary's keys are untouched by the arrival of another file, which is
+  // what lets a laboratory add its older years without detaching a single
+  // correction it has already made.
+  assert.deepEqual(
+    keys.slice(0, alone.records.length),
+    alone.records.map((record) => record.key),
+  );
+  for (const key of keys.slice(alone.records.length)) {
+    assert.ok(key.startsWith("older.sqlite#"), `${key} is namespaced to its file`);
+  }
+});
+
+test("a file that will not open is reported, and the rest are still read", () => {
+  const good = makeWhonetFile("good.sqlite", YEAR_2026);
+  const profile = detectProfile(good).profile!;
+  const missing = join(workspace, "archived-offline.sqlite");
+
+  const dataset = readDatasets([good, missing], profile);
+
+  assert.equal(dataset.records.length, 1, "the readable year still contributes");
+  const failed = dataset.sources.find((source) => source.label === "archived-offline.sqlite");
+  assert.ok(failed?.problem, "the unreadable file says why it contributed nothing");
+  assert.equal(failed?.recordCount, 0);
+});
+
+test("reading no readable file at all is an error that names each one", () => {
+  const good = makeWhonetFile("real.sqlite", YEAR_2026);
+  const profile = detectProfile(good).profile!;
+
+  assert.throws(
+    () => readDatasets([join(workspace, "gone-a.sqlite"), join(workspace, "gone-b.sqlite")], profile),
+    /gone-a\.sqlite.*gone-b\.sqlite/s,
+  );
+});
+
+test("one file behaves exactly as it did before multi-file support", () => {
+  const only = makeWhonetFile("single.sqlite", [...YEAR_2025, ...YEAR_2026]);
+  const profile = detectProfile(only).profile!;
+
+  const dataset = readDatasets([only], profile);
+
+  assert.equal(dataset.records.length, 3);
+  assert.equal(dataset.sources.length, 1);
+  assert.equal(dataset.path, only);
+  for (const record of dataset.records) {
+    assert.ok(!record.key.includes("#"), "a single file's keys are never namespaced");
+  }
 });

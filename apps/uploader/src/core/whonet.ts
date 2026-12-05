@@ -20,6 +20,7 @@
  */
 
 import { statSync } from "node:fs";
+import { basename } from "node:path";
 
 import Database from "better-sqlite3";
 
@@ -355,8 +356,35 @@ export interface WhonetRecord {
   raw: Record<string, string | null>;
 }
 
+/**
+ * One file that contributed to a reading.
+ *
+ * WHONET's own convention is a data file per year, so most laboratories hold
+ * their history as a row of files rather than one growing database. The
+ * uploader reads them together, and this is what it can say about each: enough
+ * for a laboratory to recognise its own years, and to see at once when one of
+ * them failed to open rather than quietly contributing nothing.
+ */
+export interface WhonetSource {
+  path: string;
+  /** The file name alone, which is what a laboratory calls the year. */
+  label: string;
+  table: string | null;
+  recordCount: number;
+  excludedCount: number;
+  fileModifiedMs: number | null;
+  fileSizeBytes: number | null;
+  /** Earliest and latest specimen date in this file, as ISO dates. */
+  earliest: string | null;
+  latest: string | null;
+  /** Why this file contributed nothing, where it did not. */
+  problem: string | null;
+}
+
 export interface WhonetDataset {
   path: string;
+  /** Every file read, in the order given, whether or not it opened. */
+  sources: WhonetSource[];
   table: string;
   columns: string[];
   agentColumns: AgentColumn[];
@@ -456,6 +484,19 @@ export function readDataset(
 
     return {
       path: databasePath,
+      sources: [
+        {
+          path: databasePath,
+          label: fileLabel(databasePath),
+          table: profile.table,
+          recordCount: records.length,
+          excludedCount: excluded.length,
+          fileModifiedMs: stats.mtimeMs,
+          fileSizeBytes: stats.size,
+          ...specimenDateRange(records),
+          problem: null,
+        },
+      ],
       table: profile.table,
       columns,
       agentColumns,
@@ -473,6 +514,153 @@ export function readDataset(
 
 function quote(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
+}
+
+function fileLabel(path: string): string {
+  return basename(path);
+}
+
+function specimenDateRange(records: WhonetRecord[]): { earliest: string | null; latest: string | null } {
+  let earliest: Date | null = null;
+  let latest: Date | null = null;
+  for (const record of records) {
+    const date = record.specimenDate;
+    if (!date) continue;
+    if (!earliest || date < earliest) earliest = date;
+    if (!latest || date > latest) latest = date;
+  }
+  return {
+    earliest: earliest ? earliest.toISOString().slice(0, 10) : null,
+    latest: latest ? latest.toISOString().slice(0, 10) : null,
+  };
+}
+
+/**
+ * Read a laboratory's WHONET data from however many files it keeps it in.
+ *
+ * WHONET's own habit is a data file per year — W25, W26 — so a laboratory that
+ * has been recording since 2025 holds its history as a row of files, not as one
+ * database that grew. Reading only the current year would have contributed only
+ * the current year, and the laboratory would have had no way to tell: the
+ * uploader would have looked like it was working.
+ *
+ * The files are read into one dataset, so everything downstream — the grid, the
+ * validation queue, the local analysis, the batch — sees a single body of data
+ * with no idea it came from several places. A laboratory that keeps one file
+ * for every year passes a list of one and nothing about its behaviour changes.
+ *
+ * Three things are worth knowing about how they are joined:
+ *
+ * **A file that will not open does not stop the rest.** A year locked by WHONET,
+ * moved, or corrupted is recorded against that source with its reason and the
+ * other years are still read. The alternative — refusing everything because one
+ * file of four is busy — is the behaviour that makes people stop using software
+ * on a laboratory workstation.
+ *
+ * **Row keys are made unique across files.** Each year's file numbers its rows
+ * from one, so without this a correction made to row 412 of 2025 would also
+ * land on row 412 of 2026. The first file in the list keeps its keys unchanged,
+ * which is what lets a laboratory that already had one file add its older years
+ * without detaching a single correction it has already made.
+ *
+ * **Duplicates across files are not the uploader's problem to solve.** The same
+ * isolate present in two files is sent once, because identity on the platform is
+ * computed from the isolate's own content — patient linkage key, specimen
+ * number, date and organism — and never from which file or row it was read
+ * from. An overlapping export is therefore harmless.
+ */
+export function readDatasets(
+  paths: readonly string[],
+  profile: ColumnProfile,
+  options: ReadOptions = {},
+): WhonetDataset {
+  if (paths.length === 0) {
+    throw new Error("No WHONET file has been selected.");
+  }
+  const [only] = paths;
+  if (paths.length === 1 && only) {
+    return readDataset(only, profile, options);
+  }
+
+  const sources: WhonetSource[] = [];
+  const records: WhonetRecord[] = [];
+  const excluded: WhonetDataset["excluded"] = [];
+  const columns = new Set<string>();
+  const agentColumns = new Map<string, AgentColumn>();
+  const specimenCodeMap: Record<string, string> = {};
+  let primary: WhonetDataset | null = null;
+  let fileModifiedMs = 0;
+  let fileSizeBytes = 0;
+
+  for (const path of paths) {
+    let read: WhonetDataset;
+    try {
+      read = readDataset(path, profile, options);
+    } catch (error) {
+      sources.push({
+        path,
+        label: fileLabel(path),
+        table: null,
+        recordCount: 0,
+        excludedCount: 0,
+        fileModifiedMs: null,
+        fileSizeBytes: null,
+        earliest: null,
+        latest: null,
+        problem: (error as Error).message,
+      });
+      continue;
+    }
+
+    // The first file that opens is the primary, and its keys are left exactly
+    // as they were. Everything after it is namespaced by file name rather than
+    // by full path, so moving the folder does not detach a correction.
+    const first = primary === null;
+    if (first) primary = read;
+    const prefix = first ? "" : `${fileLabel(path)}#`;
+
+    for (const record of read.records) {
+      records.push(first ? record : { ...record, key: prefix + record.key });
+    }
+    for (const entry of read.excluded) {
+      excluded.push(first ? entry : { ...entry, key: prefix + entry.key });
+    }
+    for (const column of read.columns) columns.add(column);
+    for (const agent of read.agentColumns) {
+      if (!agentColumns.has(agent.column)) agentColumns.set(agent.column, agent);
+    }
+    // An earlier file's mapping wins: the oldest spelling of a specimen code is
+    // the one the laboratory has been using longest.
+    for (const [code, type] of Object.entries(read.specimenCodeMap)) {
+      if (!(code in specimenCodeMap)) specimenCodeMap[code] = type;
+    }
+
+    fileModifiedMs = Math.max(fileModifiedMs, read.fileModifiedMs);
+    fileSizeBytes += read.fileSizeBytes;
+    const described = read.sources[0];
+    if (described) sources.push(described);
+  }
+
+  if (!primary) {
+    const reasons = sources
+      .map((source) => `${source.label}: ${source.problem ?? "unreadable"}`)
+      .join("; ");
+    throw new Error(`None of the selected WHONET files could be read — ${reasons}`);
+  }
+
+  return {
+    path: primary.path,
+    sources,
+    table: primary.table,
+    columns: [...columns],
+    agentColumns: [...agentColumns.values()],
+    records,
+    readAt: new Date().toISOString(),
+    fileModifiedMs,
+    fileSizeBytes,
+    excluded,
+    specimenCodeMap,
+  };
 }
 
 function toRecord(

@@ -41,8 +41,10 @@ contextBridge.exposeInMainWorld("amrss", {
   openWebConsole: () => ipcRenderer.invoke("auth:openWebConsole"),
 
   chooseWhonetFile: () => ipcRenderer.invoke("setup:chooseWhonetFile"),
-  confirmWhonetFile: (input: { path: string; profile: unknown }) =>
+  confirmWhonetFile: (input: { path: string; paths?: string[]; profile: unknown; add?: boolean }) =>
     ipcRenderer.invoke("setup:confirmWhonetFile", input),
+  removeWhonetFile: (input: { path: string }) =>
+    ipcRenderer.invoke("setup:removeWhonetFile", input),
 
   reload: () => ipcRenderer.invoke("data:reload"),
   grid: (request: unknown) => ipcRenderer.invoke("data:grid", request),

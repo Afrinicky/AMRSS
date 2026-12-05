@@ -81,10 +81,25 @@ export interface CoverageReport {
   uncovered: Array<{ combination: string; measurements: number }>;
 }
 
+/** One WHONET file, and what it contributed to the last read. */
+export interface WhonetSource {
+  path: string;
+  label: string;
+  table: string | null;
+  recordCount: number;
+  excludedCount: number;
+  fileModifiedMs: number | null;
+  fileSizeBytes: number | null;
+  earliest: string | null;
+  latest: string | null;
+  problem: string | null;
+}
+
 export interface WorkspaceSnapshot {
   loaded: boolean;
   problem: string | null;
   path: string | null;
+  sources: WhonetSource[];
   readAt: string | null;
   fileModifiedMs: number | null;
   recordCount: number;
@@ -170,7 +185,8 @@ export interface Settings {
   facilityName: string | null;
   apiUrl: string;
   webUrl: string;
-  whonetDatabasePath: string | null;
+  whonetDatabasePaths: string[];
+  history: { mode: "all" | "from"; from: string | null };
   whonetConfigVersion: string | null;
   astBreakpointStandard: string | null;
   /** Whether this laboratory reads zones, MICs, or both. */
@@ -643,10 +659,23 @@ export interface Bridge {
 
   chooseWhonetFile(): Promise<{
     path: string;
+    /** Every file chosen, in the order the dialog returned them. */
+    paths: string[];
     detection: DetectionResult | null;
     error?: string;
   } | null>;
-  confirmWhonetFile(input: { path: string; profile: unknown }): Promise<Status>;
+  confirmWhonetFile(input: {
+    path: string;
+    paths?: string[];
+    profile: unknown;
+    /** Keep the files already chosen and add these to them. */
+    add?: boolean;
+  }): Promise<Status>;
+  removeWhonetFile(input: { path: string }): Promise<{
+    ok: boolean;
+    message?: string;
+    status: Status;
+  }>;
 
   reload(): Promise<Status>;
   grid(request: Record<string, unknown>): Promise<GridResponse>;
@@ -721,6 +750,7 @@ export interface Bridge {
     summary?: {
       isolateCount: number;
       skippedAsAlreadySent: number;
+      skippedBeforeHistoryStart: number;
       coverageStart: string;
       coverageEnd: string;
       organismCount: number;

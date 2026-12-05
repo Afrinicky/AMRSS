@@ -19,7 +19,7 @@ import {
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.4.1";
+export const UPLOADER_VERSION = "0.5.0";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -36,6 +36,11 @@ export interface BuildOptions extends DeidentificationOptions {
   /** Records already accepted by the cloud, so incremental sync sends only what
    * is new. Held locally; the server checks independently. */
   alreadySent?: ReadonlySet<string>;
+  /** The facility's history window: isolates dated before this are not
+   * contributed. Omitted means everything in the files, which is the default
+   * and the usual answer — a laboratory's first upload is the cheapest
+   * baseline surveillance will ever get. */
+  earliestSpecimenDate?: Date;
 }
 
 export interface BuiltBatch {
@@ -43,6 +48,8 @@ export interface BuiltBatch {
   summary: {
     isolateCount: number;
     skippedAsAlreadySent: number;
+    /** Held back by the facility's own history window, not by validation. */
+    skippedBeforeHistoryStart: number;
     coverageStart: string;
     coverageEnd: string;
     organismCount: number;
@@ -63,8 +70,20 @@ export function buildBatch(
 ): BuiltBatch {
   const isolates: DeidentifiedIsolate[] = [];
   let skipped = 0;
+  let beforeHistoryStart = 0;
+
+  // The history floor is applied before de-identification rather than after:
+  // an isolate the facility has not agreed to contribute should not have a
+  // linkage key computed for it at all.
+  const floor = options.earliestSpecimenDate
+    ? toIsoDate(options.earliestSpecimenDate)
+    : null;
 
   for (const source of sources) {
+    if (floor && toIsoDate(source.specimenDate) < floor) {
+      beforeHistoryStart += 1;
+      continue;
+    }
     const record = deidentify(source, options);
     if (options.alreadySent?.has(record.source_record_hash)) {
       skipped += 1;
@@ -75,8 +94,12 @@ export function buildBatch(
 
   if (isolates.length === 0) {
     throw new Error(
-      "Nothing new to send: every isolate in the selected period has already been " +
-        "accepted. This is normal if no new results have been entered since the last upload.",
+      beforeHistoryStart > 0 && skipped === 0
+        ? `Nothing to send: all ${beforeHistoryStart.toLocaleString()} isolates are dated before ` +
+          "the start of the history this facility contributes. Change that date under Settings " +
+          "if earlier years should be included."
+        : "Nothing new to send: every isolate in the selected period has already been " +
+          "accepted. This is normal if no new results have been entered since the last upload.",
     );
   }
 
@@ -114,6 +137,7 @@ export function buildBatch(
     summary: {
       isolateCount: isolates.length,
       skippedAsAlreadySent: skipped,
+      skippedBeforeHistoryStart: beforeHistoryStart,
       coverageStart: document.coverage_start,
       coverageEnd: document.coverage_end,
       organismCount: new Set(isolates.map((isolate) => isolate.organism_code)).size,

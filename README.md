@@ -16,7 +16,9 @@ The repository holds two deployable services and one desktop client:
 
 ## Getting the platform live
 
-Read **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**. In short:
+Read **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** to create the services, and
+**[docs/GOING-LIVE.md](docs/GOING-LIVE.md)** to take a deployment that already
+has them from demonstration to a first real laboratory. In short:
 
 ```bash
 cp infra/docker/.env.example infra/docker/.env      # then fill it in

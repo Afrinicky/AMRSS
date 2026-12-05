@@ -102,7 +102,11 @@ export function EmpiricGuidance({
         </p>
       ) : null}
 
-      <div className="flex justify-end">
+      {/* `min-w-0` and nothing else: the download button right-aligns itself
+          inside, and a flex row that right-aligned the whole block pushed the
+          figure's left edge — its agent and organism names — off a phone
+          screen entirely. */}
+      <div className="min-w-0">
         <FigureDownload
           title={`Empiric guidance — ${siteLabel}`}
           period={period}

@@ -41,11 +41,35 @@ Two things a facility administrator sets once, in Settings:
 
 - **Facility** — the code the regional administrator issued at enrolment. A
   batch declaring a different one is refused by the platform.
-- **WHONET data** — the WHONET `.sqlite` file. The uploader inspects it, reports
-  the columns it found, and asks for confirmation.
+- **WHONET data** — the WHONET `.sqlite` file, or several of them. The uploader
+  inspects the first, reports the columns it found, and asks for confirmation.
+  WHONET's own convention is a data file per year, so a laboratory enrolling
+  with history selects every year it contributes — in one pass, or by adding
+  them afterwards. They are read together as one body of data; a laboratory
+  that keeps everything in one file chooses one and nothing else differs.
+- **History contributed** — everything in those files, which is the default, or
+  only specimens on or after a date the facility names. This governs what
+  leaves the building and nothing else: the grid, the validation queue and this
+  laboratory's own analysis always show every isolate in the files.
 
-After that the file never moves, so the uploader follows it: every result
+After that the files never move, so the uploader follows them: every result
 entered in WHONET appears here, and uploading is one button.
+
+**The first upload carries the history.** A laboratory enrolling today with
+three years in WHONET contributes all three on its first send, because the
+uploader reads the whole of every file it has been given and the platform has
+accepted nothing from it yet. Nothing has to be asked for, and nothing has to
+be done year by year. Later uploads carry only what is new: identity is
+computed from each isolate's own content — linkage key, specimen number, date
+and organism — never from which file or row it came from, so re-reading a file,
+overlapping exports and a year that appears in two files are all harmless.
+
+Two details worth knowing when several files are in use. The **first** file is
+the primary: the column mapping was detected against it, and it is the one
+corrections are attached to, so it cannot be removed without choosing the files
+again. And a file that will not open — archived off the workstation, locked,
+moved — is named in the file list with the reason, and the other years are
+still read. A year that contributes nothing is never silent.
 
 ## What IT does, once per computer
 

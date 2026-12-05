@@ -144,6 +144,16 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
         definitionList([
           ["Isolates to send", count(summary.isolateCount)],
           ["Already accepted, skipped", count(summary.skippedAsAlreadySent)],
+          // Only shown when it held something back. A line reading "0" on every
+          // upload trains people to stop reading the list.
+          ...(summary.skippedBeforeHistoryStart > 0
+            ? ([
+                [
+                  "Before your history start, not sent",
+                  count(summary.skippedBeforeHistoryStart),
+                ],
+              ] as Array<[string, string]>)
+            : []),
           ["Coverage period", `${summary.coverageStart} – ${summary.coverageEnd}`],
           ["Distinct organisms", count(summary.organismCount)],
           ["Susceptibility results", count(summary.resultCount)],

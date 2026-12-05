@@ -896,6 +896,21 @@ const EMPIRIC_WIDTH = LABEL_WIDTH + EMPIRIC_PLOT_WIDTH + EMPIRIC_RIGHT_GUTTER;
 // click away in the tables the download and the panels below already carry.
 const EMPIRIC_MAX_ROWS = 10;
 
+// --- the same figure, laid out for a phone ---------------------------------
+//
+// The wide layout puts each name in a 200px gutter to the left of its bar.
+// That costs more than half the width of a phone before a single bar is
+// drawn, so below `sm` the name moves above its bar and the bar takes the
+// full width. Nothing is dropped and nothing is scaled down to fit: the same
+// ten agents and ten organisms, at the same type size, in a column that ends
+// where the screen does.
+const NARROW_WIDTH = 360;
+const NARROW_BAR_HEIGHT = 9;
+/** Label baseline, bar, and the gap before the next name. */
+const NARROW_ROW = 16 + NARROW_BAR_HEIGHT + 11;
+const NARROW_HEADER_HEIGHT = 26;
+const NARROW_SECTION_GAP = 22;
+
 /** Coverage is honest against a full 100%: an agent that covers 54% of a site
  *  is drawn just past half, not stretched to fill the plot, because "how close
  *  to covering everything" is the judgement a prescriber is making. */
@@ -941,7 +956,7 @@ export function EmpiricFigure({
 
   return (
     <figure className="rounded-[--radius-card] border border-line bg-surface p-4">
-      <div className="overflow-x-auto">
+      <div className="hidden overflow-x-auto sm:block">
         <svg
           viewBox={`0 0 ${EMPIRIC_WIDTH} ${height}`}
           width="100%"
@@ -1077,11 +1092,178 @@ export function EmpiricFigure({
         </svg>
       </div>
 
+      <NarrowEmpiricPlot
+        agents={agents}
+        organisms={organisms}
+        prevalenceMax={prevalenceMax}
+        siteLabel={siteLabel}
+        totalIsolates={totalIsolates}
+      />
+
       <p className="mt-3 text-xs text-ink-muted">
         Coverage is estimated for each agent as its susceptibility within each organism, weighted by
         how often that organism is isolated here (WISCA), against a full 100%. Prevalence bars are
         scaled to the commonest organism; each label states the true share.
       </p>
     </figure>
+  );
+}
+
+/**
+ * The phone layout: name above bar, bar across the full width.
+ *
+ * A second drawing rather than a scaled-down first one. Shrinking the wide
+ * figure to 390px would take its 11.5px labels down to about 8px, and a
+ * surveillance figure whose agent names cannot be read is not a figure. This
+ * is hidden from `sm` up, where the wide layout fits and reads better, and the
+ * wide one stays first in the document so a download always produces it.
+ */
+function NarrowEmpiricPlot({
+  agents,
+  organisms,
+  prevalenceMax,
+  siteLabel,
+  totalIsolates,
+}: {
+  agents: AgentCoverage[];
+  organisms: OrganismPrevalence[];
+  prevalenceMax: number;
+  siteLabel: string;
+  totalIsolates: number;
+}) {
+  const coverageBlock = NARROW_HEADER_HEIGHT + agents.length * NARROW_ROW;
+  const prevalenceBlock = NARROW_HEADER_HEIGHT + organisms.length * NARROW_ROW;
+  const prevalenceTop = coverageBlock + NARROW_SECTION_GAP;
+  const height = prevalenceTop + prevalenceBlock;
+
+  return (
+    <svg
+      className="block w-full sm:hidden"
+      viewBox={`0 0 ${NARROW_WIDTH} ${height}`}
+      role="img"
+      aria-label={`Empiric guidance for ${siteLabel}: agents ranked by estimated coverage, and organisms by how often they are isolated, across ${totalIsolates} isolates.`}
+    >
+      <text x={0} y={14} fontSize="13" fontWeight="600" fill="var(--color-ink)">
+        Best empiric coverage
+      </text>
+      <text
+        x={NARROW_WIDTH}
+        y={14}
+        textAnchor="end"
+        fontSize="10.5"
+        fill="var(--color-ink-muted)"
+      >
+        {totalIsolates.toLocaleString()} isolates
+      </text>
+      <line
+        x1={0}
+        x2={NARROW_WIDTH}
+        y1={NARROW_HEADER_HEIGHT - 4}
+        y2={NARROW_HEADER_HEIGHT - 4}
+        stroke="var(--color-line)"
+        strokeWidth="1"
+      />
+      {agents.map((agent, index) => {
+        const top = NARROW_HEADER_HEIGHT + index * NARROW_ROW;
+        const width = Math.max(2, (agent.coverage_percent / 100) * NARROW_WIDTH);
+        return (
+          <g key={agent.antibiotic.id}>
+            <text x={0} y={top + 10} fontSize="11.5" fill="var(--color-ink)">
+              {agent.antibiotic.name}
+            </text>
+            <text
+              x={NARROW_WIDTH}
+              y={top + 10}
+              textAnchor="end"
+              fontSize="11"
+              fill="var(--color-ink)"
+            >
+              {agent.coverage_percent.toFixed(0)}%
+              <tspan fill="var(--color-ink-muted)">
+                {"  "}~{agent.isolates_covered.toLocaleString()} covered
+              </tspan>
+            </text>
+            {/* The full width is the 100% an agent is being judged against, so
+                the empty remainder of the track is part of the reading. */}
+            <rect
+              x={0}
+              y={top + 16}
+              width={NARROW_WIDTH}
+              height={NARROW_BAR_HEIGHT}
+              fill="var(--color-surface-muted)"
+              rx="2"
+            />
+            <rect
+              x={0}
+              y={top + 16}
+              width={width}
+              height={NARROW_BAR_HEIGHT}
+              fill={coverageTone(agent.coverage_percent)}
+              rx="2"
+            />
+          </g>
+        );
+      })}
+
+      <text
+        x={0}
+        y={prevalenceTop + 14}
+        fontSize="13"
+        fontWeight="600"
+        fill="var(--color-ink)"
+      >
+        Commonly isolated
+      </text>
+      <line
+        x1={0}
+        x2={NARROW_WIDTH}
+        y1={prevalenceTop + NARROW_HEADER_HEIGHT - 4}
+        y2={prevalenceTop + NARROW_HEADER_HEIGHT - 4}
+        stroke="var(--color-line)"
+        strokeWidth="1"
+      />
+      {organisms.map((organism, index) => {
+        const top = prevalenceTop + NARROW_HEADER_HEIGHT + index * NARROW_ROW;
+        const width = Math.max(2, (organism.percent_of_site / prevalenceMax) * NARROW_WIDTH);
+        const fill =
+          organism.organism_kingdom === "fungi"
+            ? "var(--color-sir-i)"
+            : "var(--color-brand-600)";
+        return (
+          <g key={organism.organism.id}>
+            <text
+              x={0}
+              y={top + 10}
+              fontSize="11.5"
+              fontStyle="italic"
+              fill="var(--color-ink)"
+            >
+              {organism.organism.name}
+            </text>
+            <text
+              x={NARROW_WIDTH}
+              y={top + 10}
+              textAnchor="end"
+              fontSize="11"
+              fill="var(--color-ink)"
+            >
+              {organism.percent_of_site.toFixed(0)}%
+              <tspan fill="var(--color-ink-muted)">
+                {"  "}
+                {organism.isolate_count.toLocaleString()} isolates
+              </tspan>
+            </text>
+            <rect
+              x={0}
+              y={top + 16}
+              width={width}
+              height={NARROW_BAR_HEIGHT}
+              fill={fill}
+              rx="2"
+            />
+          </g>
+        );
+      })}
+    </svg>
   );
 }

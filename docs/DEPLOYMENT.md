@@ -536,6 +536,10 @@ but it needs an operational backup routine.
 
 ## 9. Before this carries real patient data
 
+**[docs/GOING-LIVE.md](GOING-LIVE.md)** walks this through as a sequence —
+confirming the wiring, enrolling the laboratory, installing the uploader, then
+the switch below. What follows is the summary it is built on.
+
 Everything above stands. What changes is small, and deliberately so — the
 software is the same, the topology is the same, and scaling is a plan change:
 
