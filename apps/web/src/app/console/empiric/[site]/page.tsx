@@ -6,6 +6,7 @@ import { FilterBar, scopeParams } from "@/components/filter-bar";
 import { PageHeading, Shell } from "@/components/shell";
 import { SiteTabs } from "@/components/site-tabs";
 import { api } from "@/lib/api";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 import { siteSlug } from "@/lib/sites";
 
@@ -26,6 +27,7 @@ export default async function ConsoleEmpiricSite({
   }>;
 }) {
   const [{ site: slug }, filters] = await Promise.all([params, searchParams]);
+  const place = await currentPlace(filters);
   const [profile, sitesResponse, scope] = await Promise.all([
     requireProfile(),
     api.empiricSites(),
@@ -42,7 +44,7 @@ export default async function ConsoleEmpiricSite({
   // needs to be able to say which they are reading.
   const empiric = await api.empiric({
     site: match.site,
-    ...scopeParams(filters),
+    ...scopeParams(place),
     care_setting: filters.care_setting,
     date_from: filters.date_from,
     date_to: filters.date_to,
@@ -52,7 +54,12 @@ export default async function ConsoleEmpiricSite({
   // Carried on the site tabs, so moving between sites keeps the filter rather
   // than quietly widening back to everything.
   const carried = new URLSearchParams(
-    Object.entries(filters).filter(([, value]) => value) as [string, string][],
+    Object.entries({
+      ...place,
+      care_setting: filters.care_setting,
+      date_from: filters.date_from,
+      date_to: filters.date_to,
+    }).filter(([, value]) => value) as [string, string][],
   ).toString();
 
   return (
@@ -72,9 +79,9 @@ export default async function ConsoleEmpiricSite({
 
         <FilterBar
           scope={scope}
-          regionalBlockId={filters.regional_block_id}
-          districtId={filters.district_id}
-          facilityId={filters.facility_id}
+          regionalBlockId={place.regional_block_id}
+          districtId={place.district_id}
+          facilityId={place.facility_id}
           careSetting={filters.care_setting}
           dateFrom={filters.date_from}
           dateTo={filters.date_to}

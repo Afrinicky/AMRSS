@@ -8,6 +8,7 @@ import {
 import { Field, FilterBar, filterControlClass, scopeParams } from "@/components/filter-bar";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { ApiError, api } from "@/lib/api";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 import type { BreakdownGroup, Comparison } from "@/lib/api";
 
@@ -47,6 +48,7 @@ export default async function ComparisonPage({
   }>;
 }) {
   const params = await searchParams;
+  const place = await currentPlace(params);
 
   // Profile joins the reference and scope batch — all three are independent.
   // The comparison call below cannot join them: it needs the dimension, which
@@ -69,8 +71,8 @@ export default async function ComparisonPage({
       dimension,
       organism_id: params.organism_id,
       ...scopeParams({
-        regional_block_id: params.regional_block_id,
-        district_id: params.district_id,
+        regional_block_id: place.regional_block_id,
+        district_id: place.district_id,
       }),
       care_setting: params.care_setting,
       date_from: params.date_from,
@@ -115,8 +117,8 @@ export default async function ComparisonPage({
 
         <FilterBar
           scope={scope}
-          regionalBlockId={params.regional_block_id}
-          districtId={params.district_id}
+          regionalBlockId={place.regional_block_id}
+          districtId={place.district_id}
           showFacility={false}
           careSetting={params.care_setting}
           dateFrom={params.date_from}

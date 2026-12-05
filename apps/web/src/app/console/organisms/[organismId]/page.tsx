@@ -6,6 +6,7 @@ import { ClinicalFraming, FreshnessBanner, MethodologyDisclosure } from "@/compo
 import { FilterBar, scopeParams } from "@/components/filter-bar";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { ApiError, api } from "@/lib/api";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 
 export const metadata = { title: "Organism detail" };
@@ -40,6 +41,7 @@ export default async function OrganismDetailPage({
 }) {
   const { organismId } = await params;
   const query = await searchParams;
+  const place = await currentPlace(query);
 
   // Start all three in flight at once. The detail call keeps its own await
   // inside the try below so a 404 still becomes notFound() rather than a
@@ -47,7 +49,7 @@ export default async function OrganismDetailPage({
   // profile and scope round-trips.
   const detailPromise = api.organismDetail(organismId, {
     antibiotic_id: query.antibiotic_id,
-    ...scopeParams(query),
+    ...scopeParams(place),
     care_setting: query.care_setting,
     date_from: query.date_from,
     date_to: query.date_to,
@@ -99,9 +101,9 @@ export default async function OrganismDetailPage({
 
         <FilterBar
           scope={scope}
-          regionalBlockId={query.regional_block_id}
-          districtId={query.district_id}
-          facilityId={query.facility_id}
+          regionalBlockId={place.regional_block_id}
+          districtId={place.district_id}
+          facilityId={place.facility_id}
           careSetting={query.care_setting}
           dateFrom={query.date_from}
           dateTo={query.date_to}
