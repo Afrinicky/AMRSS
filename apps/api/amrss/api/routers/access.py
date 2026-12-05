@@ -8,13 +8,20 @@ what":
   out. A console that has to invent its own labels for ``breakpoints:publish_national``
   will eventually invent a wrong one, and a console that cannot tell which
   permissions the caller may grant has to teach the rules by refusal.
-- **Role definitions.** The built-in roles, listed as data so one screen can
+- **Role definitions.** The built-in tiers, listed as data so one screen can
   show what each may do, plus the custom roles the national authority defines.
-  A built-in row is read-only: its permissions live in
-  ``amrss.security.permissions.ROLE_PERMISSIONS`` and that table stays
-  authoritative, because a built-in role editable at runtime means the code and
-  the database disagreeing about who may publish breakpoints, with the code
-  winning silently.
+  A tier's permissions live in ``amrss.security.permissions.ROLE_PERMISSIONS``
+  and that table applies to every tier nobody has deliberately changed. Where
+  the national authority has changed one, the chosen set is stored *beside* the
+  source set rather than over it, so the screen can always say what was added,
+  what was taken away, and put it back in one action.
+
+  Two refusals keep that from becoming a way out of the system. The superadmin
+  tier cannot be changed at all, which is what guarantees there is always an
+  account able to undo a change made here. And no tier can be given a
+  national-only permission, because a clinician tier carrying ``audit:read``
+  would hold it outright — not by a grant anybody could review, but as a
+  property of being a clinician.
 
 A custom role is a permission set attached to a built-in **tier**. It cannot
 invent a new rung on the authority ladder — the first custom role that could
@@ -264,6 +271,14 @@ class RoleInfo(BaseModel):
     account_count: int
     #: Whether this caller may edit or delete it.
     editable: bool
+    #: For a built-in tier: the permissions the release shipped it with, so a
+    #: screen can show the difference rather than only the result, and offer to
+    #: put it back. Equal to ``permissions`` wherever nobody has changed it.
+    builtin_permissions: list[str] = []
+    #: Whether this tier's permissions have been deliberately changed from what
+    #: the release shipped. Always false for a custom role, which has no
+    #: shipped set to differ from.
+    is_overridden: bool = False
 
 
 class AccessCatalogue(BaseModel):
@@ -292,6 +307,10 @@ class RoleEdit(BaseModel):
     permissions: list[str] | None = None
     default_view_scope: ViewScope | None = None
     is_active: bool | None = None
+    #: Built-in tiers only: drop the override and go back to what the release
+    #: shipped. Sent on its own; any ``permissions`` in the same call is
+    #: ignored, because "set these and also restore" has no meaning.
+    restore_builtin: bool = False
 
 
 def _assert_national(principal: Principal) -> None:
@@ -352,9 +371,55 @@ def _assert_within_tier(base_role: Role, permissions: list[str]) -> None:
         )
 
 
+def _assert_tier_may_change(definition: RoleDefinition) -> None:
+    """The one tier that is never editable, and why.
+
+    Every other refusal in this module is about keeping a role meaningful. This
+    one is about being able to get back: if the tier that administers accounts
+    and defines roles could have those permissions taken away from a screen,
+    one save would leave the programme with no screen left to undo it from and
+    no account able to reach the database. Superadmin is the floor under every
+    other change made here.
+    """
+    if definition.base_role is Role.SUPERADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The superadmin tier cannot be changed. It is what makes every "
+                "other change here reversible — including a mistaken one."
+            ),
+        )
+
+
+def _assert_tier_may_hold(base_role: Role, permissions: list[str]) -> None:
+    """A tier may not be given a permission only national authority may hand out.
+
+    ``may_grant_permission`` stops a regional administrator *granting*
+    ``audit:read`` to an account. Writing it into the clinician tier would
+    bypass that entirely: every clinician would simply have it, with no grant
+    for anybody to review. The national-only list is a statement about who may
+    hold these at all, so it is enforced on the tier as well as on the grant.
+    """
+    if base_role is Role.SUPERADMIN:
+        return
+    national = {p.value for p in NATIONAL_ONLY_PERMISSIONS}
+    over = sorted(set(permissions) & national)
+    if over:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Only national authority may hold: {', '.join(over)}. "
+                "Grant them to a named account instead, where they can be reviewed."
+            ),
+        )
+
+
 def _role_info(db: DbSession, principal: Principal, definition: RoleDefinition) -> RoleInfo:
+    shipped = sorted(p.value for p in permissions_for(definition.base_role))
     permissions = (
-        sorted(p.value for p in permissions_for(definition.base_role))
+        sorted(definition.permission_override)
+        if definition.is_builtin and definition.permission_override is not None
+        else shipped
         if definition.is_builtin
         else sorted(definition.permissions)
     )
@@ -385,7 +450,12 @@ def _role_info(db: DbSession, principal: Principal, definition: RoleDefinition) 
             definition.default_view_scope or default_view_scope(definition.base_role)
         ).value,
         account_count=count,
-        editable=not definition.is_builtin and principal.is_national,
+        editable=(
+            principal.is_national
+            and (not definition.is_builtin or definition.base_role is not Role.SUPERADMIN)
+        ),
+        builtin_permissions=shipped if definition.is_builtin else [],
+        is_overridden=definition.is_builtin and definition.permission_override is not None,
     )
 
 
@@ -518,26 +588,26 @@ def edit_role(
     payload: RoleEdit,
     principal: CurrentPrincipal,
 ) -> RoleInfo:
-    """Change a custom role. A built-in one is refused.
+    """Change a role.
 
-    The refusal is the point of ``is_builtin``. A built-in role's permissions
-    are a table in source, reviewed with the code that depends on them; letting
-    this endpoint write over them would leave the database saying one thing and
-    the security layer doing another, with no way to tell from either which was
-    meant.
+    A custom role is changed in every respect: its name, what it is for, how
+    far it reads, whether it is still in use, and its permissions within its
+    tier's ceiling.
+
+    A built-in tier is changed in exactly one respect — its permissions — and
+    the change is written to ``permission_override``, never over the source
+    set. Its name, its rank and its geography stay where every scope rule in
+    the API can still read them, because those are what the tier *is*: a tier
+    renamed from a screen would leave half the system talking about something
+    that no longer exists by that name.
     """
     _assert_national(principal)
     definition = db.get(RoleDefinition, role_id)
     if definition is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown role")
+
     if definition.is_builtin:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"{definition.name} is a built-in role and is defined in the "
-                "platform's source, not here. Define a custom role instead."
-            ),
-        )
+        return _edit_tier(request, db, definition, payload, principal)
 
     before = {
         "name": definition.name,
@@ -581,6 +651,80 @@ def edit_role(
         source_ip=ip,
         user_agent=agent,
         note=f"Role {definition.name!r} changed",
+    )
+    db.commit()
+    db.refresh(definition)
+    return _role_info(db, principal, definition)
+
+
+def _edit_tier(
+    request: Request,
+    db: DbSession,
+    definition: RoleDefinition,
+    payload: RoleEdit,
+    principal: Principal,
+) -> RoleInfo:
+    """Change what a built-in tier may do, or put it back.
+
+    The permission set is stored whole, not as a list of additions. "Add
+    ``quality:review_batches``" and "this tier holds exactly these eleven
+    things" look the same on a screen of checkboxes, and only the second
+    survives a later release that changes what the tier shipped with — the
+    first would silently re-apply itself to a set it was never reviewed
+    against.
+
+    An override identical to the source set is stored as no override at all, so
+    a tier that has been opened, looked at and saved unchanged does not
+    thereafter read as deliberately changed.
+    """
+    _assert_tier_may_change(definition)
+
+    shipped = sorted(p.value for p in permissions_for(definition.base_role))
+    before = {
+        "permissions": (
+            sorted(definition.permission_override)
+            if definition.permission_override is not None
+            else shipped
+        ),
+        "is_overridden": definition.permission_override is not None,
+    }
+
+    if payload.restore_builtin:
+        definition.permission_override = None
+        note = f"{definition.name} tier restored to its built-in permissions"
+    elif payload.permissions is not None:
+        permissions = _validated(payload.permissions)
+        _assert_tier_may_hold(definition.base_role, permissions)
+        definition.permission_override = None if permissions == shipped else permissions
+        note = f"{definition.name} tier permissions changed"
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "A built-in tier takes a permission set or a restore. Its name, "
+                "its rank and how far it reads are fixed by the release."
+            ),
+        )
+
+    ip, agent = client_context(request)
+    audit.record(
+        db,
+        action=AuditAction.PERMISSION_CHANGED,
+        entity="role_definition",
+        entity_id=definition.id,
+        principal=principal,
+        before=before,
+        after={
+            "permissions": (
+                sorted(definition.permission_override)
+                if definition.permission_override is not None
+                else shipped
+            ),
+            "is_overridden": definition.permission_override is not None,
+        },
+        source_ip=ip,
+        user_agent=agent,
+        note=note,
     )
     db.commit()
     db.refresh(definition)

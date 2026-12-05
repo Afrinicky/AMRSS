@@ -146,6 +146,36 @@ BLOCK_SCOPED_ROLES = frozenset({Role.REGIONAL_AMR_ADMINISTRATOR, Role.CLINICIAN}
 #: reads ``Principal.is_national`` before it reads either field.
 UNSCOPED_ROLES = frozenset({Role.SUPERADMIN})
 
+
+def _follow_role_scope(user: AppUser, was: Role) -> None:
+    """The stored view scope follows the role on and off national authority.
+
+    ``Principal.view_scope`` already answers national for a superadmin whatever
+    the row says, so the first half changes no access decision. It changes what
+    the row *says* — and the Accounts screen, an export and anybody reading the
+    table report the row. An account promoted from regional administrator kept
+    the regional scope it had been given, so the screen said it read one region
+    while it in fact read the country: the kind of disagreement that is only
+    noticed when somebody trusts the wrong half of it.
+
+    The second half matters more, because it is the half that decides access. A
+    scope pinned by a promotion is not a grant anybody made, so when the account
+    leaves the national tier it goes back to following its new role's default.
+    Keeping it would leave a demoted administrator reading the whole country
+    with nothing on the screen to say why — and no grant for anybody to review.
+    A national view genuinely wanted on a bounded role is still available: it is
+    granted on the Accounts panel, where it is recorded with a reason.
+
+    ``was`` is the role the account held before this change. A scope is only
+    touched where the role actually moved, so editing an address or a district
+    never silently rewrites a decision somebody made.
+    """
+    if user.role is Role.SUPERADMIN:
+        user.view_scope = ViewScope.NATIONAL
+    elif was is Role.SUPERADMIN and user.view_scope is ViewScope.NATIONAL:
+        user.view_scope = None
+
+
 USER_ADMIN_PERMISSIONS = (Permission.MANAGE_USERS, Permission.MANAGE_FACILITY_USERS)
 
 
@@ -1004,7 +1034,7 @@ def create_user(
         password_hash=hash_password(payload.password),
         role=payload.role,
         role_definition_id=definition_id,
-        view_scope=payload.view_scope,
+        view_scope=ViewScope.NATIONAL if payload.role is Role.SUPERADMIN else payload.view_scope,
         facility_id=facility_id,
         district_id=district_id,
         regional_block_id=block_id,
@@ -1112,6 +1142,7 @@ def update_user(
         or "regional_block_id" in changes
     ):
         role = payload.role or user.role
+        was_role = user.role
         facility_id, district_id, block_id = _resolve_scope(
             db,
             principal,
@@ -1124,6 +1155,7 @@ def update_user(
         user.facility_id = facility_id
         user.district_id = district_id
         user.regional_block_id = block_id
+        _follow_role_scope(user, was_role)
 
     if "role_definition_id" in changes:
         user.role_definition_id = _resolve_role_definition(
@@ -1257,6 +1289,7 @@ def change_role(
         ),
         payload.district_id if payload.district_id is not None else user.district_id,
     )
+    was_role = user.role
     if payload.role is not user.role:
         # A definition built on the tier being left does not belong on the tier
         # being entered; every scope rule reads the tier.
@@ -1265,6 +1298,7 @@ def change_role(
     user.facility_id = facility_id
     user.district_id = district_id
     user.regional_block_id = block_id
+    _follow_role_scope(user, was_role)
 
     ip, agent = client_context(request)
     audit.record(
@@ -1492,8 +1526,15 @@ def set_view_scope(
             ),
         )
 
+    # National authority reads nationally, whatever is asked for here. Storing
+    # anything narrower would leave the row disagreeing with what the account
+    # can actually see, and the Accounts screen would report the row.
+    if user.role is Role.SUPERADMIN:
+        requested = ViewScope.NATIONAL
+
     before = user.view_scope.value if user.view_scope else None
     user.view_scope = requested
+
     resolved = requested or default_view_scope(user.role)
 
     ip, agent = client_context(request)

@@ -966,6 +966,13 @@ export interface RoleInfo {
   default_view_scope: string;
   account_count: number;
   editable: boolean;
+  /** For a built-in tier: the permissions the release shipped it with. Equal to
+   * `permissions` wherever nobody has changed it, and empty for a custom role,
+   * which has no shipped set to differ from. */
+  builtin_permissions: string[];
+  /** Whether a tier's permissions have been deliberately changed from what the
+   * release shipped. */
+  is_overridden: boolean;
 }
 
 export interface AccessCatalogue {
@@ -991,6 +998,8 @@ export interface RoleEdit {
   permissions?: string[];
   default_view_scope?: string | null;
   is_active?: boolean;
+  /** Built-in tiers only: drop the override and go back to the shipped set. */
+  restore_builtin?: boolean;
 }
 
 export interface UserCreate {

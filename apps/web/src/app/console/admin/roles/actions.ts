@@ -9,10 +9,11 @@ import { ApiError, api } from "@/lib/api";
  * Defining roles.
  *
  * Every rule lives at the API and is tested there: only the national authority
- * defines a role, a built-in one cannot be edited or deleted, a custom role
- * cannot carry more than the tier it is built on, and one still held by
- * accounts cannot be deleted. These functions carry the session and turn a
- * refusal into a sentence somebody can act on.
+ * defines a role, a custom role cannot carry more than the tier it is built on,
+ * one still held by accounts cannot be deleted, a built-in tier cannot be
+ * deleted at all, and the superadmin tier cannot be changed — so that there is
+ * always an account able to undo a change made here. These functions carry the
+ * session and turn a refusal into a sentence somebody can act on.
  */
 
 const PAGE = "/console/admin/roles";
@@ -90,6 +91,55 @@ export async function editRole(form: FormData): Promise<void> {
 
   revalidatePath(PAGE);
   back("Role updated. Accounts holding it change at their next request.", "ok");
+}
+
+/**
+ * A built-in tier's permissions, changed from this screen.
+ *
+ * Separate from `editRole` because a tier has nothing else to change: its name,
+ * its description and its geography are what the programme's authority is built
+ * out of, and only the permission set is a programme decision rather than a
+ * design one. Sending the whole set rather than a difference keeps the screen
+ * and the stored override describing the same thing — the API stores no override
+ * at all where the chosen set turns out to equal the shipped one.
+ */
+export async function setTierPermissions(form: FormData): Promise<void> {
+  const roleId = text(form, "role_id");
+  const label = text(form, "tier_label") ?? "The tier";
+  if (!roleId) back("No tier was identified.");
+
+  const chosen = permissions(form);
+  if (chosen.length === 0) {
+    back("A tier with no permissions would lock out every account on it. Choose at least one.");
+  }
+
+  try {
+    await api.editRole(roleId, { permissions: chosen });
+  } catch (error) {
+    back(describe(error, "The tier could not be changed."));
+  }
+
+  revalidatePath(PAGE);
+  back(
+    `${label} updated. Accounts on it change at their next request.`,
+    "ok",
+  );
+}
+
+/** Back to the permissions the release shipped, with the override dropped. */
+export async function restoreTier(form: FormData): Promise<void> {
+  const roleId = text(form, "role_id");
+  const label = text(form, "tier_label") ?? "The tier";
+  if (!roleId) back("No tier was identified.");
+
+  try {
+    await api.editRole(roleId, { restore_builtin: true });
+  } catch (error) {
+    back(describe(error, "The tier could not be restored."));
+  }
+
+  revalidatePath(PAGE);
+  back(`${label} is back to the permissions the release shipped.`, "ok");
 }
 
 export async function setRoleActive(form: FormData): Promise<void> {
