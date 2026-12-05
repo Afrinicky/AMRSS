@@ -30,7 +30,9 @@ import {
 } from "../core/analytics";
 import {
   applyCorrections,
+  clearReadingCorrection,
   correct,
+  correctReading,
   emptyCorrections,
   excludeRow,
   mapCode,
@@ -182,6 +184,101 @@ test("validation blocks what cannot be interpreted and only advises on the rest"
   const blocked = new Set(report.blockedRowKeys);
   assert.equal(report.recordsReady, applied.records.length - blocked.size);
   assert.equal(uploadableRecords(applied, report).length, report.recordsReady);
+});
+
+test("every finding names the specimen it is about, not just a row number", () => {
+  const { dataset } = load(makeFile("trace.sqlite"));
+  const applied = applyCorrections(dataset, emptyCorrections());
+  const report = validate(applied, { breakpoints: index, now: NOW });
+
+  // A row ordinal is not what a laboratory searches WHONET by, and with a file
+  // per year it does not even identify a row. Each flagged row carries the
+  // facts somebody takes back to the request form.
+  const zone = report.issues.find((issue) => issue.code === "implausible_zone");
+  assert.ok(zone);
+  const flagged = report.flagged.find((record) => record.rowKey === zone!.rowKey);
+  assert.ok(flagged);
+  assert.equal(flagged!.specimenNumber, "11");
+  assert.equal(flagged!.patientIdentifier, "P-9");
+  assert.equal(flagged!.specimenDate, "2026-06-09");
+  assert.equal(flagged!.organismCode, "eco");
+
+  // A result-level finding names the column it is about, so the editor can
+  // point at the cell rather than at the isolate.
+  assert.equal(zone!.readingColumn, "CIP_ND5");
+
+  // Every flagged row is listed exactly once, however many findings it carries,
+  // and the ones holding records back come first.
+  assert.equal(new Set(report.flagged.map((record) => record.rowKey)).size, report.flagged.length);
+  assert.equal(
+    report.flagged.filter((record) => record.blocking > 0).length,
+    report.blockedRowKeys.length,
+  );
+  const firstClean = report.flagged.findIndex((record) => record.blocking === 0);
+  if (firstClean !== -1) {
+    assert.ok(report.flagged.slice(firstClean).every((record) => record.blocking === 0));
+  }
+});
+
+test("an impossible zone is corrected in place, keeping the rest of the plate", () => {
+  const { dataset } = load(makeFile("zone.sqlite"));
+  const before = validate(applyCorrections(dataset, emptyCorrections()), {
+    breakpoints: index,
+    now: NOW,
+  });
+  const finding = before.issues.find((issue) => issue.code === "implausible_zone");
+  assert.ok(finding);
+
+  const row = dataset.records.find((record) => record.key === finding!.rowKey);
+  assert.ok(row);
+  const agents = row!.readings.length;
+
+  // 62 mm was a transposed 26. Before this, the only remedy the uploader
+  // offered was holding the whole isolate back.
+  const book = correctReading(emptyCorrections(), row!, "CIP_ND5", "26");
+  const corrected = applyCorrections(dataset, book);
+  const after = validate(corrected, { breakpoints: index, now: NOW });
+
+  assert.equal(after.issues.some((issue) => issue.code === "implausible_zone"), false);
+
+  const fixed = corrected.records.find((record) => record.key === finding!.rowKey);
+  assert.ok(fixed);
+  assert.equal(fixed!.readings.length, agents);
+  assert.equal(fixed!.readings.find((reading) => reading.column === "CIP_ND5")?.zoneDiameterMm, 26);
+  assert.deepEqual(fixed!.correctedReadings, ["CIP_ND5"]);
+
+  // The file is untouched: re-reading it gives the laboratory's own value back.
+  assert.equal(load(join(workspace, "zone.sqlite")).dataset.records.find(
+    (record) => record.key === finding!.rowKey,
+  )?.readings.find((reading) => reading.column === "CIP_ND5")?.zoneDiameterMm, 62);
+});
+
+test("a result nobody can stand behind is withdrawn, and the isolate still uploads", () => {
+  const { dataset } = load(makeFile("withdraw.sqlite"));
+  const row = dataset.records.find((record) => record.readings.length > 1);
+  assert.ok(row);
+  const column = row!.readings[0]!.column;
+  const agents = row!.readings.length;
+
+  const book = correctReading(emptyCorrections(), row!, column, null);
+  const withdrawn = applyCorrections(dataset, book).records.find(
+    (record) => record.key === row!.key,
+  );
+  assert.ok(withdrawn);
+
+  // The agent drops off the isolate entirely rather than uploading as
+  // uninterpretable: a retracted measurement is an absence of a result, not a
+  // weaker one. Everything else tested on the plate is kept.
+  assert.equal(withdrawn!.readings.length, agents - 1);
+  assert.equal(withdrawn!.readings.some((reading) => reading.column === column), false);
+
+  // Undoing it gives the file's own result back.
+  const restored = applyCorrections(
+    dataset,
+    clearReadingCorrection(book, row!.key, column),
+  ).records.find((record) => record.key === row!.key);
+  assert.equal(restored!.readings.length, agents);
+  assert.deepEqual(restored!.correctedReadings, []);
 });
 
 test("a missing site of collection is offered the answer the file itself gives", () => {

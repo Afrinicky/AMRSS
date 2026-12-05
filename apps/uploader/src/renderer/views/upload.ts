@@ -87,6 +87,7 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
       gate.allowed
         ? notice("ok", "Everything needed to send is in place.")
         : notice("warn", gate.reason ?? "Not ready to send."),
+      gateAction(gate, context),
     ),
   );
 
@@ -169,7 +170,10 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
 
       sendButton.disabled = !prepared.gate.allowed;
       if (!prepared.gate.allowed) {
-        summaryHost.append(notice("warn", prepared.gate.reason ?? "Not ready to send."));
+        summaryHost.append(
+          notice("warn", prepared.gate.reason ?? "Not ready to send."),
+          gateAction(prepared.gate, context) ?? el("span"),
+        );
       }
     },
     "primary",
@@ -194,4 +198,24 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
       ),
     );
   }
+}
+
+/**
+ * The way out of a refusal.
+ *
+ * Both reasons this screen refuses most often are dealt with on one other
+ * screen, and a message that names a screen without offering to open it leaves
+ * the reader hunting through a menu for it.
+ */
+function gateAction(
+  gate: { allowed: boolean; code: string },
+  context: ViewContext,
+): HTMLElement | null {
+  if (gate.allowed) return null;
+  if (gate.code !== "blocking_findings" && gate.code !== "not_approved") return null;
+  return button(
+    gate.code === "blocking_findings" ? "Open Validation and fix them" : "Open Validation and approve",
+    () => context.navigate("validation"),
+    "primary",
+  );
 }

@@ -114,12 +114,12 @@ The laboratory runs Windows; you probably do not. Build the installer on a
 GitHub-hosted Windows runner:
 
 - **Actions → Uploader installers → Run workflow.** Leave the release tag empty
-  for a build you download from the run, or fill in `uploader-v0.5.0` to
+  for a build you download from the run, or fill in `uploader-v0.5.1` to
   publish a GitHub Release — a durable link you can send a facility, rather
   than a run artifact that expires and needs a GitHub account to fetch.
 
 The tag must match the version in `apps/uploader/package.json`, which is
-`0.5.0`.
+`0.5.1`.
 
 Before that build, set the repository variables the installer bakes in, so the
 laboratory is never asked for a server address (Settings → Secrets and
@@ -160,8 +160,16 @@ On the laboratory workstation, in the uploader:
    the first upload carries every validated isolate in every file it was given,
    2025 included, because the platform has accepted nothing from this facility
    yet. Later uploads carry only what is new.
-5. **Work the validation queue down**, then prepare a batch. The review screen
-   states exactly what is in it before anything is sent.
+5. **Work the validation queue down**, then prepare a batch. Each finding names
+   the specimen it is about and opens the record for correction — including the
+   susceptibility results, which can be corrected or withdrawn one cell at a
+   time. A first upload of several years will raise findings in the hundreds;
+   a laboratory that would rather contribute its clean records now and fix the
+   rest afterwards turns off **Never send while any record has a must-fix
+   finding** under Settings → Upload schedule. Records carrying a finding then
+   stay at the laboratory and upload on a later run once they are corrected.
+   The review screen states exactly what is in the batch before anything is
+   sent.
 
 Then brief the facility on **salt custody**. The linkage key that lets repeat
 isolates from one patient be recognised is derived from a salt file that never
@@ -258,3 +266,5 @@ confirm who is asking, which needs an administrator to be reachable.
 | Upload refused: uploader version | `AMRSS_MINIMUM_UPLOADER_VERSION` is above the installed build |
 | Antibiogram nearly empty, data present | No breakpoint table loaded |
 | A laboratory's older years are missing | Only one WHONET file was chosen, or the history window names a later date. Both are on the uploader's **Settings → WHONET data** |
+| Uploader will not approve, and will not send | Findings are outstanding and the facility has asked never to send while any remain. Either fix them — the queue names the specimen for each and the record opens from it — or turn off **Never send while any record has a must-fix finding** under Settings → Upload schedule, which sends the clean records and keeps the rest at the laboratory |
+| "Confirm and send" stays disabled after a batch prepares | The data has not been approved since it last changed. Validation → **Approve this data for upload**. The approval lapses by design whenever WHONET writes another result |

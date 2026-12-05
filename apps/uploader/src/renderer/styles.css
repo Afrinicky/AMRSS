@@ -1172,6 +1172,31 @@ input[type="checkbox"] {
   max-width: 70ch;
 }
 
+/* A field the validation queue has a finding against. The rule is the whole
+   marker: a record with eight fields and one gap should not have to be read
+   through to find the gap. */
+.field.flagged {
+  border-left: 2px solid var(--sir-r);
+  padding-left: 10px;
+}
+
+.field.flagged > label {
+  color: var(--ink);
+}
+
+/* Labels that carry a badge beside the name. */
+.field > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.field .toolbar {
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+
 .inline-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -1246,6 +1271,25 @@ button.ghost {
   color: var(--ink-muted);
 }
 
+/* A button that has to look like one without a box around it: inside a table
+   cell, a ghost button is indistinguishable from the text beside it. */
+button.link {
+  background: transparent;
+  border-color: transparent;
+  padding-left: 0;
+  padding-right: 0;
+  color: var(--brand-700, var(--brand-600));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+
+button.link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration-color: currentColor;
+}
+
 button.ghost:hover:not(:disabled) {
   background: var(--surface-muted);
   border-color: var(--line);
@@ -1255,6 +1299,13 @@ button.ghost:hover:not(:disabled) {
 button.small {
   padding: 5px 10px;
   font-size: 12px;
+}
+
+/* After .small, so a small link still sits flush with the text under it. */
+button.link,
+button.link.small {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 /* A disabled button gets its own flat colours rather than a reduced opacity.
@@ -1992,6 +2043,13 @@ td.insufficient {
 .modal h3 {
   font-size: 17px;
   margin-bottom: 14px;
+}
+
+.modal h4 {
+  font-size: 14px;
+  margin: 22px 0 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
 
 .modal-actions {

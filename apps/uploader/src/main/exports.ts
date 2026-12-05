@@ -193,6 +193,11 @@ export function validationWorkbook(
       name: "Findings",
       header: [
         "Row",
+        // The accession number, not the patient identifier: this sheet exists
+        // so somebody can go and find the specimen, and the row ordinal is not
+        // what a laboratory searches by. Patient identifiers stay out, as they
+        // do everywhere else that is not an explicit identified export.
+        "Specimen number",
         "Severity",
         "Finding",
         "Field",
@@ -203,11 +208,13 @@ export function validationWorkbook(
         "Specimen date",
         "Organism",
         "Specimen type",
+        "Result column",
       ],
       rows: report.issues.map((issue) => {
         const record = byKey.get(issue.rowKey);
         return [
           issue.rowIndex,
+          record?.specimenNumber ?? null,
           issue.severity === "blocking" ? "Must fix" : "Advisory",
           issue.code,
           issue.field,
@@ -218,6 +225,7 @@ export function validationWorkbook(
           record?.specimenDate ? record.specimenDate.toISOString().slice(0, 10) : null,
           record?.organismCode ?? null,
           record?.specimenTypeCode ?? null,
+          issue.readingColumn,
         ];
       }),
     },
