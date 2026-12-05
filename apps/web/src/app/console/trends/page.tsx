@@ -4,6 +4,7 @@ import { Field, FilterBar, filterControlClass, scopeParams } from "@/components/
 import { TrendChart } from "@/components/figures";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { ApiError, api } from "@/lib/api";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 import type { Trend } from "@/lib/api";
 
@@ -49,6 +50,7 @@ export default async function TrendsPage({
   // another — it needs the reference list to know which organism and agent to
   // chart when the URL names none — so it stays sequential after them.
   const params = await searchParams;
+  const place = await currentPlace(params);
   const [profile, scope, reference] = await Promise.all([
     requireProfile(),
     api.scope(),
@@ -70,7 +72,7 @@ export default async function TrendsPage({
         organism_id: organismId,
         antibiotic_id: antibioticId,
         bucket,
-        ...scopeParams(params),
+        ...scopeParams(place),
         care_setting: params.care_setting,
         date_from: params.date_from,
         date_to: params.date_to,
@@ -122,9 +124,9 @@ export default async function TrendsPage({
 
         <FilterBar
           scope={scope}
-          regionalBlockId={params.regional_block_id}
-          districtId={params.district_id}
-          facilityId={params.facility_id}
+          regionalBlockId={place.regional_block_id}
+          districtId={place.district_id}
+          facilityId={place.facility_id}
           careSetting={params.care_setting}
           dateFrom={params.date_from}
           dateTo={params.date_to}

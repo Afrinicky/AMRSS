@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from amrss.models import AppUser, District, Facility
+from amrss.models import AppUser, District, Facility, RoleDefinition
 from amrss.models.enums import GrantEffect, Role, ViewScope
 from amrss.security.permissions import (
     Permission,
@@ -108,7 +108,18 @@ class Principal:
 
     @property
     def view_scope(self) -> ViewScope:
-        """How far this account reads: what was set on it, else its role's default."""
+        """How far this account reads: what was set on it, else its role's default.
+
+        National authority is the exception, and it is not a default that a
+        stored value may override. A superadmin whose row still carried the
+        regional scope it had before the promotion read one region while
+        administering the country — the account could enrol a laboratory in a
+        block it could not see the figures for. The role is the answer, so it
+        is read from the role, which also puts every account already in that
+        state right without a migration.
+        """
+        if self.is_national:
+            return ViewScope.NATIONAL
         return self.declared_view_scope or default_view_scope(self.role)
 
     @property
@@ -180,6 +191,33 @@ def _declared_permissions(values: list[str]) -> frozenset[Permission]:
     return frozenset(known[value] for value in values if value in known)
 
 
+def _definition_permissions(definition: RoleDefinition | None) -> frozenset[Permission] | None:
+    """What a role definition says this account may do, or None for the tier's own set.
+
+    Three cases, and the middle one is the new one:
+
+    - A custom role: its stored permission set, provided it is still active.
+    - A built-in tier somebody has deliberately changed: the override. The
+      source table is still what the tier carries everywhere it has not been
+      changed, so a tier nobody has touched reads exactly as it did before this
+      column existed.
+    - Anything else: ``None``, meaning fall through to ``ROLE_PERMISSIONS``.
+
+    An override on a custom role is ignored rather than merged. A custom role
+    has nothing to override — its whole permission set is already chosen — and
+    reading both would make the answer depend on which column was written last.
+    """
+    if definition is None:
+        return None
+    if definition.is_builtin:
+        if definition.permission_override is None:
+            return None
+        return _declared_permissions(list(definition.permission_override))
+    if not definition.is_active:
+        return None
+    return _declared_permissions(list(definition.permissions))
+
+
 def principal_from_user(user: AppUser) -> Principal:
     """Build the principal every request is answered against.
 
@@ -188,12 +226,10 @@ def principal_from_user(user: AppUser) -> Principal:
     revocations, and its read boundary. An endpoint that had to remember to
     consult three tables would eventually not.
     """
-    definition = user.role_definition
-    role_permissions = (
-        _declared_permissions(list(definition.permissions))
-        if definition is not None and not definition.is_builtin and definition.is_active
-        else None
-    )
+    # A custom role when the account has one, otherwise the row for its tier,
+    # which carries an override only where somebody has deliberately set one.
+    definition = user.role_definition or user.tier_definition
+    role_permissions = _definition_permissions(definition)
 
     granted: set[Permission] = set()
     revoked: set[Permission] = set()

@@ -212,8 +212,11 @@ export default async function UsersPage({
                       {SCOPE_LABEL[user.view_scope] ?? user.view_scope}
                       {/* Marked when somebody set it, because an account that
                           reads wider than its role does is the thing an
-                          administrator scanning this list wants to spot. */}
-                      {user.view_scope_is_explicit ? (
+                          administrator scanning this list wants to spot. Not
+                          on a superadmin: national is pinned by the role
+                          itself, so marking it would send somebody looking for
+                          a decision nobody made. */}
+                      {user.view_scope_is_explicit && user.role !== "superadmin" ? (
                         <span className="ml-1.5 text-xs text-accent-strong">set</span>
                       ) : null}
                     </td>
@@ -801,42 +804,58 @@ function AccessPanel({
       </summary>
 
       <div className="space-y-5 border-t border-line p-3">
-        <form action={setUserViewScope} className="space-y-2">
-          <input type="hidden" name="user_id" value={user.id} />
-          <label htmlFor={`scope-${user.id}`} className={LABEL}>
-            How far this account reads
-          </label>
-          <select
-            id={`scope-${user.id}`}
-            name="view_scope"
-            defaultValue={user.view_scope_is_explicit ? user.view_scope : ""}
-            className={FIELD}
-          >
-            <option value="">Follow the role&rsquo;s default</option>
-            {scopes.map((scope) => (
-              <option key={scope.value} value={scope.value} disabled={!scope.grantable}>
-                {scope.label}
-                {scope.grantable ? "" : " — above your own"}
-              </option>
-            ))}
-          </select>
-          <p className="text-xs text-ink-muted">
-            Reading only. What this account may submit or modify stays at its own laboratory
-            whatever is chosen here.
-          </p>
-          <input
-            name="reason"
-            maxLength={512}
-            placeholder="Why (recorded in the audit trail)"
-            className={FIELD}
-          />
-          <button
-            type="submit"
-            className="rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
-          >
-            Save view scope
-          </button>
-        </form>
+        {/* A superadmin reads the whole country, and the API pins it there
+            whatever is sent — so this states it rather than offering a choice
+            that would be overridden on the way in. */}
+        {user.role === "superadmin" ? (
+          <div className="space-y-1">
+            <span className={LABEL}>How far this account reads</span>
+            <p className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink">
+              Whole country
+            </p>
+            <p className="text-xs text-ink-muted">
+              National authority is national. A narrower view cannot be set on this account; to
+              bound somebody to one region, put them on the regional tier.
+            </p>
+          </div>
+        ) : (
+          <form action={setUserViewScope} className="space-y-2">
+            <input type="hidden" name="user_id" value={user.id} />
+            <label htmlFor={`scope-${user.id}`} className={LABEL}>
+              How far this account reads
+            </label>
+            <select
+              id={`scope-${user.id}`}
+              name="view_scope"
+              defaultValue={user.view_scope_is_explicit ? user.view_scope : ""}
+              className={FIELD}
+            >
+              <option value="">Follow the role&rsquo;s default</option>
+              {scopes.map((scope) => (
+                <option key={scope.value} value={scope.value} disabled={!scope.grantable}>
+                  {scope.label}
+                  {scope.grantable ? "" : " — above your own"}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-ink-muted">
+              Reading only. What this account may submit or modify stays at its own laboratory
+              whatever is chosen here.
+            </p>
+            <input
+              name="reason"
+              maxLength={512}
+              placeholder="Why (recorded in the audit trail)"
+              className={FIELD}
+            />
+            <button
+              type="submit"
+              className="rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink hover:bg-surface-muted"
+            >
+              Save view scope
+            </button>
+          </form>
+        )}
 
         {groups.length === 0 ? (
           <p className="text-xs text-ink-muted">

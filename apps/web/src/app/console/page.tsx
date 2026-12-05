@@ -6,10 +6,13 @@ import {
   FreshnessBanner,
   formatPeriod,
 } from "@/components/context-panels";
+import { scopeParams } from "@/components/filter-bar";
 import { MapPanel } from "@/components/map-panel";
 import { Shell, landingPathFor } from "@/components/shell";
 import { Ring } from "@/components/statistic";
 import { api } from "@/lib/api";
+import { CLEAR_PLACE_QUERY, isAnywhere, type PlaceParams } from "@/lib/place";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 
 /**
@@ -20,7 +23,11 @@ import { requireProfile } from "@/lib/session";
  * signal worth a second look — and routes into deeper exploration from there
  * (SDD 11.2).
  */
-export default async function OverviewPage() {
+export default async function OverviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<PlaceParams>;
+}) {
   const profile = await requireProfile();
 
   // A system administrator and an auditor hold no surveillance permission at
@@ -35,10 +42,18 @@ export default async function OverviewPage() {
   // is a cache hit at the API and a boundary would buy a spinner and nothing
   // else. It is allowed to fail on its own, though — a map that cannot be
   // drawn must not take the overview's figures down with it.
-  const [antibiogram, alerts, map] = await Promise.all([
-    api.antibiogram(),
-    api.alerts(),
+  // The place chosen on the map, or on any filter bar, applies here too. The
+  // map itself stays national: it is what the place is chosen *from*, so
+  // narrowing it to the current choice would take away the way out.
+  const place = await currentPlace(await searchParams);
+  const narrowed = !isAnywhere(place);
+  const [antibiogram, alerts, map, reach] = await Promise.all([
+    api.antibiogram(scopeParams(place)),
+    api.alerts(scopeParams(place)),
     api.map().catch(() => null),
+    // Only to name the place in the line below. Nothing else on this page needs
+    // it, so it is not fetched where there is nothing to name.
+    narrowed ? api.scope().catch(() => null) : Promise.resolve(null),
   ]);
 
   // The heading has to name the scope that was actually computed. A superadmin's
@@ -55,6 +70,16 @@ export default async function OverviewPage() {
         : profile.regional_block_id
           ? "Regional"
           : "National";
+
+  // Named rather than left to "District resistance overview", which says the
+  // shape of the figures and not which district they are.
+  const placeName = reach
+    ? place.facility_id
+      ? reach.facilities.find((facility) => facility.id === place.facility_id)?.name
+      : place.district_id
+        ? reach.districts.find((district) => district.id === place.district_id)?.name
+        : reach.regions.find((region) => region.id === place.regional_block_id)?.name
+    : undefined;
 
   const period = formatPeriod(antibiogram.freshness);
   const topOrganisms = antibiogram.rows.slice(0, 6);
@@ -113,6 +138,24 @@ export default async function OverviewPage() {
             </div>
           </div>
         </section>
+
+        {/* The one place this has to be said in words. Every other view carries
+            a filter bar whose selects show the choice; here the figures would
+            simply be one district's with nothing on the page saying so, and no
+            way back. */}
+        {narrowed ? (
+          <p className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[--radius-card] border border-line bg-surface px-4 py-2.5 text-sm text-ink">
+            <span>
+              Showing <span className="font-medium">{placeName ?? "one area"}</span>
+            </span>
+            <Link
+              href={`/console${CLEAR_PLACE_QUERY}`}
+              className="font-medium text-brand-700 hover:underline"
+            >
+              Clear
+            </Link>
+          </p>
+        ) : null}
 
         <FreshnessBanner freshness={antibiogram.freshness} />
 

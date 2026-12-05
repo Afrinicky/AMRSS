@@ -2,6 +2,8 @@ import Link from "next/link";
 
 import { PageHeading, Shell } from "@/components/shell";
 import { api } from "@/lib/api";
+import { placeQuery } from "@/lib/place";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 import { siteSlug } from "@/lib/sites";
 
@@ -10,6 +12,8 @@ export const metadata = { title: "Empiric guidance" };
 export default async function ConsoleEmpiricIndex() {
   const [profile, sitesResponse] = await Promise.all([requireProfile(), api.empiricSites()]);
   const sites = sitesResponse.sites;
+  // Carried into the site, so choosing one does not widen back to the country.
+  const query = placeQuery(await currentPlace());
 
   return (
     <Shell profile={profile} current="/console/empiric">
@@ -22,7 +26,7 @@ export default async function ConsoleEmpiricIndex() {
         {sites.map((entry) => (
           <Link
             key={entry.site}
-            href={`/console/empiric/${siteSlug(entry.site)}`}
+            href={`/console/empiric/${siteSlug(entry.site)}${query}`}
             className="group rounded-[--radius-card] border border-line bg-surface p-4 transition-colors hover:border-brand-600"
           >
             <div className="flex items-center justify-between gap-2">

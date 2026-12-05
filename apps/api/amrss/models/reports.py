@@ -59,3 +59,9 @@ class GeneratedReport(Base, TimestampMixin):
 
     pdf_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)
     xlsx_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)
+    #: NULL on every report generated before Word was offered. A listing reports
+    #: which artefacts a report actually has rather than which the system can
+    #: produce today, so an older report simply offers two formats instead of
+    #: three — regenerating it to add the third would mean recomputing it from
+    #: an aggregate that has since moved on.
+    docx_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)

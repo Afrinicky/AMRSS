@@ -3,6 +3,8 @@ import Link from "next/link";
 import type { NavIcon } from "@/components/nav-icons";
 import { NavPill, type PillItem } from "@/components/nav-pill";
 import type { Profile } from "@/lib/api";
+import { placeQuery } from "@/lib/place";
+import { currentPlace } from "@/lib/place-memory";
 
 /** Any one of these opens the surveillance views. An account holding none of
  * them — which a custom role can be, and a facility administrator granted
@@ -101,7 +103,30 @@ const ROLE_LABELS: Record<string, string> = {
   system_administrator: "System administrator",
 };
 
-export function Shell({
+/** The views that honour the remembered place, so their links carry it.
+ *
+ * Carrying it rather than leaving the cookie to speak for itself is not belt
+ * and braces. The browser reuses a page it rendered in the last thirty seconds
+ * (see `staleTimes` in next.config), and a cookie set after that render cannot
+ * reach into a page already cached. Naming the place in the link gives each
+ * place its own address, so a tab visited half a minute ago cannot come back
+ * with the whole country in it.
+ *
+ * The rest of the console is left alone: Administration, Reports and the audit
+ * trail are not filtered by geography, and a parameter they ignore would still
+ * sit in the address bar implying otherwise. */
+const PLACE_AWARE = new Set([
+  "/console",
+  "/console/empiric",
+  "/console/antibiogram",
+  "/console/organisms",
+  "/console/antibiotics",
+  "/console/specimens",
+  "/console/trends",
+  "/console/comparison",
+]);
+
+export async function Shell({
   profile,
   current,
   children,
@@ -110,6 +135,7 @@ export function Shell({
   current: string;
   children: React.ReactNode;
 }) {
+  const query = placeQuery(await currentPlace());
   const visible = NAV.filter((item) => {
     if (item.roles && !item.roles.includes(profile.role)) return false;
     if (item.permission === null) return true;
@@ -117,9 +143,11 @@ export function Shell({
     return needed.some((permission) => profile.permissions.includes(permission));
   });
   const toPill = (item: (typeof NAV)[number]): PillItem => ({
-    href: item.href,
+    href: PLACE_AWARE.has(item.href) ? `${item.href}${query}` : item.href,
     label: item.label,
     icon: item.icon,
+    // Compared against the bare path: which tab is current does not depend on
+    // which place it is showing.
     active: item.href === current,
   });
   const inRow = visible.filter((item) => item.primary).map(toPill);

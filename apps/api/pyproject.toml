@@ -29,6 +29,7 @@ dependencies = [
     # only bites where the lock is not used; capped so a lock refresh cannot
     # reintroduce it. A ceiling on a transitive dependency and nothing else.
     "opentelemetry-api<1.46",
+    "python-docx>=1.1",
 ]
 
 [project.optional-dependencies]

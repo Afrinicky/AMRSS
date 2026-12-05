@@ -36,7 +36,7 @@ from amrss.api.routers import access as access_router
 from amrss.api.routers import admin as admin_router
 from amrss.api.routers import users as user_admin
 from amrss.api.scope_resolution import resolve as resolve_scope
-from amrss.models import AppUser, District, Facility, RegionalBlock, RoleDefinition
+from amrss.models import AppUser, AuditLog, District, Facility, RegionalBlock, RoleDefinition
 from amrss.models.enums import FacilityStatus, GrantEffect, Role, ViewScope
 from amrss.security.breakpoint_scope import authority as breakpoint_authority
 from amrss.security.passwords import hash_password
@@ -615,6 +615,127 @@ class TestGrantingAViewScope:
         assert not cleared.view_scope_is_explicit
         assert cleared.view_scope == ViewScope.DISTRICT.value
 
+    def test_a_promotion_to_national_authority_carries_the_national_view(
+        self, db: Session, world: World
+    ) -> None:
+        """A regional administrator promoted to superadmin kept the regional
+        scope it was given, so it administered the country while reading one
+        region — and the Accounts screen, reading the row, said regional. The
+        role settles it, in what the account can see and in what the row says.
+        """
+        subject = world.user("regional")
+        subject.view_scope = ViewScope.REGIONAL
+        db.flush()
+
+        user_admin.update_user(
+            request(),
+            db,
+            subject.id,
+            user_admin.UserUpdate(role=Role.SUPERADMIN),
+            world.principal("national"),
+        )
+        db.refresh(subject)
+
+        assert subject.role is Role.SUPERADMIN
+        assert subject.view_scope is ViewScope.NATIONAL
+        promoted = principal_from_user(subject)
+        assert promoted.view_scope is ViewScope.NATIONAL
+        assert promoted.reads_nationally
+
+        # Narrowing it again is not on offer: national authority reads
+        # nationally, and a row saying otherwise would be a row nobody acts on.
+        back = user_admin.set_view_scope(
+            request(),
+            db,
+            subject.id,
+            user_admin.ViewScopeChange(view_scope=ViewScope.REGIONAL),
+            world.principal("national"),
+        )
+        assert back.view_scope == ViewScope.NATIONAL.value
+
+        user_admin.update_user(
+            request(),
+            db,
+            subject.id,
+            user_admin.UserUpdate(
+                role=Role.REGIONAL_AMR_ADMINISTRATOR, regional_block_id=world.block.id
+            ),
+            world.principal("national"),
+        )
+        db.refresh(subject)
+
+    def test_a_demotion_gives_the_national_view_back(self, db: Session, world: World) -> None:
+        """The other half of the same rule.
+
+        The national scope a promotion writes is not a grant anybody made, so
+        leaving it behind would turn every demotion into a silent national
+        reader — bounded on paper, reading the country in fact, with no grant
+        for a reviewer to find.
+        """
+        subject = world.user("regional")
+        subject.view_scope = None
+        db.flush()
+
+        user_admin.update_user(
+            request(),
+            db,
+            subject.id,
+            user_admin.UserUpdate(role=Role.SUPERADMIN),
+            world.principal("national"),
+        )
+        db.refresh(subject)
+        assert subject.view_scope is ViewScope.NATIONAL
+
+        user_admin.update_user(
+            request(),
+            db,
+            subject.id,
+            user_admin.UserUpdate(
+                role=Role.REGIONAL_AMR_ADMINISTRATOR, regional_block_id=world.block.id
+            ),
+            world.principal("national"),
+        )
+        db.refresh(subject)
+
+        assert subject.view_scope is None
+        assert principal_from_user(subject).view_scope is ViewScope.REGIONAL
+
+    def test_an_edit_that_is_not_a_role_change_leaves_a_granted_scope_alone(
+        self, db: Session, world: World
+    ) -> None:
+        """A national view deliberately given to a bounded account is a
+        decision, recorded with a reason. Editing that account's name must not
+        quietly undo it."""
+        subject = world.user("regional")
+        subject.view_scope = ViewScope.NATIONAL
+        db.flush()
+
+        user_admin.update_user(
+            request(),
+            db,
+            subject.id,
+            user_admin.UserUpdate(full_name="Renamed Administrator"),
+            world.principal("national"),
+        )
+        db.refresh(subject)
+
+        assert subject.view_scope is ViewScope.NATIONAL
+        subject.view_scope = None
+        db.flush()
+
+    def test_a_superadmin_whose_row_says_otherwise_still_reads_nationally(
+        self, db: Session, world: World
+    ) -> None:
+        """Rows written before the rule existed are put right by reading the
+        role rather than by a migration, so an account in that state is correct
+        from the next request rather than from the next deployment."""
+        subject = world.user("national")
+        subject.view_scope = ViewScope.FACILITY
+        db.flush()
+        assert principal_from_user(subject).view_scope is ViewScope.NATIONAL
+        subject.view_scope = ViewScope.NATIONAL
+        db.flush()
+
     def test_a_region_cannot_grant_a_national_view(self, db: Session, world: World) -> None:
         """The rule that stops a region appointing itself a second pair of eyes
         over the country."""
@@ -796,25 +917,195 @@ class TestCustomRoles:
             )
         assert refusal.value.status_code == 403
 
-    def test_a_built_in_role_cannot_be_edited(self, db: Session, world: World) -> None:
-        """Its permissions live in source, reviewed with the code that reads
-        them. Writing over them here would leave the database saying one thing
-        and the security layer doing another."""
-        builtin = db.scalar(
-            select(RoleDefinition).where(RoleDefinition.key == Role.CLINICIAN.value)
-        )
-        assert builtin is not None
-        assert builtin.is_builtin
 
+class TestChangingABuiltInTier:
+    """A tier's permissions, changed from a screen rather than by a release.
+
+    The source table still applies to every tier nobody has touched, which is
+    what these first assertions are about: the mechanism has to be invisible
+    until somebody uses it.
+    """
+
+    @staticmethod
+    def _tier(db: Session, role: Role) -> RoleDefinition:
+        definition = db.scalar(select(RoleDefinition).where(RoleDefinition.key == role.value))
+        assert definition is not None and definition.is_builtin
+        return definition
+
+    def test_a_tier_nobody_has_touched_reads_as_the_release_shipped_it(
+        self, db: Session, world: World
+    ) -> None:
+        tier = self._tier(db, Role.CLINICIAN)
+        info = access_router._role_info(db, world.principal("national"), tier)
+        assert not info.is_overridden
+        assert info.permissions == info.builtin_permissions
+        assert info.editable
+
+    def test_changing_a_tier_changes_what_its_accounts_may_do(
+        self, db: Session, world: World
+    ) -> None:
+        """The whole point. An override stored, displayed and audited but never
+        applied to anybody would be worse than no feature at all."""
+        tier = self._tier(db, Role.CLINICIAN)
+        shipped = sorted(p.value for p in permissions_for(Role.CLINICIAN))
+        assert Permission.VIEW_OWN_FACILITY.value not in shipped
+
+        access_router.edit_role(
+            request(),
+            db,
+            tier.id,
+            access_router.RoleEdit(permissions=[*shipped, Permission.VIEW_OWN_FACILITY.value]),
+            world.principal("national"),
+        )
+
+        db.expire_all()
+        assert Permission.VIEW_OWN_FACILITY in world.principal("clinician").permissions
+
+        # And putting it back takes it away again, from the same account.
+        access_router.edit_role(
+            request(),
+            db,
+            tier.id,
+            access_router.RoleEdit(restore_builtin=True),
+            world.principal("national"),
+        )
+        db.expire_all()
+        assert Permission.VIEW_OWN_FACILITY not in world.principal("clinician").permissions
+        assert self._tier(db, Role.CLINICIAN).permission_override is None
+
+    def test_taking_a_permission_away_takes_it_away(self, db: Session, world: World) -> None:
+        """Removal is the half that is easy to get wrong: a set stored as the
+        permissions to add would leave the tier's own set still underneath."""
+        tier = self._tier(db, Role.CLINICIAN)
+        shipped = sorted(p.value for p in permissions_for(Role.CLINICIAN))
+        kept = [value for value in shipped if value != Permission.VIEW_CROSS_FACILITY.value]
+
+        access_router.edit_role(
+            request(),
+            db,
+            tier.id,
+            access_router.RoleEdit(permissions=kept),
+            world.principal("national"),
+        )
+        db.expire_all()
+        assert Permission.VIEW_CROSS_FACILITY not in world.principal("clinician").permissions
+
+        access_router.edit_role(
+            request(),
+            db,
+            tier.id,
+            access_router.RoleEdit(restore_builtin=True),
+            world.principal("national"),
+        )
+        db.expire_all()
+
+    def test_saving_the_shipped_set_stores_no_override(self, db: Session, world: World) -> None:
+        """Opening a tier, looking at it and saving must not thereafter mark it
+        as deliberately changed — the mark is how a reader tells the two
+        apart."""
+        tier = self._tier(db, Role.CLINICIAN)
+        shipped = sorted(p.value for p in permissions_for(Role.CLINICIAN))
+        info = access_router.edit_role(
+            request(),
+            db,
+            tier.id,
+            access_router.RoleEdit(permissions=shipped),
+            world.principal("national"),
+        )
+        assert not info.is_overridden
+        assert self._tier(db, Role.CLINICIAN).permission_override is None
+
+    def test_the_superadmin_tier_is_refused(self, db: Session, world: World) -> None:
+        """The floor under every other change here. If the tier that
+        administers accounts could have that taken away from a screen, one save
+        would leave nobody able to undo it."""
+        tier = self._tier(db, Role.SUPERADMIN)
         with pytest.raises(HTTPException) as refusal:
             access_router.edit_role(
                 request(),
                 db,
-                builtin.id,
-                access_router.RoleEdit(permissions=[Permission.PURGE_DATA.value]),
+                tier.id,
+                access_router.RoleEdit(permissions=[]),
                 world.principal("national"),
             )
         assert refusal.value.status_code == 409
+        assert not access_router._role_info(db, world.principal("national"), tier).editable
+
+    def test_a_national_only_permission_cannot_be_written_into_a_tier(
+        self, db: Session, world: World
+    ) -> None:
+        """Granting ``data:purge`` to a named account is reviewable; making
+        every clinician hold it is not. The national-only list is about who may
+        hold these at all, so it binds the tier as well as the grant."""
+        tier = self._tier(db, Role.CLINICIAN)
+        for permission in (Permission.PURGE_DATA, Permission.READ_AUDIT):
+            with pytest.raises(HTTPException) as refusal:
+                access_router.edit_role(
+                    request(),
+                    db,
+                    tier.id,
+                    access_router.RoleEdit(permissions=[permission.value]),
+                    world.principal("national"),
+                )
+            assert refusal.value.status_code == 422
+        assert self._tier(db, Role.CLINICIAN).permission_override is None
+
+    def test_a_tier_takes_permissions_or_a_restore_and_nothing_else(
+        self, db: Session, world: World
+    ) -> None:
+        """Rank and geography are what a tier *is*; renaming one from a screen
+        would leave half the system talking about something that no longer
+        exists by that name."""
+        tier = self._tier(db, Role.CLINICIAN)
+        with pytest.raises(HTTPException) as refusal:
+            access_router.edit_role(
+                request(),
+                db,
+                tier.id,
+                access_router.RoleEdit(name="Clinicians, renamed"),
+                world.principal("national"),
+            )
+        assert refusal.value.status_code == 422
+
+    def test_a_region_cannot_change_a_tier(self, db: Session, world: World) -> None:
+        tier = self._tier(db, Role.CLINICIAN)
+        with pytest.raises(HTTPException) as refusal:
+            access_router.edit_role(
+                request(),
+                db,
+                tier.id,
+                access_router.RoleEdit(restore_builtin=True),
+                world.principal("regional"),
+            )
+        assert refusal.value.status_code == 403
+
+    def test_the_change_is_recorded(self, db: Session, world: World) -> None:
+        """A tier is what everybody's authority is built out of. A change to one
+        that left no trace would be the least reviewable act in the system."""
+        tier = self._tier(db, Role.CLINICIAN)
+        shipped = sorted(p.value for p in permissions_for(Role.CLINICIAN))
+        access_router.edit_role(
+            request(),
+            db,
+            tier.id,
+            access_router.RoleEdit(permissions=[*shipped, Permission.VIEW_OWN_FACILITY.value]),
+            world.principal("national"),
+        )
+        entry = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.entity_id == str(tier.id))
+            .order_by(AuditLog.occurred_at.desc())
+        ).first()
+        assert entry is not None
+        assert entry.after_state is not None and entry.after_state["is_overridden"] is True
+
+        access_router.edit_role(
+            request(),
+            db,
+            tier.id,
+            access_router.RoleEdit(restore_builtin=True),
+            world.principal("national"),
+        )
 
     def test_a_built_in_role_cannot_be_deleted(self, db: Session, world: World) -> None:
         builtin = db.scalar(

@@ -401,6 +401,8 @@ export const api = {
   qualityDashboard: (params?: Record<string, string | undefined>) =>
     request<QualityDashboard>(`/api/v1/quality/dashboard${queryString(params)}`),
   reports: () => request<ReportSummary[]>("/api/v1/reports"),
+  generateReport: (payload: ReportRequest) =>
+    send<ReportSummary>("/api/v1/reports", "POST", payload),
   comparison: (params?: Record<string, string | undefined>) =>
     request<Comparison>(`/api/v1/surveillance/comparison${queryString(params)}`),
   trend: (params: Record<string, string | undefined>) =>
@@ -966,6 +968,13 @@ export interface RoleInfo {
   default_view_scope: string;
   account_count: number;
   editable: boolean;
+  /** For a built-in tier: the permissions the release shipped it with. Equal to
+   * `permissions` wherever nobody has changed it, and empty for a custom role,
+   * which has no shipped set to differ from. */
+  builtin_permissions: string[];
+  /** Whether a tier's permissions have been deliberately changed from what the
+   * release shipped. */
+  is_overridden: boolean;
 }
 
 export interface AccessCatalogue {
@@ -991,6 +1000,8 @@ export interface RoleEdit {
   permissions?: string[];
   default_view_scope?: string | null;
   is_active?: boolean;
+  /** Built-in tiers only: drop the override and go back to the shipped set. */
+  restore_builtin?: boolean;
 }
 
 export interface UserCreate {
@@ -1341,6 +1352,18 @@ export interface ReportSummary {
   facilities_excluded: number;
   notes: string | null;
   formats: string[];
+}
+
+export interface ReportRequest {
+  period: "monthly" | "quarterly" | "annual" | "ad_hoc";
+  /** Any date inside the period, for a scheduled cadence; the calendar bounds
+   * are derived at the API. An ad-hoc report states both ends instead. */
+  anchor?: string;
+  period_start?: string;
+  period_end?: string;
+  district_id?: string | null;
+  facility_id?: string | null;
+  notes?: string | null;
 }
 
 // ---- Comparison heat map (SDD 11.2) ----------------------------------------

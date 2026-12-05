@@ -101,6 +101,25 @@ class AppUser(Base, TimestampMixin):
     role_definition: Mapped["RoleDefinition | None"] = relationship(
         lazy="joined", foreign_keys=[role_definition_id]
     )
+
+    #: The row for this account's built-in tier, matched on the tier itself
+    #: rather than through a key, because an account on a tier holds no
+    #: reference to it — ``role_definition_id`` is what a *custom* role sets.
+    #: Read-only and eager for the same reason as the line above: it is
+    #: consulted on every authenticated request, to see whether the tier's
+    #: permissions have been deliberately changed from what the release
+    #: shipped. Without it an override would be stored, displayed, audited and
+    #: never actually applied to anybody.
+    tier_definition: Mapped["RoleDefinition | None"] = relationship(
+        "RoleDefinition",
+        primaryjoin=(
+            "and_(foreign(AppUser.role) == remote(RoleDefinition.base_role), "
+            "RoleDefinition.is_builtin.is_(True))"
+        ),
+        viewonly=True,
+        uselist=False,
+        lazy="joined",
+    )
     permission_grants: Mapped[list["UserPermissionGrant"]] = relationship(
         back_populates="user",
         lazy="selectin",
@@ -113,12 +132,19 @@ class RoleDefinition(Base, TimestampMixin):
     """A role, as data.
 
     Built-in roles get a row here too, so one list answers "what roles exist
-    and what may each do" — but their ``permissions`` column is not read:
-    ``amrss.security.permissions.ROLE_PERMISSIONS`` stays authoritative for
-    them, and ``is_builtin`` makes the row read-only at the API. A built-in role
-    whose definition could be edited at runtime would mean the table in code and
-    the table in the database disagreeing about who may publish breakpoints,
-    and the code would win silently.
+    and what may each do". Their ``permissions`` column is not read:
+    ``amrss.security.permissions.ROLE_PERMISSIONS`` is what a built-in tier
+    carries unless somebody has deliberately said otherwise, and that saying
+    otherwise is ``permission_override`` — a column that is NULL for every tier
+    nobody has touched.
+
+    The override is a separate column rather than a write over ``permissions``
+    because the danger in an editable tier is not the editing, it is not being
+    able to see that it happened. With the source set and the chosen set stored
+    apart, a screen can show exactly what was added and what was taken away,
+    and one action puts the tier back to what the release shipped. A single
+    mutable column would have left the database quietly disagreeing with the
+    code and no way to tell which was meant.
 
     A custom role is the editable case: a name, a description, a tier it
     inherits its scope and rank from, and a permission set the national
@@ -145,6 +171,13 @@ class RoleDefinition(Base, TimestampMixin):
     #: against ``Permission`` when written, so an unknown string cannot sit here
     #: silently granting nothing — or, worse, matching a permission added later.
     permissions: Mapped[list[str]] = mapped_column(ARRAY(String(64)), nullable=False, default=list)
+
+    #: A built-in tier's permissions, where the national authority has chosen a
+    #: set other than the one in source. NULL — the normal state — means the
+    #: source table applies. Never set on a custom role, which has nothing to
+    #: override, and never on the superadmin tier, which is refused at the API
+    #: so that there is always an account able to undo a change made here.
+    permission_override: Mapped[list[str] | None] = mapped_column(ARRAY(String(64)))
 
     #: The view scope accounts of this role get when they name none.
     default_view_scope: Mapped[ViewScope | None] = mapped_column(pg_enum(ViewScope, "view_scope"))

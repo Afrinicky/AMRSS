@@ -8,6 +8,7 @@ import { FilterBar, scopeParams } from "@/components/filter-bar";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { SirCell } from "@/components/statistic";
 import { api } from "@/lib/api";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 
 export const metadata = { title: "Antibiogram" };
@@ -34,11 +35,12 @@ export default async function AntibiogramPage({
   // series. On a small shared instance that is the difference between one slow
   // round-trip and three, and it is the whole reason a tab change felt heavy.
   const params = await searchParams;
+  const place = await currentPlace(params);
   const [profile, scope, antibiogram] = await Promise.all([
     requireProfile(),
     api.scope(),
     api.antibiogram({
-      ...scopeParams(params),
+      ...scopeParams(place),
       care_setting: params.care_setting,
       date_from: params.date_from,
       date_to: params.date_to,
@@ -74,9 +76,9 @@ export default async function AntibiogramPage({
 
         <FilterBar
           scope={scope}
-          regionalBlockId={params.regional_block_id}
-          districtId={params.district_id}
-          facilityId={params.facility_id}
+          regionalBlockId={place.regional_block_id}
+          districtId={place.district_id}
+          facilityId={place.facility_id}
           careSetting={params.care_setting}
           dateFrom={params.date_from}
           dateTo={params.date_to}
