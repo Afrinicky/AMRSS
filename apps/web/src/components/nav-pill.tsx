@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { NavGlyph, type NavIcon } from "@/components/nav-icons";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 /**
  * The navigation: one floating pill holding the mark, the destinations and the
@@ -193,6 +194,7 @@ export function NavPill({
   const tabs = useRef<Array<HTMLElement | null>>([]);
   const moreButton = useRef<HTMLButtonElement | null>(null);
   const panelId = useId();
+  const sidebarId = `${panelId}-sidebar`;
 
   // The overflow control counts as a tab for the indicator, and it carries the
   // current-page marking when the page being shown is behind it — otherwise
@@ -283,6 +285,18 @@ export function NavPill({
     };
   }, [menu, compact, closeAll]);
 
+  // The page does not scroll behind an open drawer. Without this, a flick
+  // meant for the thirteen entries scrolls the antibiogram underneath and the
+  // drawer stays where it is, which reads as the gesture having missed.
+  useEffect(() => {
+    if (!compact) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [compact]);
+
   // Touch reports a hover on tap and keeps it until the next tap elsewhere,
   // which would park the indicator on a tab nobody is pointing at. Only a real
   // pointer moves it.
@@ -290,8 +304,6 @@ export function NavPill({
     if (event.pointerType !== "mouse") return;
     setPointing(index);
   };
-
-  const panelItems = compact ? [...items, ...overflow] : overflow;
 
   return (
     <div ref={dock} className="nav-dock sticky top-0 z-40">
@@ -353,7 +365,7 @@ export function NavPill({
         <button
           type="button"
           aria-expanded={compact}
-          aria-controls={compact ? panelId : undefined}
+          aria-controls={sidebarId}
           onClick={() => setCompact((open) => !open)}
           className="nav-compact ml-auto flex xl:hidden"
         >
@@ -400,17 +412,14 @@ export function NavPill({
         </span>
       </div>
 
-      {/* The band has no padding of its own, so the panel brings its own gutter
-          rather than sitting flush against the window's edges. */}
-      {menu || compact ? (
+      {/* The overflow, on a wide window. The band has no padding of its own,
+          so the panel brings its own gutter rather than sitting flush against
+          the window's edges. */}
+      {menu ? (
         <div className="px-3 pb-3 sm:px-4">
-          <div
-            id={panelId}
-            role="menu"
-            className={`nav-panel mx-auto p-2 ${compact ? "max-w-[1440px]" : "max-w-2xl"}`}
-          >
+          <div id={panelId} role="menu" className="nav-panel mx-auto max-w-2xl p-2">
             <div className="grid gap-1 sm:grid-cols-2">
-              {panelItems.map((item) => (
+              {overflow.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
@@ -424,15 +433,66 @@ export function NavPill({
                 </Link>
               ))}
             </div>
-
-            {compact ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-white/15 px-1 pt-3">
-                {trailing}
-              </div>
-            ) : null}
           </div>
         </div>
       ) : null}
+
+      {/* On a phone the same destinations are a sidebar rather than a panel
+          under the bar. A panel pushed the page down and put thirteen entries
+          in a two-column grid the thumb had to aim at; a sidebar gives each
+          one a full-width row at the edge the thumb already rests on, and
+          leaves the page where it was underneath.
+
+          Always in the DOM, so it can slide rather than appear, and `inert`
+          while closed so nothing inside it takes focus or reaches a screen
+          reader. */}
+      <div className="nav-sidebar-layer xl:hidden" data-open={compact ? "" : undefined}>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden
+          className="nav-scrim"
+          onClick={closeAll}
+        />
+        <aside
+          id={sidebarId}
+          aria-label="Main"
+          className="nav-sidebar"
+          inert={!compact}
+        >
+          <div className="nav-sidebar-head">
+            <span className="text-sm font-medium text-on-brand">Menu</span>
+            <button
+              type="button"
+              onClick={closeAll}
+              aria-label="Close the menu"
+              className="nav-sidebar-close"
+            >
+              <span aria-hidden>×</span>
+            </button>
+          </div>
+
+          <nav aria-label="Destinations" className="nav-sidebar-list">
+            {[...items, ...overflow].map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={item.active ? "page" : undefined}
+                onClick={closeAll}
+                className={`nav-panel-item ${item.active ? "is-current" : ""}`}
+              >
+                <NavGlyph name={item.icon} className="size-[18px] shrink-0" />
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+
+          <div className="nav-sidebar-foot">
+            <ThemeToggle />
+            <div className="flex flex-wrap items-center gap-2">{trailing}</div>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

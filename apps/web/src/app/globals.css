@@ -97,60 +97,74 @@
   --radius-card: 12px;
 }
 
-:root:not([data-theme="light"]) {
-  @media (prefers-color-scheme: dark) {
-    --color-brand-50: #0e1a13;
-    --color-brand-100: #14261b;
-    --color-brand-300: #2e6b49;
-    --color-brand-600: #39a16c;
-    /* Lifted from #2e8a5b, which measured 4.22:1 as link text on the dark page
-     * and so missed AA by a hair on every "Explore agents →" and "sign in".
-     * #3f9e68 is 5.3:1 there and still reads as the pressed/secondary green
-     * beside --brand-600. */
-    --color-brand-700: #3f9e68;
-    --color-brand-800: #2b7d55;
-    --color-brand-900: #d6f0e1;
+/* The dark theme, applied only where somebody has asked for it.
+ *
+ * It used to follow `prefers-color-scheme`, which meant a phone set to dark —
+ * most phones, after sunset, without anybody choosing anything — opened AMRSS
+ * dark. That is the wrong default for this application. The figures here are
+ * read beside printed antibiograms and projected in meeting rooms, and the
+ * light theme is the one those comparisons are made against; a clinician
+ * showing a colleague a susceptibility table should not be handing over a
+ * different-looking document from the one in the report. So light is the
+ * default on every device, and dark is a choice, remembered per browser. */
+:root[data-theme="dark"] {
+  --color-brand-50: #0e1a13;
+  --color-brand-100: #14261b;
+  --color-brand-300: #2e6b49;
+  --color-brand-600: #39a16c;
+  /* Lifted from #2e8a5b, which measured 4.22:1 as link text on the dark page
+   * and so missed AA by a hair on every "Explore agents →" and "sign in".
+   * #3f9e68 is 5.3:1 there and still reads as the pressed/secondary green
+   * beside --brand-600. */
+  --color-brand-700: #3f9e68;
+  --color-brand-800: #2b7d55;
+  --color-brand-900: #d6f0e1;
 
-    /* The chrome darkens as the page darkens. See the light-theme block: these
-     * exist precisely so the header does not invert into a light slab. */
-    --color-chrome-from: #0d2c1d;
-    --color-chrome-to: #071a11;
-    --color-chrome-ink: #e4f2ea;
-    --color-chrome-ink-muted: #8fb6a0;
+  /* The chrome darkens as the page darkens. See the light-theme block: these
+   * exist precisely so the header does not invert into a light slab. */
+  --color-chrome-from: #0d2c1d;
+  --color-chrome-to: #071a11;
+  --color-chrome-ink: #e4f2ea;
+  --color-chrome-ink-muted: #8fb6a0;
 
-    --color-surface: #0f1512;
-    --color-surface-muted: #101814;
-    --color-surface-tint: #16211b;
-    --color-line: #26312c;
-    /* Kept in step with --chrome-ink / --chrome-ink-muted above: these are the
-     * names the markup uses, and text on chrome must follow the chrome. */
-    --color-on-brand: #e4f2ea;
-    --color-on-brand-muted: #8fb6a0;
-    --color-accent: #f0cf6b;
-    --color-accent-strong: #e3b840;
-    --color-accent-soft: #4a3c14;
-    --color-ink: #e8efea;
-    --color-ink-muted: #9aaaa2;
-    --color-sir-s: #3fb07f;
-    --color-sir-i: #e0a030;
-    --color-sir-r: #e06a5e;
-    --color-sir-nt: #6e7c77;
-    --color-insufficient: #1c2420;
-    --color-insufficient-ink: #7c8a84;
-    --color-count: #d4576f;
-    /* Lifted for a dark ground: the light-theme series colours are mid-tone and
-     * sit too close to the surface once the page inverts. */
-    --color-series-1: #6f9fe8;
-    --color-series-2: #e0975a;
-    --color-series-3: #a98fd6;
-    --color-series-4: #4ec2c4;
-    --color-series-5: #dd82ae;
-    --color-series-6: #c3b544;
-  }
+  --color-surface: #0f1512;
+  --color-surface-muted: #101814;
+  --color-surface-tint: #16211b;
+  --color-line: #26312c;
+  /* Kept in step with --chrome-ink / --chrome-ink-muted above: these are the
+   * names the markup uses, and text on chrome must follow the chrome. */
+  --color-on-brand: #e4f2ea;
+  --color-on-brand-muted: #8fb6a0;
+  --color-accent: #f0cf6b;
+  --color-accent-strong: #e3b840;
+  --color-accent-soft: #4a3c14;
+  --color-ink: #e8efea;
+  --color-ink-muted: #9aaaa2;
+  --color-sir-s: #3fb07f;
+  --color-sir-i: #e0a030;
+  --color-sir-r: #e06a5e;
+  --color-sir-nt: #6e7c77;
+  --color-insufficient: #1c2420;
+  --color-insufficient-ink: #7c8a84;
+  --color-count: #d4576f;
+  /* Lifted for a dark ground: the light-theme series colours are mid-tone and
+   * sit too close to the surface once the page inverts. */
+  --color-series-1: #6f9fe8;
+  --color-series-2: #e0975a;
+  --color-series-3: #a98fd6;
+  --color-series-4: #4ec2c4;
+  --color-series-5: #dd82ae;
+  --color-series-6: #c3b544;
 }
 
+/* Form controls, scrollbars and the canvas follow the theme rather than the
+ * operating system, for the same reason the tokens above do. */
 html {
-  color-scheme: light dark;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 body {
@@ -776,9 +790,211 @@ body {
   }
 }
 
+/* ---- The mobile sidebar --------------------------------------------------
+ *
+ * Below `xl` the navigation is a drawer at the right edge rather than a panel
+ * beneath the bar: it is the edge the thumb already rests on, and it is the
+ * edge the control that opens it sits at, so the panel comes from where it was
+ * asked for.
+ *
+ * It is always in the DOM and always positioned, so opening it is a transform
+ * rather than an appearance. A panel that mounts cannot slide, and a drawer
+ * that pops is a drawer nobody believes is attached to the button. `inert` on
+ * the panel keeps it out of the tab order and the accessibility tree while it
+ * is closed, which is the part that `visibility: hidden` alone would not do
+ * during the transition. */
+.nav-sidebar-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  /* Closed, the layer passes every pointer straight through to the page. The
+   * panel re-enables them for itself. */
+  pointer-events: none;
+  /* The closed panel is parked just outside the right edge. Clipped here, so
+   * it cannot lend the document a horizontal scrollbar on its way there. */
+  overflow: hidden;
+}
+
+.nav-scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  background: rgb(4 14 9 / 0.5);
+  opacity: 0;
+  transition: opacity 220ms var(--ease-out);
+}
+
+.nav-sidebar-layer[data-open] .nav-scrim {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.nav-sidebar {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(19rem, 84vw);
+  background: linear-gradient(180deg, var(--color-chrome-from) 0%, var(--color-chrome-to) 100%);
+  color: var(--color-on-brand);
+  box-shadow:
+    inset 1px 0 0 color-mix(in srgb, var(--color-accent) 26%, transparent),
+    -24px 0 48px -28px rgb(0 0 0 / 0.8);
+  /* The extra percent covers the shadow, which would otherwise sit visible
+   * against the right edge while the panel is closed. */
+  transform: translateX(101%);
+  transition: transform 260ms var(--ease-out);
+  overscroll-behavior: contain;
+}
+
+.nav-sidebar-layer[data-open] .nav-sidebar {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.nav-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1rem 0.75rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+}
+
+.nav-sidebar-close {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--color-chrome-ink-muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.nav-sidebar-close:hover {
+  background-color: rgb(255 255 255 / 0.1);
+  color: var(--color-chrome-ink);
+}
+
+/* The destinations scroll and the account block does not: on a short phone in
+ * landscape the thirteen entries do not fit, and "Sign out" scrolling off the
+ * bottom is the one thing that must not happen. */
+.nav-sidebar-list {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.6rem;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.nav-sidebar-foot {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem 0.9rem calc(0.9rem + env(safe-area-inset-bottom));
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+}
+
+/* ---- Light or dark -------------------------------------------------------
+ *
+ * Two halves and a knob that slides between them. The knob is the only thing
+ * that moves, it moves by a transform, and the labels stay put — so the
+ * control reads as one object changing state rather than two buttons swapping
+ * appearance. */
+.theme-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(255 255 255 / 0.07);
+}
+
+.theme-switch-knob {
+  position: absolute;
+  inset: 0.2rem auto 0.2rem 0.2rem;
+  width: calc(50% - 0.325rem);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 48%, transparent);
+  /* No transition until the switch knows which half it is under: the first
+   * paint must not slide in from the left. */
+  opacity: 0;
+}
+
+.theme-switch[data-theme] .theme-switch-knob {
+  opacity: 1;
+  transition:
+    transform 220ms var(--ease-out),
+    opacity 120ms ease;
+}
+
+.theme-switch[data-theme="dark"] .theme-switch-knob {
+  transform: translateX(calc(100% + 0.25rem));
+}
+
+.theme-switch-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-chrome-ink-muted);
+  transition: color 160ms ease;
+}
+
+.theme-switch-option[aria-pressed="true"] {
+  color: var(--color-chrome-ink);
+}
+
+.theme-switch-option:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .theme-switch-option:hover {
+    color: var(--color-chrome-ink);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nav-rail[data-ready] {
     transition: opacity 180ms var(--ease-out);
+  }
+
+  /* The drawer still arrives from the edge it belongs to, but without the
+   * travel: it fades, which keeps the relationship to the button without
+   * moving a quarter of the screen. */
+  .nav-sidebar {
+    transition: opacity 200ms var(--ease-out);
+    transform: none;
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .nav-sidebar-layer[data-open] .nav-sidebar {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  .theme-switch[data-theme] .theme-switch-knob {
+    transition: opacity 120ms ease;
+  }
+
+  .theme-switch-option:active {
+    transform: none;
   }
 
   .nav-tab:active {
