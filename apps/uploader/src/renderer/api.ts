@@ -54,8 +54,23 @@ export interface ValidationIssue {
   code: string;
   field: string | null;
   message: string;
+  /** The WHONET column a result-level finding is about. Null for row-level. */
+  readingColumn: string | null;
   currentValue: string | null;
   suggestion: { value: string; rationale: string } | null;
+}
+
+/** Enough of a flagged row to find the specimen it came from. */
+export interface FlaggedRecord {
+  rowKey: string;
+  rowIndex: number;
+  patientIdentifier: string | null;
+  specimenNumber: string | null;
+  specimenDate: string | null;
+  organismCode: string | null;
+  specimenTypeCode: string | null;
+  blocking: number;
+  advisory: number;
 }
 
 export interface ValidationReport {
@@ -63,6 +78,7 @@ export interface ValidationReport {
   blocking: number;
   advisory: number;
   blockedRowKeys: string[];
+  flagged: FlaggedRecord[];
   recordsExamined: number;
   recordsReady: number;
   byCode: Array<{ code: string; severity: Severity; count: number; rows: number }>;
@@ -119,6 +135,7 @@ export interface WorkspaceSnapshot {
   validation: ValidationReport | null;
 }
 
+/** The schedule as it is stored. This is exactly what `settings()` returns. */
 export interface Schedule {
   mode: "manual" | "automatic";
   frequency: "hourly" | "daily" | "weekly" | "monthly" | "interval";
@@ -129,6 +146,17 @@ export interface Schedule {
   requireValidation: boolean;
   requireValidatedSignOff: boolean;
   retryMinutes: number;
+}
+
+/**
+ * The schedule as the status payload reports it: the stored fields plus the
+ * two the main process computes.
+ *
+ * Kept separate from `Schedule` because it is not what `settings()` returns,
+ * and a type that claimed otherwise is how the settings page came to render
+ * the word "undefined" at a laboratory.
+ */
+export interface ScheduleStatus extends Schedule {
   description: string;
   nextRunAt: string | null;
 }
@@ -157,7 +185,7 @@ export interface Status {
   webUrl: string;
   connection: ConnectionStatus;
   setupComplete: boolean;
-  schedule: Schedule;
+  schedule: ScheduleStatus;
   realtime: { enabled: boolean; pollSeconds: number };
   connectivitySettings: {
     pollSeconds: number;
@@ -239,6 +267,16 @@ export interface GridResponse {
   breakpointLabel: string | null;
 }
 
+export interface RecordReading {
+  column: string;
+  code: string;
+  name: string;
+  raw: string;
+  method: string;
+  corrected: boolean;
+  originalValue: string | null;
+}
+
 export interface RecordDetail {
   record: {
     key: string;
@@ -248,6 +286,9 @@ export interface RecordDetail {
     specimenTypeCode: string | null;
     specimenName: string | null;
     values: Record<string, string | null>;
+    /** Which WHONET file holds this row, where more than one is open. */
+    sourceLabel: string | null;
+    readings: RecordReading[];
   };
   issues: ValidationIssue[];
   corrections: Record<
@@ -689,6 +730,12 @@ export interface Bridge {
     note?: string;
   }): Promise<Outcome>;
   clearCorrection(input: { rowKey: string; field: string }): Promise<Outcome>;
+  correctReading(input: {
+    rowKey: string;
+    column: string;
+    value: string | null;
+  }): Promise<Outcome>;
+  clearReadingCorrection(input: { rowKey: string; column: string }): Promise<Outcome>;
   excludeRow(input: { rowKey: string; reason: string }): Promise<Outcome>;
   restoreRow(input: { rowKey: string }): Promise<Outcome>;
   mappings(): Promise<{

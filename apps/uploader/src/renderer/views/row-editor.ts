@@ -13,9 +13,19 @@
  *   change is reviewable and can be undone.
  */
 
-import { api } from "../api.js";
+import { api, type RecordDetail, type RecordReading } from "../api.js";
 import type { ViewContext } from "../app.js";
-import { button, el, modal, notice, select, tally, textInput, toast } from "../ui.js";
+import {
+  badge,
+  button,
+  el,
+  modal,
+  notice,
+  select,
+  tally,
+  textInput,
+  toast,
+} from "../ui.js";
 
 const FIELD_LABELS: Record<string, string> = {
   specimenDate: "Specimen date",
@@ -38,14 +48,20 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
   const body = el("div");
   const record = detail.record;
 
-  body.append(
-    el("p", {
-      className: "small muted",
-      text: `Row ${record.rowIndex} · ${record.organismName ?? record.organismCode ?? "no organism"} · ${
-        record.specimenName ?? record.specimenTypeCode ?? "no specimen type"
-      }`,
-    }),
-  );
+  // What someone needs to find this row again in WHONET: the file it is in,
+  // the specimen number written on the plate, and the patient identifier —
+  // never the ordinal alone, which is not what anybody searches by.
+  const trail = [
+    record.sourceLabel ? `File ${record.sourceLabel}` : null,
+    `Row ${record.rowIndex}`,
+    record.values.specimenNumber ? `Specimen ${record.values.specimenNumber}` : null,
+    record.values.patientIdentifier ? `Patient ${record.values.patientIdentifier}` : null,
+    record.values.specimenDate || null,
+    record.organismName ?? record.organismCode ?? "no organism",
+    record.specimenName ?? record.specimenTypeCode ?? "no specimen type",
+  ].filter(Boolean);
+
+  body.append(el("p", { className: "small muted", text: trail.join(" · ") }));
 
   if (detail.issues.length > 0) {
     for (const issue of detail.issues) {
@@ -126,8 +142,11 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
     }
     if (suggestion) help.push(`Suggested: ${suggestion.value} — ${suggestion.rationale}.`);
 
+    // The field a finding names is marked, so a record with eight fields and
+    // one gap does not have to be read through to find the gap.
+    const flagged = detail.issues.some((issue) => issue.field === field);
     const wrapper = el("div", {
-      className: "field",
+      className: flagged ? "field flagged" : "field",
       children: [
         el("label", { text: FIELD_LABELS[field]! }),
         input,
@@ -169,6 +188,9 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
     body.append(wrapper);
   }
 
+  const readingEdits = new Map<string, string | null>();
+  body.append(resultsSection(detail, readingEdits, rowKey, context, () => close()));
+
   body.append(
     el("p", {
       className: "small muted",
@@ -197,18 +219,137 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
     button(
       "Save corrections",
       async () => {
-        if (edits.size === 0) {
+        // Fields and results are saved by the same button. Two save buttons on
+        // one panel is how an edit gets silently thrown away.
+        if (edits.size === 0 && readingEdits.size === 0) {
           close();
           return;
         }
         for (const [field, value] of edits) {
           await api.correct({ rowKey, field, value });
         }
+        for (const [column, value] of readingEdits) {
+          await api.correctReading({ rowKey, column, value });
+        }
         close();
         await context.refresh();
-        toast(`${tally(edits.size, "correction")} saved. The WHONET file is unchanged.`);
+        toast(
+          `${tally(edits.size + readingEdits.size, "correction")} saved. The WHONET file is unchanged.`,
+        );
       },
       "primary",
     ),
   ]);
+}
+
+/**
+ * The susceptibility results, editable one cell at a time.
+ *
+ * A zone of 350 mm is a transposed digit in one cell, and until this existed
+ * the only remedy the uploader offered was holding the whole isolate back —
+ * throwing away every other agent tested on the plate to deal with one. So the
+ * cell is editable here, and a result nobody can stand behind can be withdrawn
+ * instead of corrected, which is the honest answer when the plate is gone.
+ *
+ * Whatever is typed goes back through the reader the file itself goes through,
+ * so "18" means a zone exactly as "18" in WHONET would, and "R" means a
+ * category the laboratory recorded. Nothing about what a cell means is decided
+ * in two places.
+ */
+function resultsSection(
+  detail: RecordDetail,
+  edits: Map<string, string | null>,
+  rowKey: string,
+  context: ViewContext,
+  close: () => void,
+): HTMLElement {
+  const readings = detail.record.readings;
+  const flaggedColumns = new Set(
+    detail.issues
+      .map((issue) => issue.readingColumn)
+      .filter((column): column is string => Boolean(column)),
+  );
+
+  const section = el("div", {
+    children: [
+      el("h4", { text: "Susceptibility results" }),
+      el("p", {
+        className: "small muted",
+        text:
+          readings.length === 0
+            ? "No antimicrobial was tested on this isolate."
+            : "Type a zone in millimetres, an MIC, or a category (S, I, R), then save below. Clear a box to withdraw a result the laboratory cannot stand behind — the isolate still uploads, without that agent.",
+      }),
+    ],
+  });
+
+  if (readings.length === 0) return section;
+
+  // Flagged results first. A plate with thirty agents and one bad cell should
+  // not need scrolling to find the cell.
+  const ordered = [...readings].sort((a, b) => {
+    const left = flaggedColumns.has(a.column) ? 0 : 1;
+    const right = flaggedColumns.has(b.column) ? 0 : 1;
+    return left === right ? a.name.localeCompare(b.name) : left - right;
+  });
+
+  for (const reading of ordered) {
+    section.append(
+      readingField(reading, flaggedColumns.has(reading.column), edits, rowKey, context, close),
+    );
+  }
+
+  return section;
+}
+
+function readingField(
+  reading: RecordReading,
+  flagged: boolean,
+  edits: Map<string, string | null>,
+  rowKey: string,
+  context: ViewContext,
+  close: () => void,
+): HTMLElement {
+  const input = textInput(reading.raw, {
+    placeholder: "cleared — not tested",
+    onInput: (value) => edits.set(reading.column, value.trim() === "" ? null : value.trim()),
+  });
+
+  const label = el("label", {
+    children: [
+      el("span", { text: `${reading.name} · ${reading.column}` }),
+      flagged ? badge("bad", "finding") : null,
+      reading.corrected ? badge("", "corrected") : null,
+    ].filter(Boolean) as Node[],
+  });
+
+  return el("div", {
+    className: flagged ? "field flagged" : "field",
+    children: [
+      label,
+      input,
+      reading.corrected
+        ? el("div", {
+            className: "help",
+            text: `Corrected here. The file says "${reading.originalValue ?? "(blank)"}".`,
+          })
+        : null,
+      reading.corrected
+        ? button(
+            "Undo this correction",
+            async () => {
+              const result = await api.clearReadingCorrection({
+                rowKey,
+                column: reading.column,
+              });
+              toast(result.message, result.ok ? "ok" : "warn");
+              close();
+              await context.refresh();
+            },
+            "link",
+            { small: true },
+          )
+        : null,
+    ],
+  });
 }

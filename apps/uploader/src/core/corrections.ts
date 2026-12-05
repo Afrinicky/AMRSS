@@ -21,8 +21,8 @@
  *   with it and simply stops mattering.
  */
 
-import type { WhonetDataset, WhonetRecord } from "./whonet";
-import { asDate } from "./whonet";
+import type { WhonetDataset, WhonetReading, WhonetRecord } from "./whonet";
+import { asDate, readReading } from "./whonet";
 import { canonicalOrganismCode, canonicalSpecimenCode, careSettingOf } from "./dictionary";
 
 /** Fields a facility may correct. Deliberately short: these are the fields
@@ -52,8 +52,33 @@ export interface FieldCorrection {
   by: string | null;
 }
 
+/**
+ * One susceptibility cell, corrected.
+ *
+ * Kept apart from the field corrections above because a reading is not a
+ * property of the isolate but of one antimicrobial tested against it, and the
+ * laboratory identifies it by the column it was typed into. A zone of 350 mm is
+ * a transposed digit, not a finding about the patient, and until this existed
+ * the only remedy the uploader offered for one was holding the whole isolate
+ * back — losing every other agent on the row to fix one cell.
+ *
+ * `value` null withdraws the result: the cell is treated as never tested, which
+ * is the honest reading of a measurement nobody can stand behind.
+ */
+export interface ReadingCorrection {
+  /** The WHONET column, e.g. "AMP_ND10". Identifies the cell on re-read. */
+  column: string;
+  value: string | null;
+  originalValue: string | null;
+  note: string | null;
+  at: string;
+  by: string | null;
+}
+
 export interface RowCorrection {
   fields: Partial<Record<CorrectableField, FieldCorrection>>;
+  /** Susceptibility cells corrected on this row, keyed by WHONET column. */
+  readings?: Record<string, ReadingCorrection>;
   /** A row the facility has decided is not surveillance data — a duplicate
    * entry, a test record. Held out of the upload with the reason recorded. */
   excluded?: { reason: string; at: string; by: string | null };
@@ -90,6 +115,8 @@ export function emptyCorrections(): CorrectionBook {
 export interface AppliedRecord extends WhonetRecord {
   /** Fields changed by the overlay, for the "edited" marker in the grid. */
   correctedFields: CorrectableField[];
+  /** WHONET columns whose result the overlay changed or withdrew. */
+  correctedReadings: string[];
 }
 
 export interface AppliedDataset extends Omit<WhonetDataset, "records" | "excluded"> {
@@ -122,8 +149,10 @@ export function applyCorrections(dataset: WhonetDataset, book: CorrectionBook): 
       continue;
     }
 
-    const applied = correction ? applyToRecord(record, correction) : { ...record, correctedFields: [] };
-    correctionCount += applied.correctedFields.length;
+    const applied = correction
+      ? applyToRecord(record, correction)
+      : { ...record, correctedFields: [], correctedReadings: [] };
+    correctionCount += applied.correctedFields.length + applied.correctedReadings.length;
     records.push(applyMappings(applied, book.mappings));
   }
 
@@ -131,7 +160,7 @@ export function applyCorrections(dataset: WhonetDataset, book: CorrectionBook): 
 }
 
 function applyToRecord(record: WhonetRecord, correction: RowCorrection): AppliedRecord {
-  const next: AppliedRecord = { ...record, correctedFields: [] };
+  const next: AppliedRecord = { ...record, correctedFields: [], correctedReadings: [] };
 
   for (const field of CORRECTABLE_FIELDS) {
     const entry = correction.fields[field];
@@ -180,7 +209,54 @@ function applyToRecord(record: WhonetRecord, correction: RowCorrection): Applied
     }
   }
 
+  if (correction.readings) applyReadingCorrections(next, correction.readings);
+
   return next;
+}
+
+/**
+ * Re-read the corrected cells.
+ *
+ * The corrected text goes back through the same reader the file itself goes
+ * through, so "18" typed here becomes a zone exactly as "18" in the file would
+ * have, and "R" becomes a recorded category. Nothing about what a cell means is
+ * decided twice.
+ */
+function applyReadingCorrections(
+  record: AppliedRecord,
+  corrections: Record<string, ReadingCorrection>,
+): void {
+  const readings: WhonetReading[] = [];
+
+  for (const reading of record.readings) {
+    const entry = corrections[reading.column];
+    if (!entry) {
+      readings.push(reading);
+      continue;
+    }
+
+    record.correctedReadings.push(reading.column);
+
+    // Withdrawn: the cell is treated as never tested. The agent drops off this
+    // isolate entirely rather than uploading as uninterpretable, because a
+    // measurement the laboratory has retracted is not a weaker result — it is
+    // an absence of one.
+    if (entry.value === null || entry.value.trim() === "") continue;
+
+    const reread = readReading(entry.value, {
+      column: reading.column,
+      code: reading.antibioticCode,
+      canonicalCode: reading.canonicalCode,
+      // Not read by readReading; the method below is what decides how a number
+      // is understood, and it is carried over from the file's own header.
+      methodCode: "",
+      method: reading.method,
+      potency: reading.potency,
+    });
+    if (reread) readings.push(reread);
+  }
+
+  record.readings = readings;
 }
 
 /** Facility code mappings, applied after row corrections so an explicit
@@ -240,6 +316,59 @@ export function correct(
   };
 }
 
+/** Record a corrected susceptibility result, keeping what the file said. */
+export function correctReading(
+  book: CorrectionBook,
+  record: WhonetRecord,
+  column: string,
+  value: string | null,
+  options: { note?: string | null; by?: string | null } = {},
+): CorrectionBook {
+  const existing = book.rows[record.key] ?? { fields: {} };
+  const readings = existing.readings ?? {};
+  const original =
+    readings[column]?.originalValue ??
+    record.readings.find((reading) => reading.column === column)?.raw ??
+    null;
+
+  return {
+    ...book,
+    rows: {
+      ...book.rows,
+      [record.key]: {
+        ...existing,
+        readings: {
+          ...readings,
+          [column]: {
+            column,
+            value,
+            originalValue: original,
+            note: options.note ?? null,
+            at: new Date().toISOString(),
+            by: options.by ?? null,
+          },
+        },
+      },
+    },
+  };
+}
+
+export function clearReadingCorrection(
+  book: CorrectionBook,
+  rowKey: string,
+  column: string,
+): CorrectionBook {
+  const existing = book.rows[rowKey];
+  if (!existing?.readings) return book;
+  const { [column]: _removed, ...rest } = existing.readings;
+  const row: RowCorrection = { ...existing, readings: rest };
+  if (Object.keys(rest).length === 0) delete row.readings;
+
+  const rows = { ...book.rows, [rowKey]: row };
+  if (!row.readings && Object.keys(row.fields).length === 0 && !row.excluded) delete rows[rowKey];
+  return { ...book, rows };
+}
+
 export function clearCorrection(
   book: CorrectionBook,
   rowKey: string,
@@ -249,7 +378,11 @@ export function clearCorrection(
   if (!existing) return book;
   const { [field]: _removed, ...rest } = existing.fields;
   const rows = { ...book.rows, [rowKey]: { ...existing, fields: rest } };
-  if (Object.keys(rest).length === 0 && !existing.excluded) delete rows[rowKey];
+  const stillHolds =
+    Object.keys(rest).length > 0 ||
+    Object.keys(existing.readings ?? {}).length > 0 ||
+    Boolean(existing.excluded);
+  if (!stillHolds) delete rows[rowKey];
   return { ...book, rows };
 }
 
@@ -273,8 +406,12 @@ export function restoreRow(book: CorrectionBook, rowKey: string): CorrectionBook
   const existing = book.rows[rowKey];
   if (!existing) return book;
   const rows = { ...book.rows };
-  if (Object.keys(existing.fields).length === 0) delete rows[rowKey];
-  else rows[rowKey] = { fields: existing.fields };
+  const kept: RowCorrection = { fields: existing.fields };
+  if (existing.readings && Object.keys(existing.readings).length > 0) {
+    kept.readings = existing.readings;
+  }
+  if (Object.keys(kept.fields).length === 0 && !kept.readings) delete rows[rowKey];
+  else rows[rowKey] = kept;
   return { ...book, rows };
 }
 

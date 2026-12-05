@@ -304,7 +304,10 @@ export function checkbox(
 export function button(
   label: string,
   onClick: () => void | Promise<void>,
-  variant: "primary" | "default" | "ghost" | "danger" = "default",
+  // "link" is a button that reads as one: a ghost button is transparent and
+  // muted, which in a table of row numbers is indistinguishable from text —
+  // a laboratory could not tell the validation queue was clickable at all.
+  variant: "primary" | "default" | "ghost" | "danger" | "link" = "default",
   options: { small?: boolean; disabled?: boolean; title?: string } = {},
 ): HTMLButtonElement {
   const node = el("button", { text: label, title: options.title });

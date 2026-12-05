@@ -102,6 +102,32 @@ test("the upload gate refuses for one reason at a time, in the order that helps"
   );
 });
 
+test("findings hold back their own records, not the upload, when the facility says so", () => {
+  // The laboratory that found this had 62 findings across 56 records and 509
+  // records with nothing wrong, turned off the requirement to clear findings
+  // first, and still could not send: the gate allowed it, but the approval it
+  // then asked for was refused by a button that applied its own rule.
+  const base = {
+    signedIn: true,
+    online: true,
+    setupComplete: true,
+    blockingFindings: 62,
+    recordsReady: 509,
+    requireValidation: false,
+    requireSignOff: true,
+    approvalCurrent: true,
+  };
+
+  assert.equal(evaluateUploadGate(base).allowed, true);
+
+  // The approval is the only thing left that can stop it, and it is a
+  // different question from whether the findings are fixed.
+  assert.equal(evaluateUploadGate({ ...base, approvalCurrent: false }).code, "not_approved");
+
+  // Turning it back on restores the refusal, naming the findings.
+  assert.equal(evaluateUploadGate({ ...base, requireValidation: true }).code, "blocking_findings");
+});
+
 test("an approval dies when the data underneath it changes", () => {
   const approval = {
     fingerprint: "abc123",

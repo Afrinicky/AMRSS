@@ -45,10 +45,34 @@ export interface ValidationIssue {
   /** The field to correct, where the finding names one. */
   field: CorrectableField | null;
   message: string;
+  /** The WHONET column a result-level finding is about, so the queue can point
+   * at the cell rather than at the isolate. Null for row-level findings. */
+  readingColumn: string | null;
   /** What the file holds now, for the queue's before/after. */
   currentValue: string | null;
   /** A value the file itself justifies — never an invented one. */
   suggestion: { value: string; rationale: string } | null;
+}
+
+/**
+ * Enough of a flagged row to find it again.
+ *
+ * A finding that says only "row 103" is a finding nobody can act on: WHONET's
+ * row ordinal is not what a laboratory searches by, and with several year files
+ * open it is not even unique on its own. These are the facts someone takes back
+ * to the request form — the specimen number first, because that is what is
+ * written on the plate.
+ */
+export interface FlaggedRecord {
+  rowKey: string;
+  rowIndex: number;
+  patientIdentifier: string | null;
+  specimenNumber: string | null;
+  specimenDate: string | null;
+  organismCode: string | null;
+  specimenTypeCode: string | null;
+  blocking: number;
+  advisory: number;
 }
 
 export type IssueCode =
@@ -88,6 +112,8 @@ export interface ValidationReport {
   advisory: number;
   /** Rows carrying at least one blocking finding. */
   blockedRowKeys: string[];
+  /** Every row carrying any finding, with the facts that identify it. */
+  flagged: FlaggedRecord[];
   recordsExamined: number;
   recordsReady: number;
   byCode: Array<{ code: IssueCode; severity: Severity; count: number; rows: number }>;
@@ -143,6 +169,15 @@ export const ISSUE_TITLES: Record<IssueCode, string> = {
     "The recorded category differs from what the breakpoint table gives for the measurement.",
 };
 
+/** How each check reports what it found. */
+type AddIssue = (
+  code: IssueCode,
+  currentValue: string | null,
+  suggestion?: ValidationIssue["suggestion"],
+  message?: string,
+  readingColumn?: string | null,
+) => void;
+
 export function validate(
   dataset: AppliedDataset,
   options: ValidationOptions = {},
@@ -156,6 +191,7 @@ export function validate(
 
   const issues: ValidationIssue[] = [];
   const seenSignatures = new Map<string, string>();
+  const flagged = new Map<string, AppliedRecord>();
 
   for (const record of dataset.records) {
     const add = (
@@ -163,7 +199,9 @@ export function validate(
       currentValue: string | null,
       suggestion: ValidationIssue["suggestion"] = null,
       messageOverride?: string,
+      readingColumn: string | null = null,
     ): void => {
+      flagged.set(record.key, record);
       issues.push({
         rowKey: record.key,
         rowIndex: record.rowIndex,
@@ -171,6 +209,7 @@ export function validate(
         code,
         field: LABELS[code].field,
         message: messageOverride ?? ISSUE_TITLES[code],
+        readingColumn,
         currentValue,
         suggestion,
       });
@@ -207,19 +246,14 @@ export function validate(
     }
   }
 
-  return summarise(issues, dataset.records.length);
+  return summarise(issues, dataset.records.length, flagged);
 }
 
 function checkDate(
   record: AppliedRecord,
   now: Date,
   earliest: Date,
-  add: (
-    code: IssueCode,
-    currentValue: string | null,
-    suggestion?: ValidationIssue["suggestion"],
-    message?: string,
-  ) => void,
+  add: AddIssue,
 ): void {
   if (!record.specimenDate) {
     add(
@@ -265,12 +299,7 @@ function suggestFromEntryDate(record: AppliedRecord): ValidationIssue["suggestio
 function checkSpecimen(
   record: AppliedRecord,
   specimenCodeMap: Record<string, string>,
-  add: (
-    code: IssueCode,
-    currentValue: string | null,
-    suggestion?: ValidationIssue["suggestion"],
-    message?: string,
-  ) => void,
+  add: AddIssue,
 ): void {
   const code = record.specimenTypeCode;
   if (!code) {
@@ -301,12 +330,7 @@ function checkSpecimen(
 
 function checkOrganism(
   record: AppliedRecord,
-  add: (
-    code: IssueCode,
-    currentValue: string | null,
-    suggestion?: ValidationIssue["suggestion"],
-    message?: string,
-  ) => void,
+  add: AddIssue,
 ): void {
   const code = record.organismCode;
   if (!code || isNoOrganism(code)) {
@@ -326,7 +350,7 @@ function checkOrganism(
 
 function checkDemographics(
   record: AppliedRecord,
-  add: (code: IssueCode, currentValue: string | null) => void,
+  add: AddIssue,
 ): void {
   if (!record.sex) add("missing_sex", null);
   if (record.ageYears === null && !record.dateOfBirth) add("missing_age", null);
@@ -336,12 +360,7 @@ function checkDemographics(
 function checkReadings(
   record: AppliedRecord,
   breakpoints: BreakpointIndex | undefined,
-  add: (
-    code: IssueCode,
-    currentValue: string | null,
-    suggestion?: ValidationIssue["suggestion"],
-    message?: string,
-  ) => void,
+  add: AddIssue,
 ): void {
   for (const reading of record.readings) {
     if (!lookupAntibiotic(reading.canonicalCode)) {
@@ -350,6 +369,7 @@ function checkReadings(
         reading.canonicalCode,
         null,
         `Column ${reading.column} names an antimicrobial (${reading.canonicalCode}) that is not in the AMRSS dictionary. Its results will not be counted until it is mapped.`,
+        reading.column,
       );
       continue;
     }
@@ -364,7 +384,8 @@ function checkReadings(
         "implausible_zone",
         `${reading.column} = ${reading.raw}`,
         null,
-        `${reading.column} holds a zone of ${reading.zoneDiameterMm} mm. A disk test reads between ${MIN_PLAUSIBLE_ZONE_MM} and ${MAX_PLAUSIBLE_ZONE_MM} mm — correct it in WHONET before uploading.`,
+        `${reading.column} holds a zone of ${reading.zoneDiameterMm} mm. A disk test reads between ${MIN_PLAUSIBLE_ZONE_MM} and ${MAX_PLAUSIBLE_ZONE_MM} mm. Correct or withdraw this result on the record.`,
+        reading.column,
       );
     }
 
@@ -374,6 +395,7 @@ function checkReadings(
         `${reading.column} = ${reading.raw}`,
         null,
         `${reading.column} holds "${reading.raw}", which is neither a category nor a measurement. It uploads as not interpretable.`,
+        reading.column,
       );
     }
 
@@ -390,23 +412,35 @@ function checkReadings(
           `${reading.column} = ${reading.raw}`,
           null,
           `${reading.column} was recorded as ${reading.recordedCategory}, and ${breakpoints.version ?? "the loaded breakpoint table"} gives a different category for that measurement. The recorded category is kept.`,
+          reading.column,
         );
       }
     }
   }
 }
 
-function summarise(issues: ValidationIssue[], recordsExamined: number): ValidationReport {
+function summarise(
+  issues: ValidationIssue[],
+  recordsExamined: number,
+  records: Map<string, AppliedRecord>,
+): ValidationReport {
   const blockedRowKeys = new Set<string>();
+  const perRow = new Map<string, { blocking: number; advisory: number }>();
   const byCode = new Map<IssueCode, { severity: Severity; count: number; rows: Set<string> }>();
   let blocking = 0;
   let advisory = 0;
 
   for (const issue of issues) {
+    const row = perRow.get(issue.rowKey) ?? { blocking: 0, advisory: 0 };
     if (issue.severity === "blocking") {
       blocking += 1;
       blockedRowKeys.add(issue.rowKey);
-    } else advisory += 1;
+      row.blocking += 1;
+    } else {
+      advisory += 1;
+      row.advisory += 1;
+    }
+    perRow.set(issue.rowKey, row);
 
     const entry = byCode.get(issue.code) ?? {
       severity: issue.severity,
@@ -423,6 +457,28 @@ function summarise(issues: ValidationIssue[], recordsExamined: number): Validati
     blocking,
     advisory,
     blockedRowKeys: [...blockedRowKeys],
+    flagged: [...perRow.entries()]
+      .map(([rowKey, counts]) => {
+        const record = records.get(rowKey);
+        return {
+          rowKey,
+          rowIndex: record?.rowIndex ?? 0,
+          patientIdentifier: record?.patientIdentifier ?? null,
+          specimenNumber: record?.specimenNumber ?? null,
+          specimenDate: record?.specimenDate
+            ? record.specimenDate.toISOString().slice(0, 10)
+            : null,
+          organismCode: record?.organismCode ?? null,
+          specimenTypeCode: record?.specimenTypeCode ?? null,
+          blocking: counts.blocking,
+          advisory: counts.advisory,
+        };
+      })
+      // Blocking rows first: they are the ones holding records back, and a
+      // queue that opens on advisory findings teaches people to scroll past it.
+      .sort((a, b) =>
+        a.blocking === b.blocking ? a.rowIndex - b.rowIndex : b.blocking - a.blocking,
+      ),
     recordsExamined,
     recordsReady: recordsExamined - blockedRowKeys.size,
     byCode: [...byCode.entries()]

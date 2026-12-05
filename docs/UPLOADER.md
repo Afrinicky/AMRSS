@@ -173,6 +173,51 @@ Where the file itself justifies a repair, it is offered: a row missing its
 specimen type but carrying specimen code `11` is offered `ur`, because every
 other row in that file with code `11` is urine.
 
+### Finding the record a finding is about
+
+Every finding names the specimen it belongs to — specimen number, patient
+identifier, date and organism — not only WHONET's row ordinal, which is not
+what anybody searches by and is not even unique once a laboratory has a file
+per year. Click the row number, or **Open record**, and the record opens with
+the fields the finding names marked. Searching the queue by specimen number,
+patient, organism or row narrows it to one. The **Findings by type** table
+above it filters the queue to a single kind of finding, which is how a habit
+that produced forty of them gets dealt with in one sitting.
+
+The downloaded findings workbook carries the same facts, including the
+specimen number and, for a result-level finding, the column it is about.
+
+### Correcting a susceptibility result
+
+A zone of 350 mm is a transposed digit in one cell, not a statement about the
+patient. The record panel lists every antimicrobial tested on the isolate and
+each is editable: type a zone in millimetres, an MIC, or a category, and what
+is typed is read by the same reader the file itself goes through, so it means
+exactly what it would mean typed in WHONET.
+
+Clearing a box **withdraws** that result. The agent drops off the isolate
+entirely rather than uploading as uninterpretable, because a measurement the
+laboratory has retracted is an absence of a result and not a weaker one. The
+rest of the plate is kept — which is the point, and the reason this exists:
+before it, the only remedy the uploader offered for one bad cell was holding
+the whole isolate back.
+
+### Sending the clean records while findings remain
+
+Whether outstanding findings stop the whole upload is the facility's decision,
+and it is taken once, under **Settings → Upload schedule**:
+
+- **Never send while any record has a must-fix finding** — on by default.
+  Nothing is sent, by hand or on a schedule, until the queue is clear.
+- With it **off**, records carrying a must-fix finding stay at the laboratory
+  and every other record is sent. The held-back records upload on a later run,
+  once they are corrected; nothing is lost and nothing is sent twice.
+
+Both settings govern the send button as much as the schedule. A laboratory
+coming on stream with a few years of history behind it usually wants the second
+arrangement: several hundred clean records are worth more to surveillance now
+than all of them next month.
+
 ---
 
 ## Interpretation
@@ -354,7 +399,8 @@ would refuse, and reports why:
 
 - not signed in, or offline;
 - setup incomplete;
-- any must-fix validation finding outstanding;
+- any must-fix validation finding outstanding, where the facility has asked for
+  that (see *Sending the clean records while findings remain*, above);
 - data changed since a person last approved it.
 
 That last one matters most. WHONET is still being typed into while this software

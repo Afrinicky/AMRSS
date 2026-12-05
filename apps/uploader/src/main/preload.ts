@@ -53,6 +53,9 @@ contextBridge.exposeInMainWorld("amrss", {
   validationReport: () => ipcRenderer.invoke("validation:report"),
   correct: (input: unknown) => ipcRenderer.invoke("validation:correct", input),
   clearCorrection: (input: unknown) => ipcRenderer.invoke("validation:clearCorrection", input),
+  correctReading: (input: unknown) => ipcRenderer.invoke("validation:correctReading", input),
+  clearReadingCorrection: (input: unknown) =>
+    ipcRenderer.invoke("validation:clearReadingCorrection", input),
   excludeRow: (input: unknown) => ipcRenderer.invoke("validation:exclude", input),
   restoreRow: (input: unknown) => ipcRenderer.invoke("validation:restore", input),
   mappings: () => ipcRenderer.invoke("validation:mappings"),

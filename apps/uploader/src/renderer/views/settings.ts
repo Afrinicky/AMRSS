@@ -530,7 +530,10 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
     }),
     notice(
       schedule.mode === "automatic" ? "ok" : "info",
-      `${schedule.description}${
+      // Both of these are computed by the main process and reported on the
+      // status, not stored on the schedule — reading them off the saved
+      // settings is what printed "undefined" here.
+      `${context.status.schedule.description}${
         context.status.schedule.nextRunAt
           ? ` Next run ${new Date(context.status.schedule.nextRunAt).toLocaleString()}.`
           : ""
@@ -544,7 +547,19 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
     mode,
     fields,
     el("div", {
-      children: [requireValidation, requireSignOff],
+      children: [
+        // These two govern the send button as much as the schedule, and they
+        // sit here only because this is where the rest of the upload policy
+        // lives. Saying so is the difference between a facility that can
+        // release its clean records and one that cannot work out why it
+        // cannot.
+        el("p", {
+          className: "small muted",
+          text: "These two apply to every upload, automatic or sent by hand. With the first off, records carrying a must-fix finding stay at the laboratory and the rest are sent.",
+        }),
+        requireValidation,
+        requireSignOff,
+      ],
     }),
     button(
       "Save schedule",

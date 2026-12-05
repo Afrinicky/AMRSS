@@ -27,11 +27,19 @@ import {
 } from "../core/connection";
 import { blueprintFiles, readDeploymentDefaults, suppliedBreakpointPath } from "../core/deployment";
 import { redeemEnrollmentCode } from "../core/discovery";
-import { ORGANISMS, organismLabel, SPECIMEN_TYPES, specimenLabel } from "../core/dictionary";
+import {
+  antibioticLabel,
+  ORGANISMS,
+  organismLabel,
+  SPECIMEN_TYPES,
+  specimenLabel,
+} from "../core/dictionary";
 import {
   clearCorrection,
+  clearReadingCorrection,
   correct,
   type CorrectableField,
+  correctReading,
   excludeRow,
   mapCode,
   restoreRow,
@@ -803,6 +811,22 @@ ipcMain.handle("data:grid", (_event, request: GridRequest) => {
 /** One record, with everything needed to correct it: the values, the findings
  * against it, what the file originally said, and the dictionary entries a
  * correction may choose from. */
+/**
+ * Which WHONET file a row came from.
+ *
+ * Rows from every file after the first carry their file's label in their key,
+ * prefixed with a hash; the first file's rows are keyed exactly as it gave
+ * them. So a key without a hash belongs to the primary, which is the first
+ * source listed.
+ */
+function sourceLabelFor(rowKey: string): string | null {
+  const sources = workspace.snapshot().sources;
+  if (sources.length <= 1) return null;
+  const hash = rowKey.indexOf("#");
+  if (hash === -1) return sources[0]?.label ?? null;
+  return rowKey.slice(0, hash);
+}
+
 ipcMain.handle("data:record", (_event, rowKey: string) => {
   const dataset = workspace.appliedDataset;
   const record = dataset?.records.find((candidate) => candidate.key === rowKey);
@@ -829,6 +853,19 @@ ipcMain.handle("data:record", (_event, rowKey: string) => {
         specimenTypeCode: record.specimenTypeCode,
         organismCode: record.organismCode,
       },
+      // Which file this row is in, so a laboratory holding a file per year
+      // knows which one to open. Non-primary rows carry the file label in
+      // their key; the primary's rows are keyed exactly as the file gave them.
+      sourceLabel: sourceLabelFor(rowKey),
+      readings: record.readings.map((reading) => ({
+        column: reading.column,
+        code: reading.canonicalCode,
+        name: antibioticLabel(reading.canonicalCode),
+        raw: reading.raw,
+        method: reading.method,
+        corrected: record.correctedReadings.includes(reading.column),
+        originalValue: rowCorrection?.readings?.[reading.column]?.originalValue ?? null,
+      })),
     },
     issues: (workspace.validation?.issues ?? []).filter((issue) => issue.rowKey === rowKey),
     corrections: rowCorrection?.fields ?? {},
@@ -901,6 +938,49 @@ ipcMain.handle(
     store.writeCorrections(clearCorrection(store.readCorrections(), input.rowKey, input.field));
     reloadAndNotify("correction");
     return { ok: true, message: "Correction removed." };
+  },
+);
+
+/**
+ * Correcting one susceptibility cell.
+ *
+ * A zone of 350 mm is a transposed digit, and before this the only remedy the
+ * uploader offered was holding the whole isolate back — losing every other
+ * agent on the row to fix one. The corrected text is re-read by the same
+ * reader the file goes through, so it means exactly what it would have meant
+ * typed in WHONET. A null value withdraws the result.
+ */
+ipcMain.handle(
+  "validation:correctReading",
+  (_event, input: { rowKey: string; column: string; value: string | null }) => {
+    const dataset = workspace.appliedDataset;
+    const record = dataset?.records.find((candidate) => candidate.key === input.rowKey);
+    if (!record) return { ok: false, message: "That row is no longer in the file." };
+
+    store.writeCorrections(
+      correctReading(store.readCorrections(), record, input.column, input.value, {
+        by: session.current?.profile.fullName ?? null,
+      }),
+    );
+    reloadAndNotify("correction");
+    return {
+      ok: true,
+      message:
+        input.value === null
+          ? "Result withdrawn. The WHONET file is unchanged."
+          : "Result corrected. The WHONET file is unchanged.",
+    };
+  },
+);
+
+ipcMain.handle(
+  "validation:clearReadingCorrection",
+  (_event, input: { rowKey: string; column: string }) => {
+    store.writeCorrections(
+      clearReadingCorrection(store.readCorrections(), input.rowKey, input.column),
+    );
+    reloadAndNotify("correction");
+    return { ok: true, message: "The file's own result is back." };
   },
 );
 

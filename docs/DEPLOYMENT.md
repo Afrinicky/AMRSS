@@ -388,7 +388,7 @@ doing that the access-control model is built on.
 
 The seeded accounts got you in. Replace them before anyone else uses the system.
 
-1. Sign in as `sysadmin@amrss-demo.org` and open **Administration → Accounts**.
+1. Sign in as `super.admin@amrss-demo.org` and open **Administration → Accounts**.
 2. Create your own system administrator, then sign in as that account.
 3. Deactivate the seeded accounts. The platform refuses to leave itself with no
    one able to manage accounts, so create yours first — that refusal is the
