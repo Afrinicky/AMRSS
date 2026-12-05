@@ -1,8 +1,12 @@
 import { EmptyState, ScrollTable, formatDate, formatDateTime } from "@/components/admin";
+import { ReportForm } from "@/components/report-form";
 import { BannerFigure, PageHeading, Shell } from "@/components/shell";
 import { api } from "@/lib/api";
+import { currentPlace } from "@/lib/place-memory";
 import { requireProfile } from "@/lib/session";
 import type { ReportSummary } from "@/lib/api";
+
+import { generateReport } from "./actions";
 
 export const metadata = { title: "Reports" };
 
@@ -25,9 +29,18 @@ const PERIOD_LABEL: Record<ReportSummary["period"], string> = {
  * Nothing here can show more than the dashboard: the same engine, thresholds,
  * suppression and QC gating produced both.
  */
-export default async function ReportsPage() {
+export default async function ReportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; ok?: string }>;
+}) {
   const profile = await requireProfile();
-  const reports = await api.reports();
+  const [params, reports, scope, place] = await Promise.all([
+    searchParams,
+    api.reports(),
+    api.scope(),
+    currentPlace(),
+  ]);
 
   const scheduled = reports.filter((report) => report.period !== "ad_hoc");
 
@@ -53,6 +66,24 @@ export default async function ReportsPage() {
       />
 
       <div className="space-y-6">
+        {params.error ? <Notice tone="warn">{params.error}</Notice> : null}
+        {params.ok ? <Notice tone="ok">{params.ok}</Notice> : null}
+
+        <section className="rounded-[--radius-card] border border-line bg-surface p-4">
+          <h2 className="text-sm font-medium text-ink">Generate a report</h2>
+          <p className="measure-wide mt-1 text-xs text-ink-muted">
+            The susceptibility and resistance picture for one period, as PDF, Word and Excel.
+          </p>
+          <div className="mt-4">
+            <ReportForm
+              action={generateReport}
+              scope={scope}
+              districtId={place.district_id}
+              facilityId={place.facility_id}
+            />
+          </div>
+        </section>
+
         <p className="measure-wide rounded-[--radius-card] border border-line bg-surface-tint px-4 py-3 text-sm text-ink-muted">
           A report never shows anything the dashboard would have withheld — the same reporting
           threshold, the same small-cell suppression and the same QC/EQA gating produced both.
@@ -136,5 +167,18 @@ export default async function ReportsPage() {
         )}
       </div>
     </Shell>
+  );
+}
+
+function Notice({ tone, children }: { tone: "ok" | "warn"; children: React.ReactNode }) {
+  return (
+    <p
+      role="status"
+      className={`rounded-[--radius-card] border px-4 py-3 text-sm text-ink ${
+        tone === "ok" ? "border-brand-600/40 bg-brand-50" : "border-accent-strong/45 bg-accent/10"
+      }`}
+    >
+      {children}
+    </p>
   );
 }

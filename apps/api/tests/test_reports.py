@@ -5,8 +5,8 @@ live dashboard would have withheld. It is enforced structurally rather than by
 review — a withheld cell reaches the renderers carrying no percentage and no
 count, so there is nothing for a formatting decision to disclose by accident.
 
-These exercise the period arithmetic, the content invariants, and that both
-renderers produce a real file. What each cell *should* say is the antibiogram
+These exercise the period arithmetic, the content invariants, and that each
+renderer produces a real file. What each cell *should* say is the antibiogram
 engine's business and is tested there; duplicating it here would test the mock.
 """
 
@@ -17,7 +17,7 @@ import pytest
 from openpyxl import load_workbook
 
 from amrss.models.enums import ReportPeriod
-from amrss.reports import excel, pdf
+from amrss.reports import excel, pdf, word
 from amrss.reports.build import ReportCell, ReportContent, ReportRow, period_bounds
 
 AGENTS = ["Ampicillin", "Ciprofloxacin", "Gentamicin", "Meropenem"]
@@ -226,11 +226,47 @@ def test_an_empty_antibiogram_says_why_rather_than_printing_nothing():
     assert "No organism-agent combination" in text or "reporting threshold" in text
 
 
-def test_both_renderers_handle_a_report_with_no_rows():
+def test_every_renderer_handles_a_report_with_no_rows():
     empty = content(rows=[], signals=[])
 
     assert pdf.render(empty).startswith(b"%PDF-")
     assert load_workbook_from(excel.render(empty)).sheetnames
+    assert read_docx(word.render(empty)).tables
+
+
+def test_the_word_document_opens_and_names_its_scope_and_period():
+    """The .docx exists to be edited into a bulletin, so what it must carry
+    above all is the provenance an editor would otherwise retype wrongly."""
+    document = read_docx(word.render(content()))
+    text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+
+    assert "Test Regional Block" in text
+    assert "01 Apr 2026 to 30 Jun 2026" in text
+    assert "Test Regional Block" in document.sections[0].footer.paragraphs[0].text
+
+
+def test_the_word_antibiogram_withholds_what_the_dashboard_withholds():
+    """The guarantee this whole module exists for, asserted of the format most
+    likely to be edited and forwarded."""
+    document = read_docx(word.render(content()))
+    antibiogram = document.tables[1]
+
+    printed = [cell.text for row in antibiogram.rows[1:] for cell in row.cells[2:]]
+    assert any("%" in value and "n=" in value for value in printed)
+    assert any(value.strip() == "—" for value in printed)
+    # A withheld cell carries neither a percentage nor a count, in any form.
+    for value in printed:
+        if "%" not in value:
+            assert "n=" not in value
+
+
+def test_the_word_document_carries_the_clinical_framing():
+    document = read_docx(word.render(content()))
+    text = "\n".join(
+        cell.text for table in document.tables for row in table.rows for cell in row.cells
+    )
+
+    assert "clinical judgment" in text
 
 
 # ---- Helpers ---------------------------------------------------------------
@@ -240,6 +276,14 @@ def load_workbook_from(raw: bytes):
     import io
 
     return load_workbook(io.BytesIO(raw))
+
+
+def read_docx(raw: bytes):
+    import io
+
+    from docx import Document
+
+    return Document(io.BytesIO(raw))
 
 
 def pdf_text(raw: bytes) -> str:

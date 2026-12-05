@@ -26,7 +26,7 @@ from amrss.audit import AuditAction
 from amrss.models import GeneratedReport
 from amrss.models.enums import ReportPeriod
 from amrss.reports import build as report_builder
-from amrss.reports import excel, pdf
+from amrss.reports import excel, pdf, word
 from amrss.security.permissions import Permission
 from amrss.security.scope import (
     Principal,
@@ -39,6 +39,7 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 
 CONTENT_TYPES = {
     "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
@@ -100,8 +101,17 @@ def _summary(report: GeneratedReport) -> ReportSummary:
         facilities_contributing=report.facilities_contributing,
         facilities_excluded=report.facilities_excluded,
         notes=report.notes,
+        # What this report has, not what the system can produce today: a report
+        # generated before Word was offered has two artefacts, and saying
+        # otherwise would offer a download that answers 404.
         formats=[
-            name for name, blob in (("pdf", report.pdf_bytes), ("xlsx", report.xlsx_bytes)) if blob
+            name
+            for name, blob in (
+                ("pdf", report.pdf_bytes),
+                ("docx", report.docx_bytes),
+                ("xlsx", report.xlsx_bytes),
+            )
+            if blob
         ],
     )
 
@@ -201,11 +211,11 @@ def list_reports(db: DbSession, principal: CurrentPrincipal) -> list[ReportSumma
 def generate_report(
     request: Request, db: DbSession, principal: CurrentPrincipal, payload: ReportRequest
 ) -> ReportSummary:
-    """Compute a report and store both artefacts.
+    """Compute a report and store every artefact.
 
-    Both formats are rendered at generation rather than on demand. Rendering the
-    PDF in April and the spreadsheet in October from a changed aggregate would
-    produce two documents with the same title that disagree.
+    All three formats are rendered at generation rather than on demand.
+    Rendering the PDF in April and the spreadsheet in October from a changed
+    aggregate would produce documents with the same title that disagree.
     """
     period_start, period_end = payload.bounds()
     block_id = read_block_id(db, principal)
@@ -242,6 +252,7 @@ def generate_report(
         methodology_snapshot=content.methodology,
         notes=payload.notes,
         pdf_bytes=pdf.render(content),
+        docx_bytes=word.render(content),
         xlsx_bytes=excel.render(content),
     )
     db.add(report)
@@ -283,7 +294,7 @@ def download_report(
     if file_format not in CONTENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported format {file_format!r}. Use pdf or xlsx.",
+            detail=f"Unsupported format {file_format!r}. Use pdf, docx or xlsx.",
         )
 
     report = db.get(GeneratedReport, report_id)
@@ -296,7 +307,11 @@ def download_report(
     if not _readable(db, principal, report):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown report")
 
-    blob = report.pdf_bytes if file_format == "pdf" else report.xlsx_bytes
+    blob = {
+        "pdf": report.pdf_bytes,
+        "docx": report.docx_bytes,
+        "xlsx": report.xlsx_bytes,
+    }[file_format]
     if not blob:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

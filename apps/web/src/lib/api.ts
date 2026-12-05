@@ -401,6 +401,8 @@ export const api = {
   qualityDashboard: (params?: Record<string, string | undefined>) =>
     request<QualityDashboard>(`/api/v1/quality/dashboard${queryString(params)}`),
   reports: () => request<ReportSummary[]>("/api/v1/reports"),
+  generateReport: (payload: ReportRequest) =>
+    send<ReportSummary>("/api/v1/reports", "POST", payload),
   comparison: (params?: Record<string, string | undefined>) =>
     request<Comparison>(`/api/v1/surveillance/comparison${queryString(params)}`),
   trend: (params: Record<string, string | undefined>) =>
@@ -1350,6 +1352,18 @@ export interface ReportSummary {
   facilities_excluded: number;
   notes: string | null;
   formats: string[];
+}
+
+export interface ReportRequest {
+  period: "monthly" | "quarterly" | "annual" | "ad_hoc";
+  /** Any date inside the period, for a scheduled cadence; the calendar bounds
+   * are derived at the API. An ad-hoc report states both ends instead. */
+  anchor?: string;
+  period_start?: string;
+  period_end?: string;
+  district_id?: string | null;
+  facility_id?: string | null;
+  notes?: string | null;
 }
 
 // ---- Comparison heat map (SDD 11.2) ----------------------------------------
