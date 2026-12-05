@@ -182,12 +182,46 @@ one able to manage accounts, and that refusal is the safeguard working.
 
 1. Sign in as a seeded administrator, **Administration → Accounts**, create
    your own system administrator, sign out, sign in as that account.
-2. Deactivate the seeded demonstration accounts.
-3. Drop the demonstration block's facilities, if you no longer want the
-   synthetic isolates.
+2. **Deactivate every `@amrss-demo.org` account.** There are six, and this is
+   the urgent one — see below.
+3. **Remove the demonstration block's facilities.** Not optional once real data
+   is coming — see below.
 4. Render → Environment: set `AMRSS_ENVIRONMENT` to `production` and
    `AMRSS_BOOTSTRAP` to `none`. Save, which redeploys.
 5. Re-check `/health/ready`, then sign in with your own account.
+
+### What `production` does not do
+
+It refuses to *create* the demonstration block and its accounts. It does
+nothing whatever to ones that are already there, and the order above is written
+that way because both outlive the switch:
+
+**The six demonstration accounts keep working.** `super.admin@`, `amr.admin@`,
+`district.admin@`, `facility.admin@`, `lab@` and `clinician@`, all
+`@amrss-demo.org`, all still signing in with the password printed in
+`docs/DEPLOYMENT.md` §4 — including a superadmin. Deactivating them is one
+action each, takes effect immediately, and is reversible; deleting them is
+permanent and asks you to type the account's email to confirm. Deactivate
+first: that is what closes the hole. Delete later, as housekeeping. Either way
+the audit trail survives — a deleted account stays named in every entry it
+produced, because the actor's label is recorded immutably rather than looked up.
+
+The platform will refuse to leave itself with no account able to manage users,
+so do this from your own administrator account and it will stop you before you
+lock yourself out.
+
+**The synthetic isolates keep being counted.** The Ahafo block's nine `Demo
+Laboratory 01`–`09` facilities (`AHA-001` to `AHA-009`) and their several
+thousand isolates stay in the database and in every national figure. The moment
+a real laboratory contributes, the national antibiogram becomes a blend of real
+and synthetic data, and nothing on screen says so. Check what the deployment is
+currently serving with:
+
+```bash
+curl -s https://YOUR-API.onrender.com/api/v1/public/specimens
+```
+
+Retire the demonstration facilities before the first real upload, not after.
 
 `production` refuses synthetic data and known-password accounts, so the switch
 and the retiring of the demonstration data are the same act and cannot be
