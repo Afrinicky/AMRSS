@@ -51,6 +51,24 @@ export interface Profile {
    * table is editable on this machine depends on a grant recorded against the
    * facility, which no amount of reading the permission list can tell you. */
   breakpoints: BreakpointStanding;
+  /** The laboratory this account uploads for, as the platform holds it.
+   *
+   * Authoritative. The uploader used to keep a facility code typed into a
+   * settings box, and a typed code can be anything: paste an enrollment code
+   * there and every upload is refused for declaring a facility the account is
+   * not scoped to. Null for an authority account tied to no one laboratory,
+   * and for a platform too old to send it. */
+  facility: FacilityIdentity | null;
+}
+
+export interface FacilityIdentity {
+  id: string;
+  code: string;
+  name: string;
+  district: string | null;
+  region: string | null;
+  status: string;
+  whonetConfigVersion: string | null;
 }
 
 export interface BreakpointStanding {
@@ -368,6 +386,26 @@ function toProfile(body: Record<string, unknown>): Profile {
     permissions: Array.isArray(body.permissions) ? (body.permissions as string[]) : [],
     mustChangePassword: Boolean(body.must_change_password),
     breakpoints: toBreakpointStanding(body.breakpoints),
+    facility: toFacilityIdentity(body.facility),
+  };
+}
+
+/** Null rather than a guess when the platform does not send it: an uploader
+ * pointed at an older deployment keeps whatever it already had rather than
+ * blanking the facility it has been uploading as. */
+function toFacilityIdentity(raw: unknown): FacilityIdentity | null {
+  if (!raw || typeof raw !== "object") return null;
+  const body = raw as Record<string, unknown>;
+  const code = String(body.code ?? "").trim();
+  if (!code) return null;
+  return {
+    id: String(body.id ?? ""),
+    code,
+    name: String(body.name ?? ""),
+    district: (body.district as string | null) ?? null,
+    region: (body.region as string | null) ?? null,
+    status: String(body.status ?? "active"),
+    whonetConfigVersion: (body.whonet_config_version as string | null) ?? null,
   };
 }
 

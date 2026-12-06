@@ -109,13 +109,62 @@ export async function renderSettings(host: HTMLElement, context: ViewContext): P
   body.append(await (panels[panel] ?? panels.facility)!());
 }
 
+/**
+ * Who this laboratory is, and who gets to say so.
+ *
+ * Once an account scoped to a facility has signed in, both of these come from
+ * the platform and neither is typed here. That is not tidiness: a free text box
+ * for the facility code is how an enrollment code
+ * (`AMRSS-XXXXX-XXXXX-XXXXX`) came to sit in it, and every batch this computer
+ * sent was then refused, because the code on the batch was not the code the
+ * account is scoped to. The platform now sends its own answer at every sign-in
+ * and the uploader takes it, so the box has nothing left to do.
+ *
+ * The name is corrected through the Facility register, where it is proposed and
+ * an administrator rules on it — a laboratory's name is shared with the map,
+ * the regional tables and every report, so one laboratory renaming itself at a
+ * keyboard is not the right shape for it.
+ *
+ * Before that first sign-in the boxes are still typed in, because a machine
+ * being installed has no platform answer to take yet.
+ */
 function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
+  const enrolled = context.status.session?.facilityId != null;
+
+  if (enrolled) {
+    return card(
+      "Your facility",
+      "Held by the platform, and taken from it at every sign-in.",
+      definitionList([
+        ["Facility code", settings.facilityCode ?? "—"],
+        ["Facility name", settings.facilityName ?? "—"],
+      ]),
+      el("p", {
+        className: "small muted",
+        text: "The facility code identifies this laboratory on every batch it has ever sent, so "
+          + "it is issued by the programme and is not typed here. The name and the contact details "
+          + "are corrected through the Facility register, where an administrator approves the "
+          + "change before it takes effect.",
+      }),
+      button("Open Facility register", () => context.navigate("facility")),
+      el("p", {
+        className: "small muted",
+        text: "Server addresses live under Connection (IT) — they are set once when this computer "
+          + "is installed and do not need changing here.",
+      }),
+    );
+  }
+
   const code = textInput(settings.facilityCode, { placeholder: "e.g. SECH-01" });
-  const name = textInput(settings.facilityName, { placeholder: "e.g. Suntreso Government Hospital" });
+  const name = textInput(settings.facilityName, {
+    placeholder: "e.g. Suntreso Government Hospital",
+  });
 
   return card(
     "Your facility",
-    "How this laboratory is identified on the surveillance platform. Your regional administrator issues the code when the facility is enrolled; a batch declaring a different one is refused.",
+    "How this laboratory is identified on the surveillance platform. Your regional administrator "
+      + "issues the code when the facility is enrolled; a batch declaring a different one is "
+      + "refused. Both are replaced by the platform's own answer at the first sign-in.",
     el("div", {
       className: "inline-fields",
       children: [
@@ -123,6 +172,12 @@ function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
         el("div", { className: "field", children: [el("label", { text: "Facility name" }), name] }),
       ],
     }),
+    notice(
+      "info",
+      "Not the enrollment code. The enrollment code is the long one with dashes that points this "
+        + "computer at the right server; the facility code is the short one the programme issues, "
+        + "and it is what every batch carries.",
+    ),
     button(
       "Save",
       async () => {
@@ -137,7 +192,8 @@ function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
     ),
     el("p", {
       className: "small muted",
-      text: "Server addresses live under Connection (IT) — they are set once when this computer is installed and do not need changing here.",
+      text: "Server addresses live under Connection (IT) — they are set once when this computer "
+        + "is installed and do not need changing here.",
     }),
   );
 }

@@ -74,6 +74,27 @@ class ProfileResponse(BaseModel):
     #: grant recorded against the facility.
     breakpoints: "BreakpointStanding"
 
+    #: The facility this account belongs to, as the platform holds it.
+    #:
+    #: Sent because the uploader must not be the authority on which laboratory
+    #: it is. It used to keep a facility code typed into a settings box, which
+    #: could be anything at all — and when an enrollment code was pasted there,
+    #: every upload was refused with a mismatch the laboratory never saw. The
+    #: identity now travels with the session, and the uploader adopts it.
+    facility: "FacilityIdentity | None" = None
+
+
+class FacilityIdentity(BaseModel):
+    """Who a laboratory is, according to the platform."""
+
+    id: str
+    code: str
+    name: str
+    district: str | None = None
+    region: str | None = None
+    status: str
+    whonet_config_version: str | None = None
+
 
 class BreakpointStanding(BaseModel):
     """Where this account's breakpoints come from, and who may change them."""
@@ -358,6 +379,27 @@ def me(principal: CurrentPrincipal, db: DbSession) -> ProfileResponse:
         permissions=sorted(p.value for p in principal.permissions),
         must_change_password=bool(user and user.must_change_password),
         breakpoints=_breakpoint_standing(db, principal),
+        facility=_facility_identity(db, principal),
+    )
+
+
+def _facility_identity(db: DbSession, principal: Principal) -> FacilityIdentity | None:
+    """The laboratory this account uploads for, or None for an authority account
+    that is not tied to one."""
+    if principal.facility_id is None:
+        return None
+    facility = db.get(Facility, principal.facility_id)
+    if facility is None:
+        return None
+    district = facility.district
+    return FacilityIdentity(
+        id=str(facility.id),
+        code=facility.code,
+        name=facility.name,
+        district=district.name if district else None,
+        region=district.regional_block.name if district and district.regional_block else None,
+        status=facility.status.value,
+        whonet_config_version=facility.whonet_config_version,
     )
 
 

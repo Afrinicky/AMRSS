@@ -42,6 +42,14 @@ class AuditAction(StrEnum):
     FACILITY_ENROLLED = "facility.enrolled"
     FACILITY_STATUS_CHANGED = "facility.status_changed"
 
+    #: A laboratory proposing a correction to its own register entry, and the
+    #: administrator who ruled on it. Kept as three events rather than one with
+    #: an outcome field, because the question an auditor asks is usually
+    #: "what was refused, and by whom" — and that is a search, not a filter.
+    FACILITY_CHANGE_REQUESTED = "facility.change_requested"
+    FACILITY_CHANGE_APPROVED = "facility.change_approved"
+    FACILITY_CHANGE_REJECTED = "facility.change_rejected"
+
     #: An enrollment code — the short string that tells a fresh installation
     #: which facility it is — being issued, used, refused or withdrawn.
     #:

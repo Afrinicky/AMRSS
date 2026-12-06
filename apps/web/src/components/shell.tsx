@@ -24,6 +24,10 @@ const ADMIN_CONSOLE = [
   "methodology:manage",
   "qc:manage_gating",
   "audit:read",
+  // The only way to the facility-change queue. Every built-in role that can
+  // approve one already holds something else on this list, but a custom role
+  // granted this permission alone would otherwise have no route to the page.
+  "facility:approve_details",
 ];
 
 const USER_ADMIN = ["user:manage", "user:manage_facility"];

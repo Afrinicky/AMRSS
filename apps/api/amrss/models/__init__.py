@@ -16,6 +16,7 @@ from amrss.models.quality import EqaRecord, QcAttestation
 from amrss.models.region import (
     District,
     Facility,
+    FacilityChangeRequest,
     FacilityEnrollmentCode,
     RegionalBlock,
 )
@@ -42,6 +43,7 @@ __all__ = [
     "EmergingSignal",
     "EqaRecord",
     "Facility",
+    "FacilityChangeRequest",
     "FacilityCodeMapping",
     "FacilityEnrollmentCode",
     "GeneratedReport",

@@ -25,7 +25,7 @@ export const metadata = { title: "Administration" };
 export default async function AdminPage() {
   const profile = await requireProfile();
 
-  const [blocks, facilities, dictionary] = await Promise.all([
+  const [blocks, facilities, dictionary, changeRequests] = await Promise.all([
     profile.permissions.includes("block:manage")
       ? api.blocks().catch(() => null)
       : Promise.resolve(null),
@@ -34,6 +34,9 @@ export default async function AdminPage() {
       : Promise.resolve(null),
     profile.permissions.includes("dictionary:manage")
       ? api.dictionarySummary().catch(() => null)
+      : Promise.resolve(null),
+    profile.permissions.includes("facility:approve_details")
+      ? api.facilityChangeRequests(true).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -95,6 +98,14 @@ export default async function AdminPage() {
               detail="Their measurements can never be interpreted"
               emphasis={(dictionary?.organisms_without_clsi_groups ?? 0) > 0}
             />
+            {changeRequests ? (
+              <AdminStat
+                label="Register changes proposed"
+                value={changeRequests.length}
+                detail="Laboratories waiting on your decision"
+                emphasis={changeRequests.length > 0}
+              />
+            ) : null}
           </div>
         </section>
 
@@ -120,6 +131,12 @@ export default async function AdminPage() {
               title="QC and EQA compliance"
               body="Which laboratories have current QC attestations and EQA results, which have gaps to chase, and why."
               available={profile.permissions.includes("qc:manage_gating")}
+            />
+            <ConsoleCard
+              href="/console/admin/facility-changes"
+              title="Facility register changes"
+              body="Corrections laboratories have proposed to their own entry — name, contact, position and WHONET configuration. Nothing changes in the register until one is approved."
+              available={profile.permissions.includes("facility:approve_details")}
             />
             <ConsoleCard
               href="/console/admin/mappings"

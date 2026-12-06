@@ -122,6 +122,7 @@ And, for the accounts that hold the permissions for them:
 | **Accounts** | Who can sign in, what they may do, and where their authority stops. Role changes are their own step. | `user:manage`, `user:manage_facility` |
 | **Network** | Regions, districts and laboratories as one structure; enrolment, status, and the breakpoint override. | `facility:enroll`, `block:manage` |
 | **Audit trail** | Who did what, filtered by the decisions that change what the platform means. | `audit:read` |
+| **Facility register** | What the platform holds about this laboratory, the corrections it has proposed, and — for an administrator — the corrections its laboratories are waiting on. | `facility:propose_details`, `facility:approve_details` |
 
 Every table and figure downloads as `.xlsx`, and every download carries its own
 provenance sheet: the filters that produced it, the counting rules behind its
@@ -223,9 +224,9 @@ than all of them next month.
 ## Sending, and when a send fails
 
 Pressing **Confirm and send** on the Upload screen is the only moment data
-leaves the building. The screen builds the batch as soon as it opens, so what
-is about to be sent is on screen before anything is pressed, and
-**Confirm and send** is live or carries the reason it is not.
+leaves the building. Press **Prepare batch** first: what is about to be sent is
+then on screen, and **Confirm and send** is live or carries the reason it is
+not.
 
 A send has three possible ends, and the uploader states which:
 
@@ -240,7 +241,11 @@ five are listed under **Recent attempts** on the Upload screen itself, with
 what the platform said. Upload history holds the rest.
 
 A batch that cannot leave is retried once automatically, three seconds later,
-and the uploader waits two minutes for an answer before giving up. Both exist
+and the uploader waits two minutes for an answer before giving up. Resending is
+safe: a failure to reach the platform does not prove the batch was not received
+— the reply may simply have been lost on the way back — so the platform
+recognises a repeat of a batch it already holds and returns that batch's own
+outcome instead of recording a second submission. Both exist
 for the same reason: a platform hosted on an instance that sleeps when idle
 drops the first request after a quiet period while it wakes, and a laboratory
 should not have to know that to get its data in. A failure that survives the
@@ -252,6 +257,88 @@ If the public site shows nothing and the platform's **Submissions** screen is
 empty, then no batch has arrived, whatever the uploader's own screens imply.
 Read **Recent attempts**: a batch that arrived is listed in Submissions
 whatever its status, rejected and held included.
+
+### Why the first batch takes a while, and later ones do not
+
+Every isolate carries a linkage key: an irreversible value derived from the
+patient identifier and a salt that never leaves the computer, which is what
+lets the platform recognise repeat isolates from one patient without being able
+to identify the patient. The derivation is deliberately expensive — that is
+what makes it irreversible — and costs a few tens of milliseconds per patient.
+
+It is one derivation per *patient*, not per isolate, and the answers are kept
+in `linkage-keys.json` beside the salt. So the first prepare on a laboratory
+with years of history has real work to do and says so, counting the patients as
+it goes; every prepare after that derives only the patients the laboratory has
+newly seen, and takes no noticeable time. The work runs off the thread that
+draws the window, so the application stays usable throughout either way.
+
+`linkage-keys.json` is local working state and is never transmitted. It
+contains no patient identifier: each entry is a hash that cannot be computed
+without the salt, against a key the platform already receives. Deleting it is
+safe and costs only the time to derive the keys again. **The salt itself is
+different** — `facility.amrss-salt` is the one file that must be backed up, as
+below.
+
+### What the uploader remembers it has already sent
+
+Alongside it, `sent-records.txt` holds one line per record the platform has
+accepted — a date and a hash — which is how a prepare offers only what is new
+instead of the whole file again. It grows by a line per record, so a laboratory
+several years in has a large one; it is read once when a batch is prepared,
+and nowhere else.
+
+Lines are dropped only when the record behind them is outside the history the
+facility contributes, set under Settings. That is the one case where dropping a
+line is safe: such a record is skipped before the check that would consult it,
+so it can never be offered again. A line is never dropped merely to keep the
+file small — a hash that goes missing while its record is still in the
+laboratory's files means that record is sent a second time, and the platform
+counts a resend as a duplicate and holds the batch for review.
+
+---
+
+## The facility's own details
+
+The facility code, the name, the contact and the position are not settings on
+this computer. They are the platform's register, and the uploader takes them
+from the platform at every sign-in. Whatever was typed into Settings before
+that first sign-in is replaced by the platform's answer.
+
+That is not fussiness. The code on a batch has to be the code the account is
+scoped to, or the platform refuses the whole batch — and because the field used
+to be a free text box, an enrollment code (the long `AMRSS-…-…-…` one, which
+only says *which server* to talk to) could be typed into it, after which every
+upload from that computer was refused. The box is gone once an account scoped
+to a facility has signed in, and the facility code is shown rather than typed.
+
+### Proposing a correction
+
+**Facility register → Propose a correction.** A laboratory may propose a new
+name, contact person, contact email, contact telephone, latitude, longitude or
+WHONET configuration version, and must say why. Nothing changes when the
+request is sent.
+
+The facility code is not on that list and never will be: it is the identity
+every batch this laboratory has ever submitted is tied to, so it is issued when
+the facility is enrolled and changed only by re-enrolment.
+
+### Deciding on one
+
+A district, regional or national administrator sees the queue — in this
+application under **Facility register**, and in the browser console under
+**Administration → Facility register changes**. Either shows the change field
+by field, old value beside new, with the reason the laboratory gave.
+
+Approving writes the values into the register and every uploader attached to
+that laboratory takes them at its next sign-in. Rejecting requires a reason,
+which the laboratory reads, and leaves the register as it was; the laboratory
+can propose a corrected version. A laboratory can withdraw its own request
+while it is still pending. Every decision is in the audit trail.
+
+Where the register has moved since a request was sent — somebody enrolled a
+correction by another route — the request is flagged as overtaken, because the
+"before" column on screen is no longer what is in the register.
 
 ---
 

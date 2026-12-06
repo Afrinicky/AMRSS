@@ -72,11 +72,14 @@ import {
   unmappedCodes,
 } from "../core/codebook";
 import {
+  batchIdentifiers,
   buildBatch,
   describeTransportFailure,
   transmit,
   UPLOADER_VERSION,
 } from "../core/payload";
+import { deriveLinkageKeys, toIsoDate } from "../core/deidentify";
+import type { FacilityIdentity } from "../core/session";
 import {
   approvalIsCurrent,
   describeSchedule,
@@ -234,6 +237,10 @@ function registerRendererProtocol(): void {
 }
 
 app.whenReady().then(() => {
+  // Lift the sent-record list out of the settings file, which every screen
+  // reads. Does nothing on an installation that has already been upgraded.
+  store.migrateSentRecords();
+
   registerRendererProtocol();
   buildMenu();
   createWindow();
@@ -481,7 +488,7 @@ async function runScheduledUpload(): Promise<void> {
     return;
   }
 
-  const prepared = prepareBatch(state);
+  const prepared = await prepareBatch(state);
   if (!prepared.ok) {
     // Nothing new to send is a completed run, not a failure: the schedule has
     // done its job and should wait for its next slot.
@@ -586,8 +593,6 @@ ipcMain.handle("app:settings", () => {
   const state = store.read();
   return {
     ...state,
-    // The renderer never needs these and must not hold them.
-    sentRecordHashes: [],
     hasSalt: store.hasSalt(),
     stateDirectory: store.stateDirectory,
   };
@@ -710,6 +715,42 @@ ipcMain.handle("setup:removeWhonetFile", (_event, input: { path: string }) => {
   return { ok: true, status: statusPayload(store.read()) };
 });
 
+/**
+ * Take the platform's word for which laboratory this is.
+ *
+ * The facility code used to be typed into a settings box and trusted. A typed
+ * code can be anything, and the one thing a laboratory most readily has to hand
+ * is its enrollment code — paste that in and every upload is refused for
+ * declaring a facility the account is not scoped to, which is exactly what
+ * happened in the field. The platform knows who the account belongs to, so it
+ * says so at sign-in and the answer is written here, overwriting whatever was
+ * typed. Changes made on the web console therefore reach the uploader at the
+ * next sign-in without anybody re-keying anything.
+ *
+ * Null leaves the stored values alone: an authority account tied to no single
+ * laboratory, or a platform too old to send it, must not blank a facility that
+ * has been uploading perfectly well.
+ */
+function adoptFacilityIdentity(identity: FacilityIdentity | null): void {
+  if (!identity) return;
+  const state = store.read();
+  if (
+    state.facilityCode === identity.code &&
+    state.facilityName === identity.name &&
+    state.whonetConfigVersion === identity.whonetConfigVersion
+  ) {
+    return;
+  }
+  store.write({
+    ...state,
+    facilityCode: identity.code,
+    facilityName: identity.name,
+    // Only when the platform states one: a laboratory that set its own version
+    // locally keeps it until the platform has an opinion.
+    whonetConfigVersion: identity.whonetConfigVersion ?? state.whonetConfigVersion,
+  });
+}
+
 ipcMain.handle(
   "auth:signIn",
   async (_event, input: { identifier: string; password: string }) => {
@@ -731,6 +772,7 @@ ipcMain.handle(
       // worth fetching: it is the one moment the software knows it has both a
       // network and an authenticated caller.
       if (outcome.session.mode === "online") await syncBreakpoints(current.apiUrl);
+      adoptFacilityIdentity(outcome.session.profile.facility);
       reloadAndNotify("sign-in");
     }
 
@@ -1766,9 +1808,29 @@ function historyFloor(state: UploaderState): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
-function prepareBatch(
+/**
+ * Build the batch, without stopping the window.
+ *
+ * The expensive part is not reading the file or assembling the records — it is
+ * the memory-hard key derivation, one per distinct patient, and it used to run
+ * synchronously on this thread for *every patient in the laboratory's whole
+ * history* on every single prepare. That is not an exaggeration of the design:
+ * the hash that marks a record as already sent is built from the patient's
+ * key, so a record cannot be recognised as sent until its key exists. A
+ * laboratory with a few thousand patients was paying minutes of blocked main
+ * process each time, scheduled runs included, and the bill grew with every
+ * month of use.
+ *
+ * Two changes, and both are needed. The keys are now derived off this thread,
+ * four at a time, so the pointer keeps moving whatever the batch costs. And
+ * they are kept between runs, so each patient is paid for once rather than
+ * once per prepare — after the first run, a batch of new results costs the
+ * derivations for its new patients and nothing else.
+ */
+async function prepareBatch(
   state: UploaderState,
-): { ok: true; summary: unknown; checksum: string } | { ok: false; message: string } {
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ ok: true; summary: unknown; checksum: string } | { ok: false; message: string }> {
   if (!state.profile || state.whonetDatabasePaths.length === 0 || !state.facilityCode) {
     return { ok: false, message: "Complete setup before preparing an upload." };
   }
@@ -1789,14 +1851,31 @@ function prepareBatch(
     // Only records that cleared validation. A blocked row stays at the
     // laboratory until it is fixed, and uploads on a later run.
     const sources = toSourceIsolates(uploadableRecords(dataset, report));
+    const floor = historyFloor(state);
+
+    const keyring = store.openKeyring(salt);
+    // Entries dated before the history floor can never be offered again, so
+    // they go now rather than being carried for the life of the installation.
+    if (floor) store.pruneSentRecords(toIsoDate(floor));
+    const alreadySent = store.readSentRecords();
+
+    const identifiers = batchIdentifiers(sources, floor);
+    const linkageKeys = await deriveLinkageKeys(identifiers, salt, {
+      known: keyring.known(identifiers),
+      onProgress,
+    });
+    keyring.remember(linkageKeys);
+    keyring.save();
+
     const batch = buildBatch(state.facilityCode, sources, {
       salt,
       facilityCode: state.facilityCode,
       fungalOrganismCodes: FUNGAL_CODES,
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
-      alreadySent: new Set(state.sentRecordHashes),
-      earliestSpecimenDate: historyFloor(state),
+      alreadySent,
+      earliestSpecimenDate: floor,
+      linkageKeys,
     });
     pending = batch;
     return { ok: true, summary: batch.summary, checksum: batch.checksum };
@@ -1805,9 +1884,12 @@ function prepareBatch(
   }
 }
 
-ipcMain.handle("upload:prepare", () => {
+ipcMain.handle("upload:prepare", async () => {
   const state = store.read();
-  const prepared = prepareBatch(state);
+  const prepared = await prepareBatch(state, (done, total) => {
+    send("amrss:prepare", { done, total });
+  });
+  send("amrss:prepare", null);
   return { ...prepared, gate: currentGate(state) };
 });
 
@@ -1826,7 +1908,10 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   findings?: unknown[];
 }> {
   if (!pending) {
-    const prepared = prepareBatch(store.read());
+    const prepared = await prepareBatch(store.read(), (done, total) => {
+      send("amrss:prepare", { done, total });
+    });
+    send("amrss:prepare", null);
     if (!prepared.ok) return { ok: false, message: prepared.message };
   }
   const batch = pending!;
@@ -1867,11 +1952,8 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   // server has the data. A failed transmission must leave them unsent so the
   // next run retries rather than silently skipping them forever.
   if (result.ok) {
-    state = {
-      ...state,
-      sentRecordHashes: [...state.sentRecordHashes, ...batch.recordHashes],
-      lastSyncAt: new Date().toISOString(),
-    };
+    store.appendSentRecords(batch.records);
+    state = { ...state, lastSyncAt: new Date().toISOString() };
   }
   store.write(state);
   pending = null;
@@ -2010,6 +2092,37 @@ function bridged<T>(
     ? { ok: true, message: onSuccess, data: result.data }
     : { ok: false, message: result.error };
 }
+
+ipcMain.handle("platform:facilityChanges", async (_event, input?: { pendingOnly?: boolean }) =>
+  bridged(await platform.facilityChanges(input?.pendingOnly ?? false), "Corrections loaded."),
+);
+
+ipcMain.handle(
+  "platform:proposeFacilityChange",
+  async (_event, input: Record<string, unknown>) =>
+    bridged(
+      await platform.proposeFacilityChange(input),
+      "Correction sent for approval.",
+    ),
+);
+
+ipcMain.handle(
+  "platform:decideFacilityChange",
+  async (
+    _event,
+    input: { requestId: string; decision: "approve" | "reject"; reason: string },
+  ) =>
+    bridged(
+      await platform.decideFacilityChange(input.requestId, input.decision, input.reason),
+      input.decision === "approve" ? "Correction applied." : "Correction rejected.",
+    ),
+);
+
+ipcMain.handle(
+  "platform:withdrawFacilityChange",
+  async (_event, input: { requestId: string }) =>
+    bridged(await platform.withdrawFacilityChange(input.requestId), "Correction withdrawn."),
+);
 
 ipcMain.handle("platform:users", async () =>
   bridged(await platform.users(), "Accounts loaded."),

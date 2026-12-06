@@ -14,12 +14,13 @@ import {
   type DeidentifiedIsolate,
   deidentify,
   type DeidentificationOptions,
+  normaliseIdentifier,
   type SourceIsolate,
   toIsoDate,
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.5.2";
+export const UPLOADER_VERSION = "0.5.4";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -59,8 +60,41 @@ export interface BuiltBatch {
   };
   checksum: string;
   body: Buffer;
-  /** Source record hashes in this batch, recorded locally once it is accepted. */
-  recordHashes: string[];
+  /** What this batch contained, recorded locally once it is accepted so the
+   * records are not offered again. The specimen date travels with the hash:
+   * it is what later lets an entry be dropped safely, because a record dated
+   * before the history the facility contributes can never be offered again
+   * however long the laboratory keeps working. */
+  records: SentRecord[];
+}
+
+export interface SentRecord {
+  hash: string;
+  /** ISO date of the specimen, as the transmitted record carries it. */
+  date: string;
+}
+
+/**
+ * The distinct patients a batch would need a key for.
+ *
+ * The history floor is applied here as well as in `buildBatch`, and for the
+ * same reason: an isolate the facility has not agreed to contribute should not
+ * have a linkage key derived for it at all. Deriving the set up front is what
+ * lets the derivation happen off the calling thread, in one pass, with a
+ * progress count that means something.
+ */
+export function batchIdentifiers(
+  sources: SourceIsolate[],
+  earliestSpecimenDate?: Date,
+): Set<string> {
+  const floor = earliestSpecimenDate ? toIsoDate(earliestSpecimenDate) : null;
+  const identifiers = new Set<string>();
+  for (const source of sources) {
+    if (floor && toIsoDate(source.specimenDate) < floor) continue;
+    const normalised = normaliseIdentifier(source.patientIdentifier);
+    if (normalised !== "") identifiers.add(normalised);
+  }
+  return identifiers;
 }
 
 export function buildBatch(
@@ -147,7 +181,10 @@ export function buildBatch(
     },
     checksum,
     body,
-    recordHashes: isolates.map((isolate) => isolate.source_record_hash),
+    records: isolates.map((isolate) => ({
+      hash: isolate.source_record_hash,
+      date: isolate.specimen_date,
+    })),
   };
 }
 
@@ -215,6 +252,13 @@ export async function transmit(
   // drops the first request of the day while it wakes, and a facility should not
   // have to know that to get its data in. Only a transport failure is retried:
   // a reply that rejected the batch would reject it again.
+  //
+  // Safe because delivery is at-least-once and the server knows it. A transport
+  // failure does not prove the batch was not committed — the reply may simply
+  // have been lost — so the server treats a repeat of a batch whose data it
+  // retained as the same submission and returns that batch's own outcome,
+  // keyed on this checksum. Without that, a retry would be read as a 100%
+  // duplicate upload and parked for review that nobody needs to do.
   let failure: TransmitResult | null = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const result = await attemptTransmit(apiUrl, accessToken, batch);

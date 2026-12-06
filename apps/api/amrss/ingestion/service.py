@@ -226,6 +226,53 @@ def _build_qc_context(db: Session, facility: Facility, payload: UploadPayload) -
     )
 
 
+def _already_received(db: Session, *, facility: Facility, checksum: str) -> IngestionResult | None:
+    """The same batch, arriving a second time.
+
+    Delivery is at-least-once, not exactly-once. If the server commits a batch
+    and the reply is lost — a reset, a timeout, a laptop lid closing — the
+    uploader cannot tell that from a batch that never arrived, and sends it
+    again. Ingesting it a second time would not duplicate any isolate, because
+    every record is deduplicated on its hash, but it would raise
+    RECORD_ALREADY_ACCEPTED against 100% of the payload, cross the duplicate-rate
+    threshold, and park a second batch in QC_HOLD: an administrator asked to
+    review a submission whose data is already accepted, and a facility told its
+    upload is held when it is not.
+
+    So a repeat of a batch whose data was retained returns that batch's own
+    outcome. The checksum is over the compressed payload, so an identical
+    checksum from one facility is the identical submission.
+
+    Only ACCEPTED and QC_HOLD are replayed. A REJECTED batch retained nothing,
+    so re-sending it is a genuinely new attempt — and the reason it was rejected
+    may since have been resolved.
+    """
+    existing = db.execute(
+        select(UploadBatch)
+        .where(
+            UploadBatch.facility_id == facility.id,
+            UploadBatch.checksum == checksum,
+            UploadBatch.status.in_((BatchStatus.ACCEPTED, BatchStatus.QC_HOLD)),
+        )
+        .order_by(UploadBatch.uploaded_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing is None:
+        return None
+
+    findings = [
+        qc.Finding(
+            code=f.code,
+            severity=f.severity,
+            message=f.message,
+            affected_record_count=f.affected_record_count,
+            detail=f.detail or {},
+        )
+        for f in existing.qc_findings
+    ]
+    return IngestionResult(existing.id, existing.status, existing.accepted_isolate_count, findings)
+
+
 def ingest(
     db: Session,
     *,
@@ -237,6 +284,10 @@ def ingest(
     source_ip: str | None = None,
 ) -> IngestionResult:
     """Stage a batch, run Tier-3 QC, and either accept it or hold it."""
+    replayed = _already_received(db, facility=facility, checksum=checksum)
+    if replayed is not None:
+        return replayed
+
     batch = UploadBatch(
         facility_id=facility.id,
         submitted_by_id=principal.user_id,

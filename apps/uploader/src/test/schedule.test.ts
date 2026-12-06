@@ -168,6 +168,7 @@ test("the offline password check accepts the password the server accepted, and n
       permissions: [],
       mustChangePassword: false,
       breakpoints: DEFAULT_BREAKPOINT_STANDING,
+      facility: null,
     },
     lastOnlineAt: new Date().toISOString(),
     apiUrl: "https://amrss-api.example.org",

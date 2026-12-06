@@ -16,7 +16,7 @@
  *    from a salt that never leaves the facility (ADR-0004).
  */
 
-import { createHash, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 
 export type AgeBand = "<5" | "5-14" | "15-44" | "45-64" | "65+" | "unknown";
 export type Sex = "male" | "female" | "unknown";
@@ -95,6 +95,14 @@ export interface DeidentificationOptions {
    * entirely rather than sent as null.
    */
   retainExactAge?: boolean;
+  /**
+   * Keys already derived, by normalised identifier — see `deriveLinkageKeys`.
+   *
+   * Supplying them is what keeps the derivation off this thread. Where a key
+   * is missing it is derived here instead, so a caller that supplies nothing
+   * behaves exactly as before: correct, and slow on the thread it is called on.
+   */
+  linkageKeys?: ReadonlyMap<string, string>;
 }
 
 /** Argon2id is specified in ADR-0004; scrypt is the memory-hard KDF available in
@@ -104,12 +112,122 @@ export interface DeidentificationOptions {
 const KDF_COST = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const KEY_LENGTH = 32;
 
+/**
+ * Memory-hard by design, so each call costs tens of milliseconds — which is the
+ * point, and also why the answers are kept.
+ *
+ * A laboratory sends one isolate per row, but a patient rarely appears once:
+ * repeat cultures, several specimens from one episode, a year of follow-up. The
+ * key for a given identifier under a given salt is the same every time, so
+ * computing it again per row bought nothing and cost a batch of 509 isolates
+ * roughly fifteen seconds of a blocked main process — long enough for Windows
+ * to mark the window "Not Responding".
+ *
+ * Keyed on the salt as well as the identifier: a facility that re-keys gets
+ * different linkage keys, and a cache that ignored the salt would hand back the
+ * old ones. The salt is reduced to a digest so the cache key does not carry it.
+ */
+const linkageKeys = new Map<string, string>();
+
+/** The form an identifier is hashed in. Exported because anything that stores
+ * or looks up a derived key has to agree with this exactly — a cache keyed on
+ * the raw string would miss on " pt-1 " and derive the key again. */
+export function normaliseIdentifier(patientIdentifier: string): string {
+  return patientIdentifier.trim().toUpperCase();
+}
+
 export function computeLinkageKey(patientIdentifier: string, salt: Buffer): string {
-  const normalised = patientIdentifier.trim().toUpperCase();
+  const normalised = normaliseIdentifier(patientIdentifier);
   if (normalised === "") {
     throw new Error("Cannot compute a linkage key from an empty patient identifier");
   }
-  return scryptSync(normalised, salt, KEY_LENGTH, KDF_COST).toString("hex");
+  const cacheKey = `${createHash("sha256").update(salt).digest("hex")}:${normalised}`;
+  const known = linkageKeys.get(cacheKey);
+  if (known !== undefined) return known;
+
+  const computed = scryptSync(normalised, salt, KEY_LENGTH, KDF_COST).toString("hex");
+  // Bounded so a decade of history cannot grow it without limit. Clearing
+  // outright rather than evicting one entry keeps it simple: the cost of a cold
+  // cache is the cost of the old behaviour, which was correct, only slower.
+  if (linkageKeys.size >= 50_000) linkageKeys.clear();
+  linkageKeys.set(cacheKey, computed);
+  return computed;
+}
+
+/** One identifier, derived off the calling thread.
+ *
+ * `scryptSync` blocks whatever thread it is on, and in Electron that thread
+ * runs the window. The callback form hands the work to libuv's pool instead,
+ * which is why everything below is asynchronous: the cost is the same, but it
+ * is paid somewhere that is not holding the mouse pointer.
+ */
+function deriveOne(normalised: string, salt: Buffer): Promise<string> {
+  return new Promise((resolve, reject) => {
+    scrypt(normalised, salt, KEY_LENGTH, KDF_COST, (error, derived) => {
+      if (error) reject(error);
+      else resolve(derived.toString("hex"));
+    });
+  });
+}
+
+export interface DeriveOptions {
+  /** Keys already known, by normalised identifier. Not re-derived. */
+  known?: ReadonlyMap<string, string>;
+  /** How many to derive at once. Each costs about 16 MB of memory while it
+   * runs, and libuv's pool is four threads wide by default, so four is both
+   * what the pool can serve and what a laboratory workstation can hold. */
+  concurrency?: number;
+  /** Called as keys land, for a progress line. */
+  onProgress?: (done: number, total: number) => void;
+}
+
+/**
+ * Derive a linkage key for each distinct identifier, off the main thread.
+ *
+ * Distinct is the operative word, and it is why this takes a set rather than a
+ * list of records: the key for a patient is the same for every isolate that
+ * patient ever contributed, so a year of follow-up costs one derivation, not
+ * one per culture.
+ */
+export async function deriveLinkageKeys(
+  identifiers: Iterable<string>,
+  salt: Buffer,
+  options: DeriveOptions = {},
+): Promise<Map<string, string>> {
+  const known = options.known;
+  const keys = new Map<string, string>();
+  const outstanding: string[] = [];
+
+  for (const raw of identifiers) {
+    const normalised = normaliseIdentifier(raw);
+    if (normalised === "" || keys.has(normalised)) continue;
+    const already = known?.get(normalised);
+    if (already !== undefined) {
+      keys.set(normalised, already);
+      continue;
+    }
+    keys.set(normalised, "");
+    outstanding.push(normalised);
+  }
+
+  const total = outstanding.length;
+  let done = 0;
+  options.onProgress?.(0, total);
+
+  const width = Math.max(1, options.concurrency ?? 4);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(width, total) }, async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= total) return;
+      const normalised = outstanding[index]!;
+      keys.set(normalised, await deriveOne(normalised, salt));
+      options.onProgress?.(++done, total);
+    }
+  });
+  await Promise.all(workers);
+
+  return keys;
 }
 
 /**
@@ -206,7 +324,9 @@ export function deidentify(
   source: SourceIsolate,
   options: DeidentificationOptions,
 ): DeidentifiedIsolate {
-  const linkageKey = computeLinkageKey(source.patientIdentifier, options.salt);
+  const linkageKey =
+    options.linkageKeys?.get(normaliseIdentifier(source.patientIdentifier))
+    ?? computeLinkageKey(source.patientIdentifier, options.salt);
   const organismCode = source.organismCode.trim().toLowerCase();
 
   const record: DeidentifiedIsolate = {

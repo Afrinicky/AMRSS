@@ -283,6 +283,13 @@ export const api = {
     request<AdminFacility[]>(`/api/v1/admin/facilities${queryString(params)}`),
   mappings: (params?: Record<string, string | undefined>) =>
     request<CodeMapping[]>(`/api/v1/admin/mappings${queryString(params)}`),
+  /** Corrections laboratories have proposed to their own register entry.
+   * Scoped at the API: a laboratory sees its own, an administrator sees every
+   * facility in its scope, and nobody sees past that. */
+  facilityChangeRequests: (pendingOnly = false) =>
+    request<FacilityChangeRequest[]>(
+      `/api/v1/facility/change-requests${pendingOnly ? "?pending_only=true" : ""}`,
+    ),
   methodologyVersions: () => request<MethodologyVersionRow[]>("/api/v1/admin/methodology"),
 
   // The breakpoint table. Reading and editing are separate endpoints because
@@ -341,6 +348,12 @@ export const api = {
       target,
       reason,
     }),
+  decideFacilityChange: (requestId: string, decision: "approve" | "reject", reason: string) =>
+    send<FacilityChangeRequest>(
+      `/api/v1/facility/change-requests/${requestId}/${decision}`,
+      "POST",
+      { reason },
+    ),
   /** Codes for facilities in the caller's scope. The plaintext is never
    * returned here — only at the moment of minting, and never again. */
   enrollmentCodes: (includeSpent = false) =>
@@ -804,6 +817,29 @@ export interface MintedEnrollmentCode {
   code: string;
   shown_once: boolean;
   summary: EnrollmentCode;
+}
+
+/** A correction a laboratory has proposed to its own entry in the register.
+ *
+ * `proposed` and `previous` hold only the fields the request actually changes,
+ * keyed by column name, so a request correcting one coordinate is not also a
+ * silent re-assertion of the name. `stale` means the register moved underneath
+ * it: whoever approves is looking at a different change from the one sent. */
+export interface FacilityChangeRequest {
+  id: string;
+  facility_id: string;
+  facility_code: string;
+  facility_name: string;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  reason: string;
+  requested_at: string;
+  requested_by: string | null;
+  proposed: Record<string, string | number | null>;
+  previous: Record<string, string | number | null>;
+  decided_at: string | null;
+  decided_by: string | null;
+  decision_reason: string | null;
+  stale: boolean;
 }
 
 export interface AdminFacility {

@@ -31,6 +31,7 @@ import {
   renderTrends,
 } from "./views/analysis.js";
 import { renderBreakpoints } from "./views/breakpoints.js";
+import { renderFacility } from "./views/facility.js";
 import { renderHistory } from "./views/history.js";
 import { renderSettings } from "./views/settings.js";
 import { renderAccounts } from "./views/platform/accounts.js";
@@ -68,6 +69,7 @@ const VIEWS: Record<string, View> = {
   network: renderNetwork,
   audit: renderAudit,
   breakpoints: renderBreakpoints,
+  facility: renderFacility,
   history: renderHistory,
   settings: renderSettings,
 };
