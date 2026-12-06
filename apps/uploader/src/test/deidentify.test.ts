@@ -236,7 +236,7 @@ test("a built batch passes the identifier guard and compresses to a checksummed 
 
   assert.equal(batch.summary.isolateCount, 2);
   assert.match(batch.checksum, /^[0-9a-f]{64}$/);
-  assert.equal(batch.recordHashes.length, 2);
+  assert.equal(batch.records.length, 2);
   assert.equal(batch.summary.coverageStart, "2026-07-15");
 });
 
@@ -245,7 +245,7 @@ test("records already accepted are not resent", () => {
   const again = () =>
     buildBatch("TEST-001", [source()], {
       ...options,
-      alreadySent: new Set(first.recordHashes),
+      alreadySent: new Set(first.records.map((record) => record.hash)),
     });
 
   assert.throws(again, /Nothing new to send/);
@@ -325,7 +325,7 @@ test("a batch built from supplied keys is identical to one that derived its own"
     linkageKeys: await deriveLinkageKeys(batchIdentifiers(sources), SALT),
   });
 
-  assert.deepEqual(supplied.recordHashes, derived.recordHashes);
+  assert.deepEqual(supplied.records, derived.records);
 
   // Everything but the compressed size, which is not a function of the keys:
   // the payload carries the moment it was generated, and gzip turns a
@@ -343,7 +343,7 @@ test("a key supplied for the wrong salt is not quietly accepted as right", async
   const wrong = await deriveLinkageKeys(batchIdentifiers(sources), OTHER_SALT);
   const batch = buildBatch("TEST-001", sources, { ...options, linkageKeys: wrong });
 
-  assert.notDeepEqual(batch.recordHashes, buildBatch("TEST-001", sources, options).recordHashes);
+  assert.notDeepEqual(batch.records, buildBatch("TEST-001", sources, options).records);
 });
 
 test("batchIdentifiers names each patient once, and only those that would be sent", () => {

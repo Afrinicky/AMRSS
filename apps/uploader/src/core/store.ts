@@ -17,7 +17,15 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 import { type CorrectionBook, emptyCorrections } from "./corrections";
@@ -25,6 +33,7 @@ import { type AnalysisOptions, DEFAULT_ANALYSIS_OPTIONS } from "./analytics";
 import { type BreakpointSet, EMPTY_BREAKPOINTS } from "./interpret";
 import type { TestingMethodPreference } from "./breakpoints";
 import { Keyring } from "./keyring";
+import type { SentRecord } from "./payload";
 import { type DeploymentDefaults, NO_DEPLOYMENT } from "./deployment";
 import { DEFAULT_SCHEDULE, type SyncSchedule, type ValidationApproval } from "./schedule";
 import type { ColumnProfile } from "./whonet";
@@ -134,8 +143,11 @@ export interface UploaderState {
   lastSyncAt: string | null;
   lastAutomaticRunAt: string | null;
   setupCompletedAt: string | null;
-  sentRecordHashes: string[];
   log: UploadLogEntry[];
+  /* Written by versions up to 0.5.3, which kept every hash ever sent inside
+   * this file. Moved to sent-records.txt on first read and never written
+   * here again — see `migrateSentRecords`. */
+  sentRecordHashes?: string[];
   /* Retained for files written by earlier versions, so a facility upgrading
    * does not lose its schedule. Read once and folded into `schedule`. */
   uploadSchedule?: "weekly" | "fortnightly" | "monthly" | "custom";
@@ -205,7 +217,6 @@ const EMPTY_STATE: UploaderState = {
   lastSyncAt: null,
   lastAutomaticRunAt: null,
   setupCompletedAt: null,
-  sentRecordHashes: [],
   log: [],
 };
 
@@ -215,6 +226,7 @@ export class LocalStore {
   private readonly correctionsPath: string;
   private readonly breakpointsPath: string;
   private readonly keyringPath: string;
+  private readonly sentRecordsPath: string;
 
   /**
    * `defaults` is what the installer was built with: where the service lives,
@@ -232,6 +244,7 @@ export class LocalStore {
     this.correctionsPath = join(directory, "corrections.json");
     this.breakpointsPath = join(directory, "breakpoints.json");
     this.keyringPath = join(directory, "linkage-keys.json");
+    this.sentRecordsPath = join(directory, "sent-records.txt");
   }
 
   read(): UploaderState {
@@ -326,6 +339,103 @@ export class LocalStore {
   writeBreakpoints(set: BreakpointSet): void {
     mkdirSync(this.directory, { recursive: true });
     writeFileSync(this.breakpointsPath, JSON.stringify(set), "utf8");
+  }
+
+  /* ------------------------------------------------------------------ *
+   * What has already been sent.
+   * ------------------------------------------------------------------ *
+   *
+   * One line per accepted record, `YYYY-MM-DD hash`, in its own file.
+   *
+   * It used to be an array inside uploader-state.json, which is read on
+   * almost every action the interface takes — so a laboratory that had sent
+   * 60,000 records was parsing 4.3 MB of JSON to answer questions like "are
+   * we online". Here it is read only when a batch is prepared, and written by
+   * appending the new lines rather than rewriting the lot.
+   *
+   * It is not truncated to a fixed size, and that is deliberate: dropping a
+   * hash that a record could still match re-sends that record, the platform
+   * counts it as a duplicate, and the batch lands in quality hold. A line is
+   * dropped only when the record behind it can no longer be offered at all.
+   */
+
+  /** The hashes, for the duplicate check. */
+  readSentRecords(): Set<string> {
+    const hashes = new Set<string>();
+    if (!existsSync(this.sentRecordsPath)) return hashes;
+    try {
+      for (const line of readFileSync(this.sentRecordsPath, "utf8").split("\n")) {
+        const hash = line.trim().split(" ").pop();
+        if (hash) hashes.add(hash);
+      }
+    } catch {
+      // Unreadable: the duplicate check falls back to the platform's own,
+      // which holds the batch for review rather than double-counting it.
+    }
+    return hashes;
+  }
+
+  appendSentRecords(records: readonly SentRecord[]): void {
+    if (records.length === 0) return;
+    const lines = records.map((record) => `${record.date} ${record.hash}`).join("\n");
+    mkdirSync(this.directory, { recursive: true });
+    appendFileSync(this.sentRecordsPath, `${lines}\n`, "utf8");
+  }
+
+  /**
+   * Drop records dated before a cut-off, and say how many went.
+   *
+   * Safe because the cut-off is the facility's own history start, applied in
+   * `buildBatch` before anything else: an isolate older than it is skipped
+   * whether or not it was ever sent, so its hash can never be consulted
+   * again. A line with no date is from a file written before 0.5.4, which did
+   * not record one; those are kept, always.
+   */
+  pruneSentRecords(before: string | null): number {
+    if (!before || !existsSync(this.sentRecordsPath)) return 0;
+    let kept: string[];
+    let dropped = 0;
+    try {
+      kept = [];
+      for (const line of readFileSync(this.sentRecordsPath, "utf8").split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed === "") continue;
+        const parts = trimmed.split(" ");
+        if (parts.length === 2 && parts[0]! < before) dropped += 1;
+        else kept.push(trimmed);
+      }
+    } catch {
+      return 0;
+    }
+    if (dropped === 0) return 0;
+    try {
+      const temporary = `${this.sentRecordsPath}.writing`;
+      writeFileSync(temporary, kept.length > 0 ? `${kept.join("\n")}\n` : "", "utf8");
+      renameSync(temporary, this.sentRecordsPath);
+    } catch {
+      return 0;
+    }
+    return dropped;
+  }
+
+  /**
+   * Move what an older version kept inside the state file.
+   *
+   * Those hashes have no specimen date — the old format did not record one —
+   * so they are written without one and are never pruned. They age out of
+   * relevance on their own: the records behind them stop being offered once
+   * the laboratory's files no longer hold them.
+   */
+  migrateSentRecords(): void {
+    const stored = this.read();
+    const legacy = stored.sentRecordHashes;
+    if (legacy === undefined) return;
+    delete stored.sentRecordHashes;
+    if (legacy.length > 0) {
+      mkdirSync(this.directory, { recursive: true });
+      appendFileSync(this.sentRecordsPath, `${legacy.join("\n")}\n`, "utf8");
+    }
+    this.write(stored);
   }
 
   /** Linkage keys already derived under the current salt. Local working

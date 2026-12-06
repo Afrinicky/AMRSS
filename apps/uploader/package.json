@@ -1,6 +1,6 @@
 {
   "name": "amrss-uploader",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "private": true,
   "description": "AMRSS offline de-identification and upload client for WHONET laboratories",
   "author": "AMRSS",

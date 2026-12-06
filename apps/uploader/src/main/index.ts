@@ -78,7 +78,7 @@ import {
   transmit,
   UPLOADER_VERSION,
 } from "../core/payload";
-import { deriveLinkageKeys } from "../core/deidentify";
+import { deriveLinkageKeys, toIsoDate } from "../core/deidentify";
 import type { FacilityIdentity } from "../core/session";
 import {
   approvalIsCurrent,
@@ -237,6 +237,10 @@ function registerRendererProtocol(): void {
 }
 
 app.whenReady().then(() => {
+  // Lift the sent-record list out of the settings file, which every screen
+  // reads. Does nothing on an installation that has already been upgraded.
+  store.migrateSentRecords();
+
   registerRendererProtocol();
   buildMenu();
   createWindow();
@@ -589,8 +593,6 @@ ipcMain.handle("app:settings", () => {
   const state = store.read();
   return {
     ...state,
-    // The renderer never needs these and must not hold them.
-    sentRecordHashes: [],
     hasSalt: store.hasSalt(),
     stateDirectory: store.stateDirectory,
   };
@@ -1852,6 +1854,11 @@ async function prepareBatch(
     const floor = historyFloor(state);
 
     const keyring = store.openKeyring(salt);
+    // Entries dated before the history floor can never be offered again, so
+    // they go now rather than being carried for the life of the installation.
+    if (floor) store.pruneSentRecords(toIsoDate(floor));
+    const alreadySent = store.readSentRecords();
+
     const identifiers = batchIdentifiers(sources, floor);
     const linkageKeys = await deriveLinkageKeys(identifiers, salt, {
       known: keyring.known(identifiers),
@@ -1866,7 +1873,7 @@ async function prepareBatch(
       fungalOrganismCodes: FUNGAL_CODES,
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
-      alreadySent: new Set(state.sentRecordHashes),
+      alreadySent,
       earliestSpecimenDate: floor,
       linkageKeys,
     });
@@ -1945,11 +1952,8 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   // server has the data. A failed transmission must leave them unsent so the
   // next run retries rather than silently skipping them forever.
   if (result.ok) {
-    state = {
-      ...state,
-      sentRecordHashes: [...state.sentRecordHashes, ...batch.recordHashes],
-      lastSyncAt: new Date().toISOString(),
-    };
+    store.appendSentRecords(batch.records);
+    state = { ...state, lastSyncAt: new Date().toISOString() };
   }
   store.write(state);
   pending = null;

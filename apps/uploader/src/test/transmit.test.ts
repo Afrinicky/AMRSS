@@ -17,7 +17,7 @@ import { describeTransportFailure, transmit } from "../core/payload";
 const batch = {
   body: Buffer.from("payload"),
   checksum: "abc123",
-  recordHashes: [],
+  records: [],
   summary: { isolateCount: 1 },
 } as unknown as Parameters<typeof transmit>[2];
 

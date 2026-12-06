@@ -20,7 +20,7 @@ import {
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.5.3";
+export const UPLOADER_VERSION = "0.5.4";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -60,8 +60,18 @@ export interface BuiltBatch {
   };
   checksum: string;
   body: Buffer;
-  /** Source record hashes in this batch, recorded locally once it is accepted. */
-  recordHashes: string[];
+  /** What this batch contained, recorded locally once it is accepted so the
+   * records are not offered again. The specimen date travels with the hash:
+   * it is what later lets an entry be dropped safely, because a record dated
+   * before the history the facility contributes can never be offered again
+   * however long the laboratory keeps working. */
+  records: SentRecord[];
+}
+
+export interface SentRecord {
+  hash: string;
+  /** ISO date of the specimen, as the transmitted record carries it. */
+  date: string;
 }
 
 /**
@@ -171,7 +181,10 @@ export function buildBatch(
     },
     checksum,
     body,
-    recordHashes: isolates.map((isolate) => isolate.source_record_hash),
+    records: isolates.map((isolate) => ({
+      hash: isolate.source_record_hash,
+      date: isolate.specimen_date,
+    })),
   };
 }
 

@@ -195,3 +195,88 @@ describe("the store's keyring", () => {
     assert.equal(second.known(["PT-1"]).get("PT-1"), computeLinkageKey("PT-1", salt));
   });
 });
+
+describe("the sent-record list", () => {
+  it("hands back across a restart every hash it was given", () => {
+    const directory = scratch();
+    new LocalStore(directory).appendSentRecords([
+      { hash: "a".repeat(64), date: "2025-03-01" },
+      { hash: "b".repeat(64), date: "2025-03-02" },
+    ]);
+    new LocalStore(directory).appendSentRecords([{ hash: "c".repeat(64), date: "2025-04-01" }]);
+
+    const sent = new LocalStore(directory).readSentRecords();
+    assert.equal(sent.size, 3);
+    assert.ok(sent.has("b".repeat(64)));
+    assert.ok(sent.has("c".repeat(64)));
+  });
+
+  it("is empty, not broken, before anything has been sent", () => {
+    assert.equal(new LocalStore(scratch()).readSentRecords().size, 0);
+  });
+
+  it("drops only what the history floor has put out of reach", () => {
+    const directory = scratch();
+    const store = new LocalStore(directory);
+    store.appendSentRecords([
+      { hash: "a".repeat(64), date: "2023-06-01" },
+      { hash: "b".repeat(64), date: "2024-12-31" },
+      { hash: "c".repeat(64), date: "2025-01-01" },
+      { hash: "d".repeat(64), date: "2025-09-09" },
+    ]);
+
+    // This is the whole safety argument for the cap: a record dated before the
+    // floor is skipped by buildBatch before the duplicate check runs, so its
+    // hash can never be consulted again. Dropping a hash that COULD still be
+    // consulted would re-send the record, which the platform counts as a
+    // duplicate and parks the batch for review.
+    assert.equal(store.pruneSentRecords("2025-01-01"), 2);
+
+    const kept = new LocalStore(directory).readSentRecords();
+    assert.deepEqual([...kept].sort(), ["c".repeat(64), "d".repeat(64)].sort());
+  });
+
+  it("keeps everything when there is no floor", () => {
+    const directory = scratch();
+    const store = new LocalStore(directory);
+    store.appendSentRecords([{ hash: "a".repeat(64), date: "2019-01-01" }]);
+
+    assert.equal(store.pruneSentRecords(null), 0);
+    assert.equal(new LocalStore(directory).readSentRecords().size, 1);
+  });
+
+  it("never drops a hash whose date it does not know", () => {
+    // Written by a version that kept hashes without dates. There is no way to
+    // tell whether such a record is still within the facility's history, so it
+    // stays — the cost is a line, and the alternative is a duplicate.
+    const directory = scratch();
+    writeFileSync(join(directory, "sent-records.txt"), `${"a".repeat(64)}\n`, "utf8");
+
+    const store = new LocalStore(directory);
+    assert.equal(store.pruneSentRecords("2030-01-01"), 0);
+    assert.equal(store.readSentRecords().size, 1);
+  });
+
+  it("moves what an older version kept in the settings file, once", () => {
+    const directory = scratch();
+    writeFileSync(
+      join(directory, "uploader-state.json"),
+      JSON.stringify({ facilityCode: "TEST-001", sentRecordHashes: ["a".repeat(64), "b".repeat(64)] }),
+      "utf8",
+    );
+
+    new LocalStore(directory).migrateSentRecords();
+    assert.equal(new LocalStore(directory).readSentRecords().size, 2);
+
+    // The settings file must not keep its copy: it is read on almost every
+    // action the interface takes, and carrying the list there is what made a
+    // laboratory with a long history slow to use.
+    const state = JSON.parse(readFileSync(join(directory, "uploader-state.json"), "utf8"));
+    assert.equal(state.sentRecordHashes, undefined);
+    assert.equal(state.facilityCode, "TEST-001");
+
+    // And a second run must not double the list.
+    new LocalStore(directory).migrateSentRecords();
+    assert.equal(new LocalStore(directory).readSentRecords().size, 2);
+  });
+});

@@ -114,7 +114,7 @@ The laboratory runs Windows; you probably do not. Build the installer on a
 GitHub-hosted Windows runner:
 
 - **Actions → Uploader installers → Run workflow.** Leave the release tag empty
-  for a build you download from the run, or fill in `uploader-v0.5.3` to
+  for a build you download from the run, or fill in `uploader-v0.5.4` to
   publish a GitHub Release — a durable link you can send a facility, rather
   than a run artifact that expires and needs a GitHub account to fetch.
 

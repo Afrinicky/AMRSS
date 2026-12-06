@@ -280,6 +280,22 @@ safe and costs only the time to derive the keys again. **The salt itself is
 different** — `facility.amrss-salt` is the one file that must be backed up, as
 below.
 
+### What the uploader remembers it has already sent
+
+Alongside it, `sent-records.txt` holds one line per record the platform has
+accepted — a date and a hash — which is how a prepare offers only what is new
+instead of the whole file again. It grows by a line per record, so a laboratory
+several years in has a large one; it is read once when a batch is prepared,
+and nowhere else.
+
+Lines are dropped only when the record behind them is outside the history the
+facility contributes, set under Settings. That is the one case where dropping a
+line is safe: such a record is skipped before the check that would consult it,
+so it can never be offered again. A line is never dropped merely to keep the
+file small — a hash that goes missing while its record is still in the
+laboratory's files means that record is sent a second time, and the platform
+counts a resend as a duplicate and holds the batch for review.
+
 ---
 
 ## The facility's own details
