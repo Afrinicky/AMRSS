@@ -354,8 +354,8 @@ def _check_whonet_config(payload: UploadPayload, context: QcContext) -> list[Fin
             message=(
                 f"The batch declares WHONET configuration "
                 f"'{payload.whonet_config_version}' but the regional block's standard is "
-                f"'{expected}'. Flagged for Data Steward resolution rather than accepted "
-                "or rejected outright (SDD 3.5)."
+                f"'{expected}'. Flagged for Regional AMR administrator resolution "
+                "rather than accepted or rejected outright (SDD 3.5)."
             ),
             detail={"declared": payload.whonet_config_version, "expected": expected},
         )

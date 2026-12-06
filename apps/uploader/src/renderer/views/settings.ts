@@ -320,7 +320,7 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
                     ? `That file could not be opened: ${chosen.error}`
                     : `This file could not be read as a WHONET database. Missing: ${
                         chosen.detection?.unmappedRequired.join(", ") ?? "required columns"
-                      }. Contact your regional Data Steward rather than proceeding with a partial mapping.`,
+                      }. Contact your Regional AMR administrator rather than proceeding with a partial mapping.`,
                 ),
               );
               return;
