@@ -122,6 +122,7 @@ And, for the accounts that hold the permissions for them:
 | **Accounts** | Who can sign in, what they may do, and where their authority stops. Role changes are their own step. | `user:manage`, `user:manage_facility` |
 | **Network** | Regions, districts and laboratories as one structure; enrolment, status, and the breakpoint override. | `facility:enroll`, `block:manage` |
 | **Audit trail** | Who did what, filtered by the decisions that change what the platform means. | `audit:read` |
+| **Facility register** | What the platform holds about this laboratory, the corrections it has proposed, and — for an administrator — the corrections its laboratories are waiting on. | `facility:propose_details`, `facility:approve_details` |
 
 Every table and figure downloads as `.xlsx`, and every download carries its own
 provenance sheet: the filters that produced it, the counting rules behind its
@@ -256,6 +257,50 @@ If the public site shows nothing and the platform's **Submissions** screen is
 empty, then no batch has arrived, whatever the uploader's own screens imply.
 Read **Recent attempts**: a batch that arrived is listed in Submissions
 whatever its status, rejected and held included.
+
+---
+
+## The facility's own details
+
+The facility code, the name, the contact and the position are not settings on
+this computer. They are the platform's register, and the uploader takes them
+from the platform at every sign-in. Whatever was typed into Settings before
+that first sign-in is replaced by the platform's answer.
+
+That is not fussiness. The code on a batch has to be the code the account is
+scoped to, or the platform refuses the whole batch — and because the field used
+to be a free text box, an enrollment code (the long `AMRSS-…-…-…` one, which
+only says *which server* to talk to) could be typed into it, after which every
+upload from that computer was refused. The box is gone once an account scoped
+to a facility has signed in, and the facility code is shown rather than typed.
+
+### Proposing a correction
+
+**Facility register → Propose a correction.** A laboratory may propose a new
+name, contact person, contact email, contact telephone, latitude, longitude or
+WHONET configuration version, and must say why. Nothing changes when the
+request is sent.
+
+The facility code is not on that list and never will be: it is the identity
+every batch this laboratory has ever submitted is tied to, so it is issued when
+the facility is enrolled and changed only by re-enrolment.
+
+### Deciding on one
+
+A district, regional or national administrator sees the queue — in this
+application under **Facility register**, and in the browser console under
+**Administration → Facility register changes**. Either shows the change field
+by field, old value beside new, with the reason the laboratory gave.
+
+Approving writes the values into the register and every uploader attached to
+that laboratory takes them at its next sign-in. Rejecting requires a reason,
+which the laboratory reads, and leaves the register as it was; the laboratory
+can propose a corrected version. A laboratory can withdraw its own request
+while it is still pending. Every decision is in the audit trail.
+
+Where the register has moved since a request was sent — somebody enrolled a
+correction by another route — the request is flagged as overtaken, because the
+"before" column on screen is no longer what is in the register.
 
 ---
 
