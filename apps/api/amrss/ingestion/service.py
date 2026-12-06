@@ -75,8 +75,8 @@ class IngestionResult:
             return f"Accepted {self.isolates_accepted} isolates."
         if self.status is BatchStatus.QC_HOLD:
             return (
-                "Held for review by your Regional AMR administrator. The data is retained and will be "
-                "included once the findings are resolved."
+                "Held for review by your Regional AMR administrator. The data is "
+                "retained and will be included once the findings are resolved."
             )
         return "Rejected. No data from this batch has been retained."
 
