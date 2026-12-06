@@ -243,6 +243,25 @@ export interface UploadLogEntry {
   trigger?: string;
 }
 
+export interface FacilityChange {
+  id: string;
+  facilityId: string;
+  facilityCode: string;
+  facilityName: string;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  reason: string;
+  requestedAt: string;
+  requestedBy: string | null;
+  proposed: Record<string, string | number | null>;
+  previous: Record<string, string | number | null>;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionReason: string | null;
+  /** The register moved under this request: one of the fields it proposes no
+   * longer holds the value it was proposed against. */
+  stale: boolean;
+}
+
 export interface GridCell {
   value: string | null;
   alternate?: string | null;
@@ -893,6 +912,14 @@ export interface Bridge {
   }): Promise<PlatformReply<unknown>>;
 
   platformBatches(input?: { status?: string | null }): Promise<PlatformReply<PlatformBatch[]>>;
+  facilityChanges(input?: { pendingOnly?: boolean }): Promise<PlatformReply<FacilityChange[]>>;
+  proposeFacilityChange(input: Record<string, unknown>): Promise<PlatformReply<unknown>>;
+  decideFacilityChange(input: {
+    requestId: string;
+    decision: "approve" | "reject";
+    reason: string;
+  }): Promise<PlatformReply<unknown>>;
+  withdrawFacilityChange(input: { requestId: string }): Promise<PlatformReply<unknown>>;
   platformTransitionBatch(input: {
     batchId: string;
     target: string;

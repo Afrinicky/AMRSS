@@ -37,6 +37,8 @@ export type Permission =
   | "batch:review"
   | "mapping:review"
   | "facility:enroll"
+  | "facility:propose_details"
+  | "facility:approve_details"
   | "block:manage"
   | "block:create"
   | "user:manage"
@@ -111,6 +113,16 @@ export const NAV: NavGroup[] = [
         label: "Submissions",
         icon: "inbox",
         needs: ["batch:review", "mapping:review"],
+      },
+      // Both halves of the same screen: a laboratory proposes a correction to
+      // its own entry, an administrator rules on what the laboratories it
+      // oversees have proposed. Held by permission rather than split in two,
+      // because an account that can do both should see both at once.
+      {
+        route: "facility",
+        label: "Facility register",
+        icon: "pin",
+        needs: ["facility:propose_details", "facility:approve_details"],
       },
     ],
   },
@@ -203,6 +215,7 @@ export const ICONS: Record<string, string> = {
   network: "M12 3v5M6.5 21v-4M17.5 21v-4M4 8h16v4H4zM6.5 12v5M17.5 12v5M12 12v5",
   seal: "M12 3l2.4 1.7 2.9-.3 1 2.8 2.4 1.7-1 2.8 1 2.8-2.4 1.7-1 2.8-2.9-.3L12 21l-2.4-1.7-2.9.3-1-2.8L3.3 15l1-2.8-1-2.8 2.4-1.7 1-2.8 2.9.3z",
   table: "M3 5h18v14H3zM3 10h18M9 10v9M15 10v9",
+  pin: "M12 21s7-6.3 7-11a7 7 0 10-14 0c0 4.7 7 11 7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
   map: "M9 4.5L3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8zM9 4.5v12.7M15 6.8v12.7",
   clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2",
   sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M7 14.5v5",

@@ -2049,6 +2049,37 @@ function bridged<T>(
     : { ok: false, message: result.error };
 }
 
+ipcMain.handle("platform:facilityChanges", async (_event, input?: { pendingOnly?: boolean }) =>
+  bridged(await platform.facilityChanges(input?.pendingOnly ?? false), "Corrections loaded."),
+);
+
+ipcMain.handle(
+  "platform:proposeFacilityChange",
+  async (_event, input: Record<string, unknown>) =>
+    bridged(
+      await platform.proposeFacilityChange(input),
+      "Correction sent for approval.",
+    ),
+);
+
+ipcMain.handle(
+  "platform:decideFacilityChange",
+  async (
+    _event,
+    input: { requestId: string; decision: "approve" | "reject"; reason: string },
+  ) =>
+    bridged(
+      await platform.decideFacilityChange(input.requestId, input.decision, input.reason),
+      input.decision === "approve" ? "Correction applied." : "Correction rejected.",
+    ),
+);
+
+ipcMain.handle(
+  "platform:withdrawFacilityChange",
+  async (_event, input: { requestId: string }) =>
+    bridged(await platform.withdrawFacilityChange(input.requestId), "Correction withdrawn."),
+);
+
 ipcMain.handle("platform:users", async () =>
   bridged(await platform.users(), "Accounts loaded."),
 );

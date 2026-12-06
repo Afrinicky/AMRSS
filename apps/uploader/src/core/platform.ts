@@ -146,6 +146,25 @@ export interface PlatformFacility {
  * Submissions and stewardship.
  * ------------------------------------------------------------------ */
 
+export interface FacilityChange {
+  id: string;
+  facilityId: string;
+  facilityCode: string;
+  facilityName: string;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  reason: string;
+  requestedAt: string;
+  requestedBy: string | null;
+  proposed: Record<string, string | number | null>;
+  previous: Record<string, string | number | null>;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionReason: string | null;
+  /** The register moved under this request: one of the fields it proposes no
+   * longer holds the value it was proposed against. */
+  stale: boolean;
+}
+
 export interface PlatformBatch {
   id: string;
   facilityCode: string;
@@ -455,6 +474,33 @@ export class PlatformClient {
     return result.ok
       ? { ok: true, status: result.status, data: camelAll<PlatformBatch>(result.data) }
       : result;
+  }
+
+  /** Corrections this account may see: its own laboratory's, or every
+   * laboratory it administers. */
+  async facilityChanges(pendingOnly = false): Promise<PlatformResult<FacilityChange[]>> {
+    const result = await this.get<unknown>(
+      `/facility/change-requests${query({ pending_only: pendingOnly ? "true" : null })}`,
+    );
+    return result.ok
+      ? { ok: true, status: result.status, data: camelAll<FacilityChange>(result.data) }
+      : result;
+  }
+
+  proposeFacilityChange(body: Record<string, unknown>): Promise<PlatformResult<unknown>> {
+    return this.send("POST", "/facility/change-requests", body);
+  }
+
+  decideFacilityChange(
+    requestId: string,
+    decision: "approve" | "reject",
+    reason: string,
+  ): Promise<PlatformResult<unknown>> {
+    return this.send("POST", `/facility/change-requests/${requestId}/${decision}`, { reason });
+  }
+
+  withdrawFacilityChange(requestId: string): Promise<PlatformResult<unknown>> {
+    return this.send("POST", `/facility/change-requests/${requestId}/withdraw`, {});
   }
 
   transitionBatch(
