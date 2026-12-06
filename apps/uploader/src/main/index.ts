@@ -78,6 +78,7 @@ import {
   transmit,
   UPLOADER_VERSION,
 } from "../core/payload";
+import { decideBreakpointSync } from "../core/breakpoint-sync";
 import { deriveLinkageKeys, toIsoDate } from "../core/deidentify";
 import type { FacilityIdentity } from "../core/session";
 import {
@@ -240,6 +241,11 @@ app.whenReady().then(() => {
   // Lift the sent-record list out of the settings file, which every screen
   // reads. Does nothing on an installation that has already been upgraded.
   store.migrateSentRecords();
+
+  // A bench with no table interprets nothing, so put the shipped edition in
+  // place before the first screen is drawn. Does nothing where a table is
+  // already loaded.
+  void loadSuppliedIfEmpty();
 
   registerRendererProtocol();
   buildMenu();
@@ -771,7 +777,11 @@ ipcMain.handle(
       // Signing in is when the platform's dictionaries and breakpoint table are
       // worth fetching: it is the one moment the software knows it has both a
       // network and an authenticated caller.
-      if (outcome.session.mode === "online") await syncBreakpoints(current.apiUrl);
+      if (outcome.session.mode === "online") {
+        await syncBreakpoints(current.apiUrl, {
+          facilityKeepsItsOwn: outcome.session.profile.breakpoints.source === "facility",
+        });
+      }
       adoptFacilityIdentity(outcome.session.profile.facility);
       reloadAndNotify("sign-in");
     }
@@ -1159,19 +1169,19 @@ ipcMain.handle("breakpoints:supplied", () => {
 /**
  * Load the table the installer was built with.
  *
- * Offered as a button and never applied on first run. A table that appeared by
- * itself is a table nobody chose, and therefore one nobody checked against the
- * edition their laboratory actually reports under. Pressing the button is the
- * check; it goes through the same parser and the same method filter as any other
- * import.
+ * Shared by the button and by the start-up load below, so a table that arrives
+ * by itself has been through the same parser and the same method filter as one
+ * a person asked for.
  */
-ipcMain.handle("breakpoints:loadSupplied", async () => {
+async function loadSuppliedTable(): Promise<{
+  ok: boolean;
+  message: string;
+  problems?: string[];
+  criteria?: number;
+}> {
   const path = suppliedBreakpointPath(RESOURCE_DIRECTORIES);
   if (!path) {
-    return {
-      ok: false,
-      message: "This installation was not built with a breakpoint table.",
-    };
+    return { ok: false, message: "This installation was not built with a breakpoint table." };
   }
 
   const parsed = parseBreakpointCsv(await readFile(path, "utf8"));
@@ -1184,9 +1194,7 @@ ipcMain.handle("breakpoints:loadSupplied", async () => {
   }
 
   const preference = store.read().testingMethod;
-  const criteria = parsed.criteria.filter((criterion) =>
-    matchesPreference(criterion, preference),
-  );
+  const criteria = parsed.criteria.filter((criterion) => matchesPreference(criterion, preference));
   store.writeBreakpoints({
     version: "CLSI-M100-Ed36",
     label: SUPPLIED_BREAKPOINTS_LABEL,
@@ -1198,11 +1206,40 @@ ipcMain.handle("breakpoints:loadSupplied", async () => {
   reloadAndNotify("breakpoints");
   return {
     ok: true,
+    criteria: criteria.length,
     message:
       `Loaded ${criteria.length} criteria from ${SUPPLIED_BREAKPOINTS_LABEL}. ` +
       "Check it against your own copy of the edition before you rely on it.",
   };
-});
+}
+
+ipcMain.handle("breakpoints:loadSupplied", () => loadSuppliedTable());
+
+/**
+ * Put a table in place at start-up when there is none.
+ *
+ * This used to be a button and nothing else, on the reasoning that a table
+ * nobody chose is a table nobody checked. In practice the opposite happened: a
+ * laboratory pressed the button, worked all day, and found the table gone the
+ * next morning — because signing in replaced it with the platform's answer and
+ * the platform had never had one published. The cost of the caution was not
+ * deliberation, it was a bench reading PI on every result until somebody
+ * remembered the button again.
+ *
+ * So the edition that ships is loaded when the cupboard is bare, and the
+ * screen still says which edition it is and to check it against the
+ * laboratory's own licensed copy. It never replaces a table that is already
+ * there — imported, edited or synced — so nobody's checked table is touched.
+ */
+async function loadSuppliedIfEmpty(): Promise<void> {
+  if (store.readBreakpoints().criteria.length > 0) return;
+  const result = await loadSuppliedTable();
+  console.log(
+    result.ok
+      ? `Breakpoints: ${result.message}`
+      : `Breakpoints: none loaded at start-up. ${result.message}`,
+  );
+}
 
 /**
  * The blueprints this installation carries, newest first.
@@ -1350,7 +1387,9 @@ ipcMain.handle("breakpoints:sync", async () => {
   if (!session.isOnline) {
     return { ok: false, message: "Sign in online to fetch the breakpoint table." };
   }
-  const result = await syncBreakpoints(state.apiUrl);
+  const result = await syncBreakpoints(state.apiUrl, {
+    facilityKeepsItsOwn: session.current?.profile.breakpoints.source === "facility",
+  });
   reloadAndNotify("breakpoints");
   return result;
 });
@@ -1746,10 +1785,43 @@ ipcMain.handle("breakpoints:remove", (_event, input: { key: string }) => {
   return { ok: true, message: "Breakpoint removed." };
 });
 
-async function syncBreakpoints(apiUrl: string): Promise<{ ok: boolean; message: string }> {
+/**
+ * Take the programme's table, where the programme has one.
+ *
+ * The national table wins: one set of thresholds across the programme is the
+ * point of publishing one, and a laboratory interpreting under its own numbers
+ * reports figures that do not mean what the region's mean. Two cases are not
+ * overwritten, and both were learned the hard way.
+ *
+ * **An empty answer.** The platform returning no table used to be written over
+ * the local one, so a laboratory that had loaded its CLSI table lost it at the
+ * next sign-in and every measurement went back to reading PI. An empty answer
+ * now changes nothing: it means nothing has been published, not that the
+ * programme has decided on no thresholds.
+ *
+ * **A facility holding an override.** The superadmin can grant a laboratory
+ * leave to keep its own table — the whole mechanism exists for the laboratory
+ * whose licensed edition differs from the programme's — and syncing over it
+ * would quietly revoke a grant somebody signed off on.
+ */
+async function syncBreakpoints(
+  apiUrl: string,
+  options: { facilityKeepsItsOwn?: boolean } = {},
+): Promise<{ ok: boolean; message: string }> {
   const token = session.token;
   if (!token) return { ok: false, message: "Sign in first." };
+
+  if (options.facilityKeepsItsOwn) {
+    return {
+      ok: true,
+      message:
+        "This laboratory holds a breakpoint override, so its own table is kept and the "
+        + "national one is not applied.",
+    };
+  }
+
   try {
+
     const response = await fetch(`${normaliseApiUrl(apiUrl)}/api/v1/breakpoints/active`, {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -1762,20 +1834,37 @@ async function syncBreakpoints(apiUrl: string): Promise<{ ok: boolean; message: 
       effective_from: string | null;
       criteria: unknown[];
     };
+    const criteria = (body.criteria ?? []) as BreakpointSet["criteria"];
+    const held = store.readBreakpoints();
+    const decision = decideBreakpointSync({
+      published: criteria.length,
+      held: held.criteria.length,
+      facilityKeepsItsOwn: false,
+    });
+
+    if (decision.kind === "keep") {
+      return {
+        ok: true,
+        message:
+          held.criteria.length > 0
+            ? "The platform has published no breakpoint table, so this computer keeps the "
+              + `${held.criteria.length} criteria it already holds `
+              + `(${held.label ?? held.version ?? "loaded locally"}).`
+            : "The platform has no breakpoint table loaded yet, so measurements stay pending.",
+      };
+    }
+
     store.writeBreakpoints({
       version: body.version,
       label: body.label,
       effectiveFrom: body.effective_from,
       source: "platform",
       syncedAt: new Date().toISOString(),
-      criteria: (body.criteria ?? []) as BreakpointSet["criteria"],
+      criteria,
     });
     return {
       ok: true,
-      message:
-        body.criteria?.length > 0
-          ? `Synced ${body.criteria.length} breakpoint criteria (${body.label ?? body.version}).`
-          : "The platform has no breakpoint table loaded yet, so measurements stay pending.",
+      message: `Synced ${criteria.length} breakpoint criteria (${body.label ?? body.version}).`,
     };
   } catch (error) {
     return { ok: false, message: `Could not fetch breakpoints: ${(error as Error).message}` };
@@ -2233,6 +2322,10 @@ ipcMain.handle(
 
 ipcMain.handle("platform:batches", async (_event, input: { status?: string } = {}) =>
   bridged(await platform.batches(input.status), "Submissions loaded."),
+);
+
+ipcMain.handle("platform:batch", async (_event, input: { batchId: string }) =>
+  bridged(await platform.batch(input.batchId), "Loaded."),
 );
 
 ipcMain.handle(

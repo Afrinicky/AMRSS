@@ -5,7 +5,7 @@ path for a deployment where they already exist: confirm the wiring, enrol the
 laboratory, install the uploader, then turn the deployment from a demonstration
 into a production one.
 
-Work through it in order. Step 5 is deliberately last, because it cannot be
+Work through it in order. Step 6 is deliberately last, because it cannot be
 undone from the console once real data is in.
 
 ---
@@ -182,7 +182,45 @@ well inside the 64 MB limit.
 
 ---
 
-## 5. Turn the deployment production
+## 5. Review what arrives
+
+Not every batch is accepted on arrival. A batch whose quality checks raised
+anything is held, and nothing in it reaches an antibiogram until somebody with
+authority over that laboratory decides on it. This is the step that was missing
+when the laboratory says it has submitted and the figures do not move.
+
+Two screens do the same job, for whoever is at which machine:
+
+- **Web console → Administration → Submissions** (`/console/admin/submissions`).
+  What is waiting is at the top, each with the findings that held it and how
+  many records each affects; the recent decisions are below, each with the
+  reason it was given.
+- **Uploader → Submissions**. The same queue for an administrator working at a
+  laboratory workstation.
+
+Both are scoped: a district administrator sees the laboratories in their
+district, a regional administrator those in their region, a superadmin all of
+them. A laboratory sees its own batches and is told it cannot decide on them.
+
+The decisions offered are the ones that batch may actually move to, and the
+platform refuses any other — so a screen that offers a decision is a screen
+whose decision will be recorded.
+
+| Decision | What it means |
+|---|---|
+| **Accept** | The findings were checked and the data stands. Its isolates enter the antibiogram |
+| **Quarantine** | Held back pending something off-platform. Nothing is counted; it can be accepted later |
+| **Reject** | Not to be used. The laboratory corrects and sends again |
+| **Retract** | An accepted batch withdrawn from the figures. Never a deletion — the batch and its reason stay on the record |
+
+A reason is required and is recorded against the batch with the name of whoever
+gave it. Accepting a held batch without reading its findings is the one thing
+this screen is built to make awkward: the findings are in front of the
+decision, not behind a link.
+
+---
+
+## 6. Turn the deployment production
 
 Only once a real laboratory's data is about to arrive, and **create your own
 administrator account first** — the platform refuses to leave itself with no
@@ -237,9 +275,16 @@ half-done. That is deliberate, and it is why this step is last.
 
 Then the things that are not the software's to do for you:
 
-- [ ] **Load the breakpoint table.** Until a CLSI table is loaded, zone
+- [ ] **Check the breakpoint table published itself.** Every deploy publishes
+      the shipped edition — CLSI M100 36th edition (2026), 707 criteria — if
+      the programme has none, and leaves any later edition an administrator
+      published alone. Confirm it on **Settings → Breakpoints**, or with
+      `GET /api/v1/breakpoints/active`. Until a table is in force, zone
       diameters and MICs are stored but never interpreted, and the antibiogram
-      looks far emptier than the data behind it. `docs/DEPLOYMENT.md` §7.
+      looks far emptier than the data behind it. To put a newer edition in
+      force, import it there; it supersedes rather than overwrites, so results
+      already interpreted keep citing the edition they were interpreted under.
+      `docs/DEPLOYMENT.md` §7.
 - [ ] **Neon**: enable point-in-time restore, and test a restore. A backup
       nobody has restored is a belief, not a backup.
 - [ ] **Render**: a paid instance if a cold start is not acceptable once real
@@ -271,4 +316,7 @@ confirm who is asking, which needs an administrator to be reachable.
 | Pressed "Confirm and send", nothing happened, nothing reached the platform | A send that could not reach the server at all. From 0.5.2 the reason is stated on the Upload screen and recorded under **Recent attempts**; on earlier builds it failed silently and left no trace. The common cause is a platform on a free Render instance that sleeps when idle: the first send of the day is dropped while it wakes. 0.5.2 waits two minutes and retries once |
 | Uploader freezes for minutes on Prepare or Confirm and send; pointer spins; Windows says "Not Responding" | Fixed in 0.5.3. Before it, preparing a batch re-derived a linkage key for every patient in the laboratory's whole history, every time, on the thread that draws the window — so the wait grew with every month of use and the application stopped responding while it ran. 0.5.3 derives off that thread and keeps the keys, so the first prepare counts its way through the back history once and every later one is immediate. The automatic schedule did the same thing unprompted, which is why it could also freeze when nobody had clicked anything |
 | First prepare after upgrading to 0.5.3 still takes a few minutes | Expected once. The keyring starts empty, so the whole back history is derived that one time, with a count on screen. It is written to `linkage-keys.json` and not repeated |
+| A batch is held for regional review and no admin can find a screen for it | The web console has **Administration → Submissions** (`/console/admin/submissions`), and the uploader has its own **Submissions**. Both need the `batch:review` permission, which the district, regional and super administrators hold. If neither screen is there, the deployment predates them: redeploy the API and the web app |
+| Submissions says a batch is waiting, then shows an empty page | Fixed in 0.5.4. The platform did not send the list of decisions a batch may move to, and the screen threw while drawing the row — heading and count, then nothing. It needs both halves redeployed: an older API with a 0.5.4 uploader shows the rows and offers no decision |
+| The uploader's breakpoint table is empty again after signing in | Fixed in 0.5.4, on both sides. The sign-in sync used to write whatever the platform answered, and a deployment that had never published a table answered with nothing. Now the platform publishes the shipped edition on deploy, an empty answer never replaces a loaded table, and a bench with nothing loaded takes the shipped edition at start-up |
 | Nothing on the public site, and Submissions is empty | Then no batch ever arrived — this is not a display problem. Check **Recent attempts** on the uploader's Upload screen for what the last send said. A batch that arrived would be listed in Submissions whatever its status, including rejected and held |

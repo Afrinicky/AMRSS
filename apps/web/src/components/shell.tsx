@@ -28,6 +28,9 @@ const ADMIN_CONSOLE = [
   // approve one already holds something else on this list, but a custom role
   // granted this permission alone would otherwise have no route to the page.
   "facility:approve_details",
+  // Likewise the submissions queue. A held batch is counted in nothing until
+  // somebody rules on it, so an account that may rule must have a route to it.
+  "batch:review",
 ];
 
 const USER_ADMIN = ["user:manage", "user:manage_facility"];

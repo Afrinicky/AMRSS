@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from amrss.api.deps import ClientContext, CurrentPrincipal, DbSession
 from amrss.api.scope_resolution import assert_facility_in_scope
@@ -156,6 +156,7 @@ async def submit_batch(
 class BatchSummary(BaseModel):
     id: uuid.UUID
     facility_code: str
+    facility_name: str
     uploaded_at: str
     status: BatchStatus
     record_count: int
@@ -165,6 +166,58 @@ class BatchSummary(BaseModel):
     coverage_end: str | None
     finding_count: int
     decision_reason: str | None
+    decided_at: str | None
+    #: Which decisions this caller may record on this batch, now. Computed here
+    #: rather than in each client: a reviewer screen that offers a transition
+    #: the server will refuse is worse than one that offers none.
+    available_transitions: list[BatchStatus]
+
+
+#: Where a batch may go from where it is.
+#:
+#: Settled states are absent rather than empty-listed as a reminder that they
+#: are settled: a rejected batch holds no data to accept later, and a retracted
+#: one was withdrawn on purpose. Accepted appears as a source because a batch
+#: already counted can still be found wrong — that is what retraction is for,
+#: and the figures it fed drop it on the next computation.
+NEXT_STATES: dict[BatchStatus, tuple[BatchStatus, ...]] = {
+    BatchStatus.STAGED: (BatchStatus.ACCEPTED, BatchStatus.QUARANTINED, BatchStatus.REJECTED),
+    BatchStatus.QC_HOLD: (BatchStatus.ACCEPTED, BatchStatus.QUARANTINED, BatchStatus.REJECTED),
+    BatchStatus.QUARANTINED: (BatchStatus.ACCEPTED, BatchStatus.RETRACTED),
+    BatchStatus.ACCEPTED: (BatchStatus.QUARANTINED, BatchStatus.RETRACTED),
+    BatchStatus.RETRACTED: (),
+    BatchStatus.REJECTED: (),
+}
+
+
+def _available_transitions(current: BatchStatus, principal: Principal) -> list[BatchStatus]:
+    """What this caller may do with a batch in this state.
+
+    Mirrors exactly what ``transition_batch`` enforces, so the two cannot drift
+    into a screen that offers a button the server then refuses.
+    """
+    if not principal.has(Permission.REVIEW_BATCH):
+        return []
+    may_retract = principal.has(Permission.RETRACT_BATCH)
+    return [
+        state
+        for state in NEXT_STATES.get(current, ())
+        if state is not BatchStatus.RETRACTED or may_retract
+    ]
+
+
+class BatchFinding(BaseModel):
+    id: uuid.UUID
+    code: str
+    severity: QcFindingSeverity
+    message: str
+    affected_record_count: int
+    resolved_at: str | None
+    resolution_note: str | None
+
+
+class BatchDetail(BatchSummary):
+    findings: list[BatchFinding]
 
 
 @router.get("/batches", response_model=list[BatchSummary])
@@ -183,7 +236,7 @@ def list_batches(
     narrowest role.
     """
     statement = (
-        select(UploadBatch, Facility.code)
+        select(UploadBatch, Facility.code, Facility.name)
         .join(Facility, Facility.id == UploadBatch.facility_id)
         .order_by(UploadBatch.uploaded_at.desc())
         .limit(min(limit, 200))
@@ -200,27 +253,102 @@ def list_batches(
     if batch_status is not None:
         statement = statement.where(UploadBatch.status == batch_status)
 
-    summaries = []
-    for batch, facility_code in db.execute(statement).all():
-        finding_count = db.scalar(
-            select(UploadQcFinding.id).where(UploadQcFinding.upload_batch_id == batch.id).limit(1)
-        )
-        summaries.append(
-            BatchSummary(
-                id=batch.id,
-                facility_code=facility_code,
-                uploaded_at=batch.uploaded_at.isoformat(),
-                status=batch.status,
-                record_count=batch.record_count,
-                accepted_isolate_count=batch.accepted_isolate_count,
-                uploader_version=batch.uploader_version,
-                coverage_start=(batch.coverage_start.isoformat() if batch.coverage_start else None),
-                coverage_end=batch.coverage_end.isoformat() if batch.coverage_end else None,
-                finding_count=1 if finding_count else 0,
-                decision_reason=batch.decision_reason,
+    rows = db.execute(statement).all()
+
+    # How many findings each batch carries, in one query rather than one per
+    # batch. The old code asked only whether there were any and reported 1, so
+    # a batch held on nine problems and one held on a single problem looked the
+    # same on the queue a reviewer works from.
+    counts: dict[uuid.UUID, int] = {}
+    if rows:
+        counts = {
+            batch_id: total
+            for batch_id, total in db.execute(
+                select(UploadQcFinding.upload_batch_id, func.count(UploadQcFinding.id))
+                .where(UploadQcFinding.upload_batch_id.in_([batch.id for batch, _, _ in rows]))
+                .group_by(UploadQcFinding.upload_batch_id)
+            ).all()
+        }
+
+    return [
+        _summarise(batch, facility_code, facility_name, counts.get(batch.id, 0), principal)
+        for batch, facility_code, facility_name in rows
+    ]
+
+
+def _summarise(
+    batch: UploadBatch,
+    facility_code: str,
+    facility_name: str,
+    finding_count: int,
+    principal: Principal,
+) -> BatchSummary:
+    return BatchSummary(
+        id=batch.id,
+        facility_code=facility_code,
+        facility_name=facility_name,
+        uploaded_at=batch.uploaded_at.isoformat(),
+        status=batch.status,
+        record_count=batch.record_count,
+        accepted_isolate_count=batch.accepted_isolate_count,
+        uploader_version=batch.uploader_version,
+        coverage_start=batch.coverage_start.isoformat() if batch.coverage_start else None,
+        coverage_end=batch.coverage_end.isoformat() if batch.coverage_end else None,
+        finding_count=finding_count,
+        decision_reason=batch.decision_reason,
+        decided_at=batch.decided_at.isoformat() if batch.decided_at else None,
+        available_transitions=_available_transitions(batch.status, principal),
+    )
+
+
+@router.get("/batches/{batch_id}", response_model=BatchDetail)
+def read_batch(batch_id: uuid.UUID, db: DbSession, principal: CurrentPrincipal) -> BatchDetail:
+    """One batch and the quality findings that held it.
+
+    Accepting a held batch is what puts its isolates into the regional
+    antibiogram, so a reviewer has to be able to read what the quality checks
+    actually said before deciding. Until this endpoint existed there was no way
+    to: the list reported only that findings existed, and the uploader's own
+    decision dialogue told a reviewer to go and read them in the web console,
+    where no screen showed them either.
+    """
+    batch = db.get(UploadBatch, batch_id)
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    # Same bound as the list: a batch is a facility's, and its findings name
+    # that facility's data quality.
+    assert_facility_in_scope(db, principal, batch.facility_id)
+
+    facility = db.get(Facility, batch.facility_id)
+    findings = list(
+        db.scalars(
+            select(UploadQcFinding)
+            .where(UploadQcFinding.upload_batch_id == batch.id)
+            .order_by(UploadQcFinding.severity, UploadQcFinding.code)
+        ).all()
+    )
+    summary = _summarise(
+        batch,
+        facility.code if facility else "",
+        facility.name if facility else "",
+        len(findings),
+        principal,
+    )
+    return BatchDetail(
+        **summary.model_dump(),
+        findings=[
+            BatchFinding(
+                id=finding.id,
+                code=finding.code,
+                severity=finding.severity,
+                message=finding.message,
+                affected_record_count=finding.affected_record_count,
+                resolved_at=finding.resolved_at.isoformat() if finding.resolved_at else None,
+                resolution_note=finding.resolution_note,
             )
-        )
-    return summaries
+            for finding in findings
+        ],
+    )
 
 
 class TransitionRequest(BaseModel):
@@ -263,21 +391,31 @@ def transition_batch(
     # district's upload would change figures its own administrator answers for.
     assert_facility_in_scope(db, principal, batch.facility_id)
 
+    # A settled batch stays settled, and a state cannot be reached from one it
+    # does not follow. Without this the endpoint took any status at all, so a
+    # stale screen could re-accept a batch that had already been retracted and
+    # silently put withdrawn isolates back into the figures.
+    if payload.to_status not in _available_transitions(batch.status, principal):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"A batch that is {batch.status.value.replace('_', ' ')} cannot be moved to "
+                f"{payload.to_status.value.replace('_', ' ')}."
+            ),
+        )
+
     service.transition(
         db, batch=batch, to_status=payload.to_status, principal=principal, reason=payload.reason
     )
 
-    facility_code = db.scalar(select(Facility.code).where(Facility.id == batch.facility_id))
-    return BatchSummary(
-        id=batch.id,
-        facility_code=facility_code or "",
-        uploaded_at=batch.uploaded_at.isoformat(),
-        status=batch.status,
-        record_count=batch.record_count,
-        accepted_isolate_count=batch.accepted_isolate_count,
-        uploader_version=batch.uploader_version,
-        coverage_start=batch.coverage_start.isoformat() if batch.coverage_start else None,
-        coverage_end=batch.coverage_end.isoformat() if batch.coverage_end else None,
-        finding_count=0,
-        decision_reason=batch.decision_reason,
+    facility = db.get(Facility, batch.facility_id)
+    finding_count = db.scalar(
+        select(func.count(UploadQcFinding.id)).where(UploadQcFinding.upload_batch_id == batch.id)
+    )
+    return _summarise(
+        batch,
+        facility.code if facility else "",
+        facility.name if facility else "",
+        finding_count or 0,
+        principal,
     )

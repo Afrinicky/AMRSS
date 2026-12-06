@@ -86,15 +86,27 @@ def _cmd_bootstrap(_: argparse.Namespace) -> int:
 
     Runs on every container start, so it must be idempotent and it must not
     fail a deployment that has nothing to do. `none` — the default, and the
-    only correct value in production — does nothing and returns success.
+    only correct value in production — loads no demonstration or dictionary
+    data.
+
+    The breakpoint table is outside that choice, and runs whatever the mode
+    is. It is not sample data: without it every measurement in the programme
+    reads as pending, and `none` is precisely the production setting where
+    that matters. It publishes once and never replaces a table that is already
+    there, so repeating it on each deploy costs a query.
     """
     from amrss.config import get_settings
+    from amrss.db import SessionLocal
+    from amrss.seed.breakpoints import seed_national_breakpoints
+
+    with SessionLocal() as db:
+        outcome = seed_national_breakpoints(db)
+        print(f"Bootstrap (breakpoints): {outcome.message}.")
 
     mode = get_settings().bootstrap
     if mode == "none":
         return 0
 
-    from amrss.db import SessionLocal
     from amrss.seed import seed_demo_block, seed_reference_data
 
     with SessionLocal() as db:

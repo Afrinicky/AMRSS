@@ -152,7 +152,14 @@ async function drawBatches(host: HTMLElement, redraw: () => void): Promise<void>
               batch.status.replaceAll("_", " "),
             ),
         },
-        { label: "Isolates", numeric: true, value: (batch) => count(batch.isolateCount) },
+        {
+          label: "Records",
+          numeric: true,
+          value: (batch) =>
+            batch.status === "accepted" && batch.acceptedIsolateCount !== batch.recordCount
+              ? `${count(batch.acceptedIsolateCount)} of ${count(batch.recordCount)}`
+              : count(batch.recordCount),
+        },
         {
           label: "Covering",
           value: (batch) =>
@@ -171,7 +178,7 @@ async function drawBatches(host: HTMLElement, redraw: () => void): Promise<void>
         {
           label: "",
           value: (batch) =>
-            batch.availableTransitions.length > 0
+            transitionsFor(batch).length > 0
               ? button("Decide…", () => openBatchDecision(batch, redraw), "ghost", { small: true })
               : el("span", { className: "small muted", text: "settled" }),
         },
@@ -181,35 +188,49 @@ async function drawBatches(host: HTMLElement, redraw: () => void): Promise<void>
   );
 }
 
+/**
+ * The decisions the platform says this account may record on this batch.
+ *
+ * Read through a helper, and never indexed into directly, because the field is
+ * absent from a platform older than the build that added it — and the screen
+ * that read `batch.availableTransitions.length` straight threw while drawing
+ * the row, so the queue rendered its heading, said a batch was waiting, and
+ * then showed an empty page with no error anywhere.
+ */
+function transitionsFor(batch: PlatformBatch): string[] {
+  return batch.availableTransitions ?? [];
+}
+
 function openBatchDecision(batch: PlatformBatch, redraw: () => void): void {
-  let target = batch.availableTransitions[0] ?? "";
+  const transitions = transitionsFor(batch);
+  let target = transitions[0] ?? "";
   const reason = textInput("", { placeholder: "what you checked, and what you concluded" });
   const problems = el("div");
+
+  // What the quality checks actually said, fetched when the dialogue opens.
+  // Accepting a held batch is what puts its isolates into the regional
+  // antibiogram, so the reasons it was held belong in front of the person
+  // deciding — not in a sentence telling them to go and look somewhere else.
+  const findingsHost = el("div", {
+    className: "small muted",
+    text: "Reading the quality findings…",
+  });
+  if (batch.findingCount > 0) void drawFindings(findingsHost, batch);
 
   const close = modal(
     `${batch.facilityCode} — ${relativeTime(batch.uploadedAt)}`,
     el("div", {
       children: [
-        batch.findingCount > 0
-          ? notice(
-              "warn",
-              `${batch.findingCount} quality finding${batch.findingCount === 1 ? "" : "s"} on this `
-                + "batch. Read them in the web console before accepting: accepting is what puts "
-                + "these isolates into the regional antibiogram.",
-            )
-          : null,
+        batch.findingCount > 0 ? findingsHost : null,
         el("p", {
           className: "small muted",
-          text: `${count(batch.isolateCount)} isolates`
+          text: `${count(batch.recordCount)} records`
             + (batch.coverageStart ? `, covering ${batch.coverageStart} to ${batch.coverageEnd}.` : "."),
         }),
         field(
           "Decision",
           select(
-            batch.availableTransitions.map((value) => ({
-              value,
-              label: value.replaceAll("_", " "),
-            })),
+            transitions.map((value) => ({ value, label: value.replaceAll("_", " ") })),
             target,
             (value) => {
               target = value;
@@ -242,6 +263,38 @@ function openBatchDecision(batch: PlatformBatch, redraw: () => void): void {
         "primary",
       ),
     ],
+  );
+}
+
+async function drawFindings(host: HTMLElement, batch: PlatformBatch): Promise<void> {
+  const result = await api.platformBatch({ batchId: batch.id });
+  host.className = "";
+  if (!result.ok || !result.data) {
+    host.replaceChildren(
+      notice(
+        "warn",
+        `${batch.findingCount} quality finding${batch.findingCount === 1 ? "" : "s"} held this `
+          + "batch, and they could not be read just now. Accepting without reading them puts "
+          + `these isolates into the regional antibiogram. ${result.message}`,
+      ),
+    );
+    return;
+  }
+
+  const findings = result.data.findings;
+  host.replaceChildren(
+    el("div", {
+      className: "stack-sm",
+      children: findings.map((finding) =>
+        notice(
+          finding.severity === "error" ? "bad" : "warn",
+          `${finding.code.replaceAll("_", " ")} — ${finding.message}`
+            + (finding.affectedRecordCount > 0
+              ? ` (${count(finding.affectedRecordCount)} record${finding.affectedRecordCount === 1 ? "" : "s"})`
+              : ""),
+        ),
+      ),
+    }),
   );
 }
 

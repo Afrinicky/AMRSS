@@ -25,7 +25,7 @@ export const metadata = { title: "Administration" };
 export default async function AdminPage() {
   const profile = await requireProfile();
 
-  const [blocks, facilities, dictionary, changeRequests] = await Promise.all([
+  const [blocks, facilities, dictionary, changeRequests, heldBatches] = await Promise.all([
     profile.permissions.includes("block:manage")
       ? api.blocks().catch(() => null)
       : Promise.resolve(null),
@@ -37,6 +37,9 @@ export default async function AdminPage() {
       : Promise.resolve(null),
     profile.permissions.includes("facility:approve_details")
       ? api.facilityChangeRequests(true).catch(() => null)
+      : Promise.resolve(null),
+    profile.permissions.includes("batch:review")
+      ? api.batches({ batch_status: "qc_hold", limit: "200" }).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -106,6 +109,16 @@ export default async function AdminPage() {
                 emphasis={changeRequests.length > 0}
               />
             ) : null}
+            {heldBatches ? (
+              <AdminStat
+                label="Batches held for review"
+                value={heldBatches.length}
+                detail={`${heldBatches
+                  .reduce((total, batch) => total + batch.record_count, 0)
+                  .toLocaleString()} records counted in nothing until decided`}
+                emphasis={heldBatches.length > 0}
+              />
+            ) : null}
           </div>
         </section>
 
@@ -131,6 +144,12 @@ export default async function AdminPage() {
               title="QC and EQA compliance"
               body="Which laboratories have current QC attestations and EQA results, which have gaps to chase, and why."
               available={profile.permissions.includes("qc:manage_gating")}
+            />
+            <ConsoleCard
+              href="/console/admin/submissions"
+              title="Submissions"
+              body="What laboratories have sent, and what the quality checks held. A held batch is retained in full and counted in nothing until a district, regional or national administrator rules on it."
+              available={profile.permissions.includes("batch:review")}
             />
             <ConsoleCard
               href="/console/admin/facility-changes"

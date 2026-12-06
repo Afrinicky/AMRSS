@@ -396,13 +396,28 @@ laboratory that has none:
   antibiograms mean.
 
 - **Load the supplied CLSI table** uses the copy installed beside the
-  application — CLSI M100 36th edition (2026), 707 criteria. It is offered as a
-  button and never applied on its own: a table that appeared by itself is a
-  table nobody checked against the edition the laboratory actually reports
-  under. See [`data/breakpoints/README.md`](../data/breakpoints/README.md) for
-  what it covers, what it does not, and the licensing.
+  application — CLSI M100 36th edition (2026), 707 criteria. The uploader also
+  loads it by itself at start-up, but only when nothing at all is loaded: a
+  bench with no table interprets nothing, and `PI` on every measurement is a
+  worse default than the edition the programme publishes. Once a table is
+  loaded, start-up never touches it again — replacing a table somebody chose
+  would change what past measurements mean without anybody deciding to. See
+  [`data/breakpoints/README.md`](../data/breakpoints/README.md) for what it
+  covers, what it does not, and the licensing.
 - **Sync from platform** pulls the table the platform is using
   (`GET /api/v1/breakpoints/active`), so both halves cite the same edition.
+  This also runs once at each sign-in, and what it does then is decided before
+  anything is written:
+
+  | On sign-in | What happens |
+  |---|---|
+  | The platform has published a table | It is adopted; one table across the programme is the point of publishing one |
+  | The platform has published nothing | What is loaded here stands, untouched |
+  | This laboratory holds a breakpoint override | Its own table stands; the override is what the override is for |
+
+  The middle row is why the table used to vanish: the sync wrote the
+  platform's answer whatever it was, and on a deployment that had never
+  published one that answer was empty.
 - **Import a table** accepts either the template CSV
   (`data/breakpoints/clsi_m100.template.csv`) or the laboratory's own licensed
   **CLSI M100 workbook**, converted on the way in.
