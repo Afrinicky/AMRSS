@@ -240,7 +240,11 @@ five are listed under **Recent attempts** on the Upload screen itself, with
 what the platform said. Upload history holds the rest.
 
 A batch that cannot leave is retried once automatically, three seconds later,
-and the uploader waits two minutes for an answer before giving up. Both exist
+and the uploader waits two minutes for an answer before giving up. Resending is
+safe: a failure to reach the platform does not prove the batch was not received
+— the reply may simply have been lost on the way back — so the platform
+recognises a repeat of a batch it already holds and returns that batch's own
+outcome instead of recording a second submission. Both exist
 for the same reason: a platform hosted on an instance that sleeps when idle
 drops the first request after a quiet period while it wakes, and a laboratory
 should not have to know that to get its data in. A failure that survives the

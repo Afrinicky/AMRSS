@@ -215,6 +215,13 @@ export async function transmit(
   // drops the first request of the day while it wakes, and a facility should not
   // have to know that to get its data in. Only a transport failure is retried:
   // a reply that rejected the batch would reject it again.
+  //
+  // Safe because delivery is at-least-once and the server knows it. A transport
+  // failure does not prove the batch was not committed — the reply may simply
+  // have been lost — so the server treats a repeat of a batch whose data it
+  // retained as the same submission and returns that batch's own outcome,
+  // keyed on this checksum. Without that, a retry would be read as a 100%
+  // duplicate upload and parked for review that nobody needs to do.
   let failure: TransmitResult | null = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const result = await attemptTransmit(apiUrl, accessToken, batch);
