@@ -187,3 +187,36 @@ class TestARetriedBatchIsNotIngestedTwice:
         _send(db, facility, _payload(facility, count=2), hashlib.sha256(b"two").hexdigest())
 
         assert len(_batches(db, facility)) == 2
+
+
+class TestTheProfileCarriesTheFacility:
+    """The uploader must not be the authority on which laboratory it is.
+
+    A facility code typed into a settings box can be anything; the field
+    below is what makes it unnecessary to type one.
+    """
+
+    def test_it_names_the_facility_the_account_is_scoped_to(self, db: Session) -> None:
+        from amrss.api.routers import auth
+
+        facility = _facility(db)
+        identity = auth._facility_identity(db, _principal(facility))
+
+        assert identity is not None
+        assert identity.code == facility.code
+        assert identity.name == facility.name
+        assert identity.district == facility.district.name
+        assert identity.region == facility.district.regional_block.name
+
+    def test_an_authority_account_is_tied_to_no_facility(self, db: Session) -> None:
+        from amrss.api.routers import auth
+
+        national = Principal(
+            user_id=uuid.uuid4(),
+            email="super@test.example",
+            full_name="National",
+            role=Role.SUPERADMIN,
+            facility_id=None,
+            regional_block_id=None,
+        )
+        assert auth._facility_identity(db, national) is None
