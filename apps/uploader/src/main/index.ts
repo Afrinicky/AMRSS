@@ -71,7 +71,12 @@ import {
   readCodebookWorkbook,
   unmappedCodes,
 } from "../core/codebook";
-import { buildBatch, transmit, UPLOADER_VERSION } from "../core/payload";
+import {
+  buildBatch,
+  describeTransportFailure,
+  transmit,
+  UPLOADER_VERSION,
+} from "../core/payload";
 import {
   approvalIsCurrent,
   describeSchedule,
@@ -1829,7 +1834,22 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   if (!token) return { ok: false, message: "Sign in before sending." };
 
   let state = store.read();
-  const result = await transmit(state.apiUrl, token, batch);
+
+  // transmit reports a transport failure rather than throwing, but a guard here
+  // too: an error escaping this line would skip the log entry below, and an
+  // upload that leaves no trace is indistinguishable from one never attempted.
+  let result: Awaited<ReturnType<typeof transmit>>;
+  try {
+    result = await transmit(state.apiUrl, token, batch);
+  } catch (error) {
+    result = {
+      ok: false,
+      status: 0,
+      message: describeTransportFailure(error, state.apiUrl),
+      findings: [],
+      transportFailure: true,
+    };
+  }
 
   state = store.appendLog(state, {
     timestamp: new Date().toISOString(),

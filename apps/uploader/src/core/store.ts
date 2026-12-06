@@ -380,7 +380,7 @@ export class LocalStore {
         "The facility salt has changed since the last upload. Linkage keys computed with " +
           "this salt will not match previously submitted records, so patient-level " +
           "deduplication will be wrong. Restore the original salt file from backup, or " +
-          "contact the regional Data Steward before uploading.",
+          "contact the Regional AMR administrator before uploading.",
       );
     }
   }

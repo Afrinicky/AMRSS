@@ -316,7 +316,14 @@ export function button(
     .join(" ");
   node.disabled = Boolean(options.disabled);
   node.addEventListener("click", () => {
-    void onClick();
+    // A handler that rejects used to disappear into an unhandled rejection, so
+    // an action could fail with nothing on screen at all. Pressing a button must
+    // always produce either the result or the reason.
+    void Promise.resolve()
+      .then(onClick)
+      .catch((error: unknown) => {
+        toast(error instanceof Error ? error.message : String(error), "bad");
+      });
   });
   return node;
 }

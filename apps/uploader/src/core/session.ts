@@ -224,7 +224,7 @@ export function apiUrlProblem(apiUrl: string): string | null {
     return (
       `"${apiUrl.trim()}" is the AMRSS dashboard you open in a browser, not the API the ` +
       `uploader submits to. They are two different services. The API address usually ends ` +
-      `in .onrender.com — your regional Data Steward has it, and it is the AMRSS_API_URL ` +
+      `in .onrender.com — your Regional AMR administrator has it, and it is the AMRSS_API_URL ` +
       `setting on the dashboard's own deployment.`
     );
   }
@@ -244,7 +244,7 @@ export function noApiHereMessage(apiUrl: string, status: number): string {
     );
   }
   return (
-    `${base} Check the address with your regional Data Steward — it is the same one the ` +
+    `${base} Check the address with your Regional AMR administrator — it is the same one the ` +
     `dashboard is configured with as AMRSS_API_URL.`
   );
 }

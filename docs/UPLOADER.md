@@ -220,6 +220,41 @@ than all of them next month.
 
 ---
 
+## Sending, and when a send fails
+
+Pressing **Confirm and send** on the Upload screen is the only moment data
+leaves the building. The screen builds the batch as soon as it opens, so what
+is about to be sent is on screen before anything is pressed, and
+**Confirm and send** is live or carries the reason it is not.
+
+A send has three possible ends, and the uploader states which:
+
+- **Accepted** — the platform has the records and they are in the aggregates.
+- **Held for review** — the platform has the records and a quality finding is
+  waiting on a Regional AMR administrator. Nothing is lost.
+- **Not sent** — the batch never reached the platform. Nothing was recorded at
+  either end, and sending again is safe.
+
+Every attempt is written to the local log whichever way it ends, and the last
+five are listed under **Recent attempts** on the Upload screen itself, with
+what the platform said. Upload history holds the rest.
+
+A batch that cannot leave is retried once automatically, three seconds later,
+and the uploader waits two minutes for an answer before giving up. Both exist
+for the same reason: a platform hosted on an instance that sleeps when idle
+drops the first request after a quiet period while it wakes, and a laboratory
+should not have to know that to get its data in. A failure that survives the
+retry names its cause — an address that cannot be looked up, a refused
+connection, a connection cut off mid-send, a certificate that cannot be
+verified — because each has a different remedy.
+
+If the public site shows nothing and the platform's **Submissions** screen is
+empty, then no batch has arrived, whatever the uploader's own screens imply.
+Read **Recent attempts**: a batch that arrived is listed in Submissions
+whatever its status, rejected and held included.
+
+---
+
 ## Interpretation
 
 No threshold is hardcoded. The breakpoint table is data the uploader loads, and

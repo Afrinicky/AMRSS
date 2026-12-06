@@ -75,7 +75,7 @@ class IngestionResult:
             return f"Accepted {self.isolates_accepted} isolates."
         if self.status is BatchStatus.QC_HOLD:
             return (
-                "Held for Data Steward review. The data is retained and will be "
+                "Held for review by your Regional AMR administrator. The data is retained and will be "
                 "included once the findings are resolved."
             )
         return "Rejected. No data from this batch has been retained."
@@ -313,7 +313,7 @@ def ingest(
 
     if outcome.has_warning:
         batch.status = BatchStatus.QC_HOLD
-        batch.decision_reason = "Held for Data Steward review; see QC findings."
+        batch.decision_reason = "Held for Regional AMR administrator review; see QC findings."
         action = AuditAction.UPLOAD_HELD
     else:
         batch.status = BatchStatus.ACCEPTED

@@ -19,7 +19,7 @@ import {
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.5.1";
+export const UPLOADER_VERSION = "0.5.2";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -158,6 +158,51 @@ export interface TransmitResult {
   batchStatus?: string;
   message: string;
   findings: Array<{ code: string; severity: string; message: string }>;
+  /** True when the batch never reached the server: no connection, no reply, or
+   * the request timed out. Distinct from a reply that rejected the batch,
+   * because one is worth retrying unchanged and the other is not. */
+  transportFailure?: boolean;
+}
+
+/** How long to wait for the server to answer. Generous on purpose: a platform
+ * hosted on an instance that sleeps when idle can take most of a minute to wake,
+ * and a facility that gets "could not connect" while the server is merely
+ * starting up will conclude the platform is down. */
+const SEND_TIMEOUT_MS = 120_000;
+
+/**
+ * What went wrong, in words a laboratory can act on.
+ *
+ * Node reports a transport failure as a terse cause code on a generic
+ * `TypeError: fetch failed`, which tells a microbiologist nothing. Each of these
+ * has a different remedy, so each is named.
+ */
+export function describeTransportFailure(error: unknown, apiUrl: string): string {
+  const cause = (error as { cause?: { code?: string } } | undefined)?.cause;
+  const code = cause?.code ?? (error as { code?: string } | undefined)?.code ?? "";
+  const name = (error as { name?: string } | undefined)?.name ?? "";
+
+  if (name === "TimeoutError" || name === "AbortError" || code === "UND_ERR_HEADERS_TIMEOUT") {
+    return `The platform at ${apiUrl} did not answer within two minutes. It may be starting up — wait a moment and send again.`;
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return `Could not look up ${apiUrl}. Check the server address in Settings and this computer's internet connection.`;
+  }
+  if (code === "ECONNREFUSED") {
+    return `${apiUrl} refused the connection. The platform may be stopped, or the address in Settings may be wrong.`;
+  }
+  if (code === "ECONNRESET" || code === "EPIPE" || code === "UND_ERR_SOCKET") {
+    return `The connection to ${apiUrl} was cut off while the batch was being sent. Nothing was recorded; send again.`;
+  }
+  if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") {
+    return `Could not reach ${apiUrl} — the connection timed out. Check this computer's internet connection or firewall.`;
+  }
+  if (code.startsWith("CERT_") || code === "SELF_SIGNED_CERT_IN_CHAIN" || code === "DEPTH_ZERO_SELF_SIGNED_CERT") {
+    return `The security certificate presented by ${apiUrl} could not be verified. Ask your IT department whether a proxy is intercepting the connection.`;
+  }
+
+  const detail = error instanceof Error ? error.message : String(error);
+  return `Could not send to ${apiUrl}: ${detail}${code ? ` (${code})` : ""}`;
 }
 
 /** The only function in the uploader that touches the network. */
@@ -166,15 +211,50 @@ export async function transmit(
   accessToken: string,
   batch: BuiltBatch,
 ): Promise<TransmitResult> {
-  const response = await fetch(`${apiUrl}/api/v1/ingestion/batches`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/octet-stream",
-      "x-amrss-checksum": batch.checksum,
-      authorization: `Bearer ${accessToken}`,
-    },
-    body: new Uint8Array(batch.body),
-  });
+  // Attempted twice. A platform on an instance that sleeps when idle refuses or
+  // drops the first request of the day while it wakes, and a facility should not
+  // have to know that to get its data in. Only a transport failure is retried:
+  // a reply that rejected the batch would reject it again.
+  let failure: TransmitResult | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await attemptTransmit(apiUrl, accessToken, batch);
+    if (!result.transportFailure) return result;
+    failure = result;
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 3_000));
+  }
+  return failure!;
+}
+
+async function attemptTransmit(
+  apiUrl: string,
+  accessToken: string,
+  batch: BuiltBatch,
+): Promise<TransmitResult> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiUrl}/api/v1/ingestion/batches`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/octet-stream",
+        "x-amrss-checksum": batch.checksum,
+        authorization: `Bearer ${accessToken}`,
+      },
+      body: new Uint8Array(batch.body),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+  } catch (error) {
+    // The batch never left, or never arrived. Reported rather than thrown: a
+    // thrown error here used to escape the send handler entirely, which left no
+    // entry in the upload log, no message on screen, and a facility with no way
+    // to tell a failed upload from one it had never attempted.
+    return {
+      ok: false,
+      status: 0,
+      message: describeTransportFailure(error, apiUrl),
+      findings: [],
+      transportFailure: true,
+    };
+  }
 
   const parsed = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 

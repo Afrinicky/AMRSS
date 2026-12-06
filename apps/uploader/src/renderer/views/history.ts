@@ -60,7 +60,7 @@ export async function renderHistory(host: HTMLElement, context: ViewContext): Pr
     host.append(
       notice(
         "bad",
-        `The log has been altered at entry ${status.logIntegrity.firstBrokenIndex + 1}. Report this to your regional Data Steward before submitting anything further.`,
+        `The log has been altered at entry ${status.logIntegrity.firstBrokenIndex + 1}. Report this to your Regional AMR administrator before submitting anything further.`,
       ),
     );
   }
