@@ -144,6 +144,7 @@ contextBridge.exposeInMainWorld("amrss", {
   onStatus: (listener: Listener) => subscribe("amrss:status", listener),
   onData: (listener: Listener) => subscribe("amrss:data", listener),
   onSchedule: (listener: Listener) => subscribe("amrss:schedule", listener),
+  onPrepareProgress: (listener: Listener) => subscribe("amrss:prepare", listener),
   onOpenConnectionSettings: (listener: Listener) =>
     subscribe("amrss:open-connection-settings", listener),
 });

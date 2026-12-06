@@ -224,9 +224,9 @@ than all of them next month.
 ## Sending, and when a send fails
 
 Pressing **Confirm and send** on the Upload screen is the only moment data
-leaves the building. The screen builds the batch as soon as it opens, so what
-is about to be sent is on screen before anything is pressed, and
-**Confirm and send** is live or carries the reason it is not.
+leaves the building. Press **Prepare batch** first: what is about to be sent is
+then on screen, and **Confirm and send** is live or carries the reason it is
+not.
 
 A send has three possible ends, and the uploader states which:
 
@@ -257,6 +257,28 @@ If the public site shows nothing and the platform's **Submissions** screen is
 empty, then no batch has arrived, whatever the uploader's own screens imply.
 Read **Recent attempts**: a batch that arrived is listed in Submissions
 whatever its status, rejected and held included.
+
+### Why the first batch takes a while, and later ones do not
+
+Every isolate carries a linkage key: an irreversible value derived from the
+patient identifier and a salt that never leaves the computer, which is what
+lets the platform recognise repeat isolates from one patient without being able
+to identify the patient. The derivation is deliberately expensive — that is
+what makes it irreversible — and costs a few tens of milliseconds per patient.
+
+It is one derivation per *patient*, not per isolate, and the answers are kept
+in `linkage-keys.json` beside the salt. So the first prepare on a laboratory
+with years of history has real work to do and says so, counting the patients as
+it goes; every prepare after that derives only the patients the laboratory has
+newly seen, and takes no noticeable time. The work runs off the thread that
+draws the window, so the application stays usable throughout either way.
+
+`linkage-keys.json` is local working state and is never transmitted. It
+contains no patient identifier: each entry is a hash that cannot be computed
+without the salt, against a key the platform already receives. Deleting it is
+safe and costs only the time to derive the keys again. **The salt itself is
+different** — `facility.amrss-salt` is the one file that must be backed up, as
+below.
 
 ---
 

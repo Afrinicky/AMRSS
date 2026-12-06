@@ -24,6 +24,7 @@ import { type CorrectionBook, emptyCorrections } from "./corrections";
 import { type AnalysisOptions, DEFAULT_ANALYSIS_OPTIONS } from "./analytics";
 import { type BreakpointSet, EMPTY_BREAKPOINTS } from "./interpret";
 import type { TestingMethodPreference } from "./breakpoints";
+import { Keyring } from "./keyring";
 import { type DeploymentDefaults, NO_DEPLOYMENT } from "./deployment";
 import { DEFAULT_SCHEDULE, type SyncSchedule, type ValidationApproval } from "./schedule";
 import type { ColumnProfile } from "./whonet";
@@ -213,6 +214,7 @@ export class LocalStore {
   private readonly saltPath: string;
   private readonly correctionsPath: string;
   private readonly breakpointsPath: string;
+  private readonly keyringPath: string;
 
   /**
    * `defaults` is what the installer was built with: where the service lives,
@@ -229,6 +231,7 @@ export class LocalStore {
     this.saltPath = join(directory, "facility.amrss-salt");
     this.correctionsPath = join(directory, "corrections.json");
     this.breakpointsPath = join(directory, "breakpoints.json");
+    this.keyringPath = join(directory, "linkage-keys.json");
   }
 
   read(): UploaderState {
@@ -323,6 +326,13 @@ export class LocalStore {
   writeBreakpoints(set: BreakpointSet): void {
     mkdirSync(this.directory, { recursive: true });
     writeFileSync(this.breakpointsPath, JSON.stringify(set), "utf8");
+  }
+
+  /** Linkage keys already derived under the current salt. Local working
+   * state, never transmitted; see keyring.ts for what it holds and why that
+   * is safe to keep. */
+  openKeyring(salt: Buffer): Keyring {
+    return Keyring.open(this.keyringPath, salt);
   }
 
   get stateDirectory(): string {

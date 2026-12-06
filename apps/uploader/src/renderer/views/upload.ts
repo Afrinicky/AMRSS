@@ -36,6 +36,44 @@ import {
  */
 let lastOutcome: { tone: "ok" | "warn" | "bad"; message: string; findings: string[] } | null = null;
 
+/**
+ * How the first prepare on a long history reports itself.
+ *
+ * A linkage key is memory-hard by design, and a laboratory with years of
+ * records has thousands of patients to derive one for. That work happens off
+ * the thread that draws this window, so nothing freezes — but minutes of a
+ * screen saying only "Preparing…" is its own kind of broken. Showing the count
+ * makes the wait a wait rather than a fault. It is shown once in a
+ * laboratory's life: the keys are kept, so later batches derive only the
+ * patients they have newly seen.
+ *
+ * Subscribed at module level, like the outcome above, because a subscription
+ * taken out per render would leave one behind on every visit to this screen.
+ */
+let liveProgressHost: HTMLElement | null = null;
+let progress: { done: number; total: number } | null = null;
+
+function drawProgress(): void {
+  const host = liveProgressHost;
+  if (!host) return;
+  if (!progress || progress.total === 0 || progress.done >= progress.total) {
+    host.replaceChildren();
+    return;
+  }
+  host.replaceChildren(
+    notice(
+      "info",
+      `Deriving linkage keys for patients not seen before: ${count(progress.done)} of `
+        + `${count(progress.total)}. Each one is kept, so the next batch will be quick.`,
+    ),
+  );
+}
+
+api.onPrepareProgress((next) => {
+  progress = next;
+  drawProgress();
+});
+
 export async function renderUpload(host: HTMLElement, context: ViewContext): Promise<void> {
   const status = context.status;
 
@@ -106,6 +144,10 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
 
   const summaryHost = el("div");
   const resultHost = el("div");
+  const progressHost = el("div");
+  const prepareButton = button("Prepare batch", () => refreshSummary(), "primary");
+  liveProgressHost = progressHost;
+  drawProgress();
 
   const drawOutcome = (): void => {
     if (!lastOutcome) {
@@ -172,8 +214,14 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
    * screen cannot afford.
    */
   const refreshSummary = async (): Promise<void> => {
+    prepareButton.disabled = true;
     summaryHost.replaceChildren(el("div", { className: "empty", text: "Preparing…" }));
-    const prepared = await api.prepareUpload();
+    let prepared;
+    try {
+      prepared = await api.prepareUpload();
+    } finally {
+      prepareButton.disabled = false;
+    }
 
     if (!prepared.ok || !prepared.summary) {
       summaryHost.replaceChildren(
@@ -225,7 +273,8 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
     card(
       "Prepare and review",
       "Only records that are not yet accepted and that passed validation are included. Nothing is transmitted until you confirm.",
-      button("Prepare batch", () => refreshSummary(), "primary"),
+      prepareButton,
+      progressHost,
       summaryHost,
       sendButton,
       resultHost,
@@ -234,11 +283,10 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
 
   drawOutcome();
 
-  // Deliberately not prepared on arrival. Building a batch derives one
-  // memory-hard linkage key per patient and runs in the main process, so on a
-  // few hundred isolates it blocks the window for seconds — doing that every
-  // time somebody opens this screen made the application look hung. The button
-  // below says plainly that it must be pressed first.
+  // Deliberately not prepared on arrival. The derivation no longer blocks the
+  // window, but on a laboratory's first prepare it is still real work, and
+  // spending it because somebody opened a screen to read it is not a trade
+  // worth making. The button above says plainly that it comes first.
 
   await appendRecentAttempts(host, context);
 

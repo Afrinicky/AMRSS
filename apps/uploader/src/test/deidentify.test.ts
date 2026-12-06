@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import {
   assertNoDirectIdentifiers,
+  deriveLinkageKeys,
   bandAge,
   computeLinkageKey,
   computeSourceRecordHash,
@@ -15,7 +16,7 @@ import {
   saltMatchesFingerprint,
   type SourceIsolate,
 } from "../core/deidentify";
-import { buildBatch } from "../core/payload";
+import { batchIdentifiers, buildBatch } from "../core/payload";
 
 const SALT = Buffer.from("0".repeat(64), "hex");
 const OTHER_SALT = Buffer.from("1".repeat(64), "hex");
@@ -302,4 +303,58 @@ test("a window that excludes everything says so, rather than reporting nothing n
       }),
     /dated before the start of the history/,
   );
+});
+
+/* ------------------------------------------------------------------ *
+ * Supplying keys instead of deriving them inline.
+ *
+ * The whole point of the keyring is that it changes how long a batch takes
+ * and nothing else. These are the tests that hold it to that.
+ * ------------------------------------------------------------------ */
+
+test("a batch built from supplied keys is identical to one that derived its own", async () => {
+  const sources = [
+    source(),
+    source({ patientIdentifier: "HOSP-2", organismCode: "SAU" }),
+    source({ patientIdentifier: "hosp-00123", specimenNumber: "LAB-9002" }),
+  ];
+
+  const derived = buildBatch("TEST-001", sources, options);
+  const supplied = buildBatch("TEST-001", sources, {
+    ...options,
+    linkageKeys: await deriveLinkageKeys(batchIdentifiers(sources), SALT),
+  });
+
+  assert.deepEqual(supplied.recordHashes, derived.recordHashes);
+
+  // Everything but the compressed size, which is not a function of the keys:
+  // the payload carries the moment it was generated, and gzip turns a
+  // different timestamp into a byte more or less.
+  const { compressedBytes: _a, ...suppliedSummary } = supplied.summary;
+  const { compressedBytes: _b, ...derivedSummary } = derived.summary;
+  assert.deepEqual(suppliedSummary, derivedSummary);
+});
+
+test("a key supplied for the wrong salt is not quietly accepted as right", async () => {
+  // Not a configuration this code can reach — the keyring is keyed on the salt
+  // — but the consequence is severe enough to pin: keys travel, so a batch
+  // built with the wrong ones links a patient to nobody and nothing says so.
+  const sources = [source()];
+  const wrong = await deriveLinkageKeys(batchIdentifiers(sources), OTHER_SALT);
+  const batch = buildBatch("TEST-001", sources, { ...options, linkageKeys: wrong });
+
+  assert.notDeepEqual(batch.recordHashes, buildBatch("TEST-001", sources, options).recordHashes);
+});
+
+test("batchIdentifiers names each patient once, and only those that would be sent", () => {
+  const sources = [
+    source({ patientIdentifier: "HOSP-1", specimenDate: new Date(Date.UTC(2024, 0, 10)) }),
+    source({ patientIdentifier: "HOSP-2", specimenDate: new Date(Date.UTC(2026, 0, 10)) }),
+    source({ patientIdentifier: " hosp-2 ", specimenDate: new Date(Date.UTC(2026, 5, 10)) }),
+  ];
+
+  assert.deepEqual([...batchIdentifiers(sources)].sort(), ["HOSP-1", "HOSP-2"]);
+  // A patient whose only isolates predate the history the facility
+  // contributes costs no derivation at all.
+  assert.deepEqual([...batchIdentifiers(sources, new Date(Date.UTC(2025, 0, 1)))], ["HOSP-2"]);
 });

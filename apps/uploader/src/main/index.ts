@@ -72,11 +72,13 @@ import {
   unmappedCodes,
 } from "../core/codebook";
 import {
+  batchIdentifiers,
   buildBatch,
   describeTransportFailure,
   transmit,
   UPLOADER_VERSION,
 } from "../core/payload";
+import { deriveLinkageKeys } from "../core/deidentify";
 import type { FacilityIdentity } from "../core/session";
 import {
   approvalIsCurrent,
@@ -482,7 +484,7 @@ async function runScheduledUpload(): Promise<void> {
     return;
   }
 
-  const prepared = prepareBatch(state);
+  const prepared = await prepareBatch(state);
   if (!prepared.ok) {
     // Nothing new to send is a completed run, not a failure: the schedule has
     // done its job and should wait for its next slot.
@@ -1804,9 +1806,29 @@ function historyFloor(state: UploaderState): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
-function prepareBatch(
+/**
+ * Build the batch, without stopping the window.
+ *
+ * The expensive part is not reading the file or assembling the records — it is
+ * the memory-hard key derivation, one per distinct patient, and it used to run
+ * synchronously on this thread for *every patient in the laboratory's whole
+ * history* on every single prepare. That is not an exaggeration of the design:
+ * the hash that marks a record as already sent is built from the patient's
+ * key, so a record cannot be recognised as sent until its key exists. A
+ * laboratory with a few thousand patients was paying minutes of blocked main
+ * process each time, scheduled runs included, and the bill grew with every
+ * month of use.
+ *
+ * Two changes, and both are needed. The keys are now derived off this thread,
+ * four at a time, so the pointer keeps moving whatever the batch costs. And
+ * they are kept between runs, so each patient is paid for once rather than
+ * once per prepare — after the first run, a batch of new results costs the
+ * derivations for its new patients and nothing else.
+ */
+async function prepareBatch(
   state: UploaderState,
-): { ok: true; summary: unknown; checksum: string } | { ok: false; message: string } {
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ ok: true; summary: unknown; checksum: string } | { ok: false; message: string }> {
   if (!state.profile || state.whonetDatabasePaths.length === 0 || !state.facilityCode) {
     return { ok: false, message: "Complete setup before preparing an upload." };
   }
@@ -1827,6 +1849,17 @@ function prepareBatch(
     // Only records that cleared validation. A blocked row stays at the
     // laboratory until it is fixed, and uploads on a later run.
     const sources = toSourceIsolates(uploadableRecords(dataset, report));
+    const floor = historyFloor(state);
+
+    const keyring = store.openKeyring(salt);
+    const identifiers = batchIdentifiers(sources, floor);
+    const linkageKeys = await deriveLinkageKeys(identifiers, salt, {
+      known: keyring.known(identifiers),
+      onProgress,
+    });
+    keyring.remember(linkageKeys);
+    keyring.save();
+
     const batch = buildBatch(state.facilityCode, sources, {
       salt,
       facilityCode: state.facilityCode,
@@ -1834,7 +1867,8 @@ function prepareBatch(
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
       alreadySent: new Set(state.sentRecordHashes),
-      earliestSpecimenDate: historyFloor(state),
+      earliestSpecimenDate: floor,
+      linkageKeys,
     });
     pending = batch;
     return { ok: true, summary: batch.summary, checksum: batch.checksum };
@@ -1843,9 +1877,12 @@ function prepareBatch(
   }
 }
 
-ipcMain.handle("upload:prepare", () => {
+ipcMain.handle("upload:prepare", async () => {
   const state = store.read();
-  const prepared = prepareBatch(state);
+  const prepared = await prepareBatch(state, (done, total) => {
+    send("amrss:prepare", { done, total });
+  });
+  send("amrss:prepare", null);
   return { ...prepared, gate: currentGate(state) };
 });
 
@@ -1864,7 +1901,10 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   findings?: unknown[];
 }> {
   if (!pending) {
-    const prepared = prepareBatch(store.read());
+    const prepared = await prepareBatch(store.read(), (done, total) => {
+      send("amrss:prepare", { done, total });
+    });
+    send("amrss:prepare", null);
     if (!prepared.ok) return { ok: false, message: prepared.message };
   }
   const batch = pending!;

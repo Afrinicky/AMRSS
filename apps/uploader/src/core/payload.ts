@@ -14,12 +14,13 @@ import {
   type DeidentifiedIsolate,
   deidentify,
   type DeidentificationOptions,
+  normaliseIdentifier,
   type SourceIsolate,
   toIsoDate,
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.5.2";
+export const UPLOADER_VERSION = "0.5.3";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -61,6 +62,29 @@ export interface BuiltBatch {
   body: Buffer;
   /** Source record hashes in this batch, recorded locally once it is accepted. */
   recordHashes: string[];
+}
+
+/**
+ * The distinct patients a batch would need a key for.
+ *
+ * The history floor is applied here as well as in `buildBatch`, and for the
+ * same reason: an isolate the facility has not agreed to contribute should not
+ * have a linkage key derived for it at all. Deriving the set up front is what
+ * lets the derivation happen off the calling thread, in one pass, with a
+ * progress count that means something.
+ */
+export function batchIdentifiers(
+  sources: SourceIsolate[],
+  earliestSpecimenDate?: Date,
+): Set<string> {
+  const floor = earliestSpecimenDate ? toIsoDate(earliestSpecimenDate) : null;
+  const identifiers = new Set<string>();
+  for (const source of sources) {
+    if (floor && toIsoDate(source.specimenDate) < floor) continue;
+    const normalised = normaliseIdentifier(source.patientIdentifier);
+    if (normalised !== "") identifiers.add(normalised);
+  }
+  return identifiers;
 }
 
 export function buildBatch(

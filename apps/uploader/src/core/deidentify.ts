@@ -16,7 +16,7 @@
  *    from a salt that never leaves the facility (ADR-0004).
  */
 
-import { createHash, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 
 export type AgeBand = "<5" | "5-14" | "15-44" | "45-64" | "65+" | "unknown";
 export type Sex = "male" | "female" | "unknown";
@@ -95,6 +95,14 @@ export interface DeidentificationOptions {
    * entirely rather than sent as null.
    */
   retainExactAge?: boolean;
+  /**
+   * Keys already derived, by normalised identifier — see `deriveLinkageKeys`.
+   *
+   * Supplying them is what keeps the derivation off this thread. Where a key
+   * is missing it is derived here instead, so a caller that supplies nothing
+   * behaves exactly as before: correct, and slow on the thread it is called on.
+   */
+  linkageKeys?: ReadonlyMap<string, string>;
 }
 
 /** Argon2id is specified in ADR-0004; scrypt is the memory-hard KDF available in
@@ -121,8 +129,15 @@ const KEY_LENGTH = 32;
  */
 const linkageKeys = new Map<string, string>();
 
+/** The form an identifier is hashed in. Exported because anything that stores
+ * or looks up a derived key has to agree with this exactly — a cache keyed on
+ * the raw string would miss on " pt-1 " and derive the key again. */
+export function normaliseIdentifier(patientIdentifier: string): string {
+  return patientIdentifier.trim().toUpperCase();
+}
+
 export function computeLinkageKey(patientIdentifier: string, salt: Buffer): string {
-  const normalised = patientIdentifier.trim().toUpperCase();
+  const normalised = normaliseIdentifier(patientIdentifier);
   if (normalised === "") {
     throw new Error("Cannot compute a linkage key from an empty patient identifier");
   }
@@ -137,6 +152,82 @@ export function computeLinkageKey(patientIdentifier: string, salt: Buffer): stri
   if (linkageKeys.size >= 50_000) linkageKeys.clear();
   linkageKeys.set(cacheKey, computed);
   return computed;
+}
+
+/** One identifier, derived off the calling thread.
+ *
+ * `scryptSync` blocks whatever thread it is on, and in Electron that thread
+ * runs the window. The callback form hands the work to libuv's pool instead,
+ * which is why everything below is asynchronous: the cost is the same, but it
+ * is paid somewhere that is not holding the mouse pointer.
+ */
+function deriveOne(normalised: string, salt: Buffer): Promise<string> {
+  return new Promise((resolve, reject) => {
+    scrypt(normalised, salt, KEY_LENGTH, KDF_COST, (error, derived) => {
+      if (error) reject(error);
+      else resolve(derived.toString("hex"));
+    });
+  });
+}
+
+export interface DeriveOptions {
+  /** Keys already known, by normalised identifier. Not re-derived. */
+  known?: ReadonlyMap<string, string>;
+  /** How many to derive at once. Each costs about 16 MB of memory while it
+   * runs, and libuv's pool is four threads wide by default, so four is both
+   * what the pool can serve and what a laboratory workstation can hold. */
+  concurrency?: number;
+  /** Called as keys land, for a progress line. */
+  onProgress?: (done: number, total: number) => void;
+}
+
+/**
+ * Derive a linkage key for each distinct identifier, off the main thread.
+ *
+ * Distinct is the operative word, and it is why this takes a set rather than a
+ * list of records: the key for a patient is the same for every isolate that
+ * patient ever contributed, so a year of follow-up costs one derivation, not
+ * one per culture.
+ */
+export async function deriveLinkageKeys(
+  identifiers: Iterable<string>,
+  salt: Buffer,
+  options: DeriveOptions = {},
+): Promise<Map<string, string>> {
+  const known = options.known;
+  const keys = new Map<string, string>();
+  const outstanding: string[] = [];
+
+  for (const raw of identifiers) {
+    const normalised = normaliseIdentifier(raw);
+    if (normalised === "" || keys.has(normalised)) continue;
+    const already = known?.get(normalised);
+    if (already !== undefined) {
+      keys.set(normalised, already);
+      continue;
+    }
+    keys.set(normalised, "");
+    outstanding.push(normalised);
+  }
+
+  const total = outstanding.length;
+  let done = 0;
+  options.onProgress?.(0, total);
+
+  const width = Math.max(1, options.concurrency ?? 4);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(width, total) }, async () => {
+    for (;;) {
+      const index = next++;
+      if (index >= total) return;
+      const normalised = outstanding[index]!;
+      keys.set(normalised, await deriveOne(normalised, salt));
+      options.onProgress?.(++done, total);
+    }
+  });
+  await Promise.all(workers);
+
+  return keys;
 }
 
 /**
@@ -233,7 +324,9 @@ export function deidentify(
   source: SourceIsolate,
   options: DeidentificationOptions,
 ): DeidentifiedIsolate {
-  const linkageKey = computeLinkageKey(source.patientIdentifier, options.salt);
+  const linkageKey =
+    options.linkageKeys?.get(normaliseIdentifier(source.patientIdentifier))
+    ?? computeLinkageKey(source.patientIdentifier, options.salt);
   const organismCode = source.organismCode.trim().toLowerCase();
 
   const record: DeidentifiedIsolate = {

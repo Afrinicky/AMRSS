@@ -955,6 +955,10 @@ export interface Bridge {
   onSchedule(
     listener: (payload: { ran: boolean; at: string; reason: string | null; code: string }) => void,
   ): () => void;
+  /** How far the key derivation has got, or null when it is over. Only the
+   * first prepare on a long history has anything to report; after that the
+   * keys are already known and the count goes straight to nothing. */
+  onPrepareProgress(listener: (payload: { done: number; total: number } | null) => void): () => void;
   onOpenConnectionSettings(listener: () => void): () => void;
 }
 

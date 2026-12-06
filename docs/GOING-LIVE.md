@@ -114,7 +114,7 @@ The laboratory runs Windows; you probably do not. Build the installer on a
 GitHub-hosted Windows runner:
 
 - **Actions → Uploader installers → Run workflow.** Leave the release tag empty
-  for a build you download from the run, or fill in `uploader-v0.5.2` to
+  for a build you download from the run, or fill in `uploader-v0.5.3` to
   publish a GitHub Release — a durable link you can send a facility, rather
   than a run artifact that expires and needs a GitHub account to fetch.
 
@@ -269,4 +269,6 @@ confirm who is asking, which needs an administrator to be reachable.
 | Uploader will not approve, and will not send | Findings are outstanding and the facility has asked never to send while any remain. Either fix them — the queue names the specimen for each and the record opens from it — or turn off **Never send while any record has a must-fix finding** under Settings → Upload schedule, which sends the clean records and keeps the rest at the laboratory |
 | "Confirm and send" stays disabled after a batch prepares | The data has not been approved since it last changed. Validation → **Approve this data for upload**. The approval lapses by design whenever WHONET writes another result |
 | Pressed "Confirm and send", nothing happened, nothing reached the platform | A send that could not reach the server at all. From 0.5.2 the reason is stated on the Upload screen and recorded under **Recent attempts**; on earlier builds it failed silently and left no trace. The common cause is a platform on a free Render instance that sleeps when idle: the first send of the day is dropped while it wakes. 0.5.2 waits two minutes and retries once |
+| Uploader freezes for minutes on Prepare or Confirm and send; pointer spins; Windows says "Not Responding" | Fixed in 0.5.3. Before it, preparing a batch re-derived a linkage key for every patient in the laboratory's whole history, every time, on the thread that draws the window — so the wait grew with every month of use and the application stopped responding while it ran. 0.5.3 derives off that thread and keeps the keys, so the first prepare counts its way through the back history once and every later one is immediate. The automatic schedule did the same thing unprompted, which is why it could also freeze when nobody had clicked anything |
+| First prepare after upgrading to 0.5.3 still takes a few minutes | Expected once. The keyring starts empty, so the whole back history is derived that one time, with a count on screen. It is written to `linkage-keys.json` and not repeated |
 | Nothing on the public site, and Submissions is empty | Then no batch ever arrived — this is not a display problem. Check **Recent attempts** on the uploader's Upload screen for what the last send said. A batch that arrived would be listed in Submissions whatever its status, including rejected and held |
