@@ -77,6 +77,7 @@ import {
   transmit,
   UPLOADER_VERSION,
 } from "../core/payload";
+import type { FacilityIdentity } from "../core/session";
 import {
   approvalIsCurrent,
   describeSchedule,
@@ -710,6 +711,42 @@ ipcMain.handle("setup:removeWhonetFile", (_event, input: { path: string }) => {
   return { ok: true, status: statusPayload(store.read()) };
 });
 
+/**
+ * Take the platform's word for which laboratory this is.
+ *
+ * The facility code used to be typed into a settings box and trusted. A typed
+ * code can be anything, and the one thing a laboratory most readily has to hand
+ * is its enrollment code — paste that in and every upload is refused for
+ * declaring a facility the account is not scoped to, which is exactly what
+ * happened in the field. The platform knows who the account belongs to, so it
+ * says so at sign-in and the answer is written here, overwriting whatever was
+ * typed. Changes made on the web console therefore reach the uploader at the
+ * next sign-in without anybody re-keying anything.
+ *
+ * Null leaves the stored values alone: an authority account tied to no single
+ * laboratory, or a platform too old to send it, must not blank a facility that
+ * has been uploading perfectly well.
+ */
+function adoptFacilityIdentity(identity: FacilityIdentity | null): void {
+  if (!identity) return;
+  const state = store.read();
+  if (
+    state.facilityCode === identity.code &&
+    state.facilityName === identity.name &&
+    state.whonetConfigVersion === identity.whonetConfigVersion
+  ) {
+    return;
+  }
+  store.write({
+    ...state,
+    facilityCode: identity.code,
+    facilityName: identity.name,
+    // Only when the platform states one: a laboratory that set its own version
+    // locally keeps it until the platform has an opinion.
+    whonetConfigVersion: identity.whonetConfigVersion ?? state.whonetConfigVersion,
+  });
+}
+
 ipcMain.handle(
   "auth:signIn",
   async (_event, input: { identifier: string; password: string }) => {
@@ -731,6 +768,7 @@ ipcMain.handle(
       // worth fetching: it is the one moment the software knows it has both a
       // network and an authenticated caller.
       if (outcome.session.mode === "online") await syncBreakpoints(current.apiUrl);
+      adoptFacilityIdentity(outcome.session.profile.facility);
       reloadAndNotify("sign-in");
     }
 

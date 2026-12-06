@@ -26,6 +26,16 @@ import {
   toast,
 } from "../ui.js";
 
+/**
+ * The outcome of the last send, kept outside the render.
+ *
+ * Sending ends with a refresh, and a refresh redraws the screen — which threw
+ * the result away the instant it appeared. A laboratory saw a message flash and
+ * vanish, and the one time that matters most is when the message was the reason
+ * the upload was refused.
+ */
+let lastOutcome: { tone: "ok" | "warn" | "bad"; message: string; findings: string[] } | null = null;
+
 export async function renderUpload(host: HTMLElement, context: ViewContext): Promise<void> {
   const status = context.status;
 
@@ -97,6 +107,19 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
   const summaryHost = el("div");
   const resultHost = el("div");
 
+  const drawOutcome = (): void => {
+    if (!lastOutcome) {
+      resultHost.replaceChildren();
+      return;
+    }
+    resultHost.replaceChildren(notice(lastOutcome.tone, lastOutcome.message));
+    if (lastOutcome.findings.length > 0) {
+      const list = el("ul");
+      for (const line of lastOutcome.findings) list.append(el("li", { text: line }));
+      resultHost.append(list);
+    }
+  };
+
   const sendButton = button(
     "Confirm and send",
     async () => {
@@ -107,45 +130,36 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
 
       try {
         const result = await api.sendUpload();
-
-        resultHost.replaceChildren(
-          notice(
-            result.ok ? (result.batchStatus === "qc_hold" ? "warn" : "ok") : "bad",
-            result.message,
+        lastOutcome = {
+          tone: result.ok ? (result.batchStatus === "qc_hold" ? "warn" : "ok") : "bad",
+          message: result.message,
+          findings: (result.findings ?? []).map(
+            (finding) => `${finding.severity.toUpperCase()} · ${finding.code}: ${finding.message}`,
           ),
-        );
-
-        if (result.findings?.length) {
-          const list = el("ul");
-          for (const finding of result.findings) {
-            list.append(
-              el("li", {
-                text: `${finding.severity.toUpperCase()} · ${finding.code}: ${finding.message}`,
-              }),
-            );
-          }
-          resultHost.append(list);
-        }
+        };
       } catch (error) {
         // The send screen is the last thing a facility sees before it assumes
         // the data is in. It must never fall silent here.
-        resultHost.replaceChildren(
-          notice(
-            "bad",
-            `The upload could not be completed: ${
-              error instanceof Error ? error.message : String(error)
-            }. Nothing was sent. Try again, and if it keeps failing report this message.`,
-          ),
-        );
+        lastOutcome = {
+          tone: "bad",
+          message: `The upload could not be completed: ${
+            error instanceof Error ? error.message : String(error)
+          }. Nothing was sent. Try again, and if it keeps failing report this message.`,
+          findings: [],
+        };
       } finally {
         // In a finally block because a dead button with no message was exactly
         // the symptom that made a failed upload look like a stuck application.
         sendButton.disabled = false;
+        drawOutcome();
         await context.refresh();
       }
     },
     "primary",
-    { disabled: true },
+    {
+      disabled: true,
+      title: "Press “Prepare batch” first, so you can see exactly what will be sent.",
+    },
   );
 
   /**
@@ -211,14 +225,20 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
     card(
       "Prepare and review",
       "Only records that are not yet accepted and that passed validation are included. Nothing is transmitted until you confirm.",
-      button("Rebuild batch", () => refreshSummary()),
+      button("Prepare batch", () => refreshSummary(), "primary"),
       summaryHost,
       sendButton,
       resultHost,
     ),
   );
 
-  await refreshSummary();
+  drawOutcome();
+
+  // Deliberately not prepared on arrival. Building a batch derives one
+  // memory-hard linkage key per patient and runs in the main process, so on a
+  // few hundred isolates it blocks the window for seconds — doing that every
+  // time somebody opens this screen made the application look hung. The button
+  // below says plainly that it must be pressed first.
 
   await appendRecentAttempts(host, context);
 

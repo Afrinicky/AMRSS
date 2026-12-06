@@ -104,12 +104,39 @@ export interface DeidentificationOptions {
 const KDF_COST = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const KEY_LENGTH = 32;
 
+/**
+ * Memory-hard by design, so each call costs tens of milliseconds — which is the
+ * point, and also why the answers are kept.
+ *
+ * A laboratory sends one isolate per row, but a patient rarely appears once:
+ * repeat cultures, several specimens from one episode, a year of follow-up. The
+ * key for a given identifier under a given salt is the same every time, so
+ * computing it again per row bought nothing and cost a batch of 509 isolates
+ * roughly fifteen seconds of a blocked main process — long enough for Windows
+ * to mark the window "Not Responding".
+ *
+ * Keyed on the salt as well as the identifier: a facility that re-keys gets
+ * different linkage keys, and a cache that ignored the salt would hand back the
+ * old ones. The salt is reduced to a digest so the cache key does not carry it.
+ */
+const linkageKeys = new Map<string, string>();
+
 export function computeLinkageKey(patientIdentifier: string, salt: Buffer): string {
   const normalised = patientIdentifier.trim().toUpperCase();
   if (normalised === "") {
     throw new Error("Cannot compute a linkage key from an empty patient identifier");
   }
-  return scryptSync(normalised, salt, KEY_LENGTH, KDF_COST).toString("hex");
+  const cacheKey = `${createHash("sha256").update(salt).digest("hex")}:${normalised}`;
+  const known = linkageKeys.get(cacheKey);
+  if (known !== undefined) return known;
+
+  const computed = scryptSync(normalised, salt, KEY_LENGTH, KDF_COST).toString("hex");
+  // Bounded so a decade of history cannot grow it without limit. Clearing
+  // outright rather than evicting one entry keeps it simple: the cost of a cold
+  // cache is the cost of the old behaviour, which was correct, only slower.
+  if (linkageKeys.size >= 50_000) linkageKeys.clear();
+  linkageKeys.set(cacheKey, computed);
+  return computed;
 }
 
 /**
