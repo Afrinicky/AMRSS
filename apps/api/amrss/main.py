@@ -11,6 +11,7 @@ from amrss.api.routers import (
     auth,
     breakpoints,
     enrollment,
+    facility_changes,
     ingestion,
     mapview,
     public,
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(access.router, prefix="/api/v1")
     app.include_router(enrollment.router, prefix="/api/v1")
+    app.include_router(facility_changes.router, prefix="/api/v1")
     app.include_router(settings_router.router, prefix="/api/v1")
 
     @app.get(

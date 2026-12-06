@@ -29,8 +29,19 @@ class Permission(StrEnum):
     REVIEW_MAPPING = "mapping:review"
     MANAGE_QC_GATING = "qc:manage_gating"
 
+    #: Propose a correction to one's own facility's details — its name,
+    #: contact, position and WHONET configuration version. Proposing is not
+    #: applying: the facility register is what regional and national figures
+    #: are grouped by, so a change to it is ruled on from above. The facility
+    #: *code* is not proposable at all; it is the identity every batch ever
+    #: submitted is tied to.
+    PROPOSE_FACILITY_DETAILS = "facility:propose_details"
+
     # Regional administration
     ENROLL_FACILITY = "facility:enroll"
+    #: Rule on those proposals. Held by the district, regional and national
+    #: tiers — the three that already answer for the register in their scope.
+    APPROVE_FACILITY_DETAILS = "facility:approve_details"
     MANAGE_BLOCK = "block:manage"
     CONFIGURE_ALERTS = "alert:configure"
     ACKNOWLEDGE_SIGNAL = "signal:acknowledge"
@@ -118,6 +129,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.QC_ATTEST,
             Permission.VIEW_OWN_FACILITY,
             Permission.VIEW_CROSS_FACILITY,
+            Permission.PROPOSE_FACILITY_DETAILS,
         }
     ),
     Role.FACILITY_ADMINISTRATOR: frozenset(
@@ -125,6 +137,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.VIEW_OWN_FACILITY,
             Permission.VIEW_CROSS_FACILITY,
             Permission.MANAGE_FACILITY_USERS,
+            Permission.PROPOSE_FACILITY_DETAILS,
             # Holding this does not by itself allow a local departure from the
             # national table: the facility must also carry the superadmin's
             # grant. See amrss.security.breakpoint_scope.may_edit_locally.
@@ -139,6 +152,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.VIEW_OWN_FACILITY,
             Permission.REVIEW_BATCH,
             Permission.ENROLL_FACILITY,
+            Permission.APPROVE_FACILITY_DETAILS,
             Permission.MANAGE_BLOCK,
             Permission.CONFIGURE_ALERTS,
             Permission.ACKNOWLEDGE_SIGNAL,
@@ -187,6 +201,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             # Enrolling a laboratory into its own district, and administering
             # the accounts of the district's facilities.
             Permission.ENROLL_FACILITY,
+            Permission.APPROVE_FACILITY_DETAILS,
             Permission.MANAGE_USERS,
             # Deliberately absent, and each for the same reason: they decide how
             # the *block* behaves, so a district holding one would move figures

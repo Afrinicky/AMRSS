@@ -276,6 +276,22 @@ class MappingStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class FacilityChangeStatus(StrEnum):
+    """Where a proposed change to a facility's details has got to.
+
+    A laboratory knows its own name, its contact and where it stands better
+    than head office does, but the facility register is programme
+    infrastructure: it is what regional and national figures are grouped by.
+    So the laboratory proposes and an administrator above it decides.
+    """
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    #: Taken back by the laboratory before anybody ruled on it.
+    WITHDRAWN = "withdrawn"
+
+
 class AntimicrobialClass(StrEnum):
     """Grouping used for antibiogram row ordering and the Antibiotic Explorer."""
 

@@ -19,10 +19,17 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from amrss.models.base import Base, TimestampMixin, pg_enum, pk_column
-from amrss.models.enums import EqaStatus, FacilityStatus, QcStatus, UploadSchedule
+from amrss.models.enums import (
+    EqaStatus,
+    FacilityChangeStatus,
+    FacilityStatus,
+    QcStatus,
+    UploadSchedule,
+)
 
 
 class RegionalBlock(Base, TimestampMixin):
@@ -160,11 +167,23 @@ class Facility(Base, TimestampMixin):
     latitude: Mapped[float | None] = mapped_column(Float)
     longitude: Mapped[float | None] = mapped_column(Float)
 
+    #: Who to contact at the laboratory about its surveillance participation.
+    #:
+    #: Institutional, not clinical: the person holding the role, reachable
+    #: about uploads and quality. Never published on the public site, and not
+    #: carried in any batch — what travels with data is the facility code.
+    contact_name: Mapped[str | None] = mapped_column(String(128))
+    contact_email: Mapped[str | None] = mapped_column(String(256))
+    contact_phone: Mapped[str | None] = mapped_column(String(64))
+
     mou_signed_on: Mapped[date | None] = mapped_column(Date)
     mou_reference: Mapped[str | None] = mapped_column(String(128))
     enrollment_notes: Mapped[str | None] = mapped_column(Text)
 
     district: Mapped[District] = relationship(back_populates="facilities")
+    change_requests: Mapped[list["FacilityChangeRequest"]] = relationship(
+        back_populates="facility", cascade="all, delete-orphan"
+    )
 
     @property
     def regional_block_id(self) -> uuid.UUID:
@@ -266,3 +285,57 @@ class FacilityEnrollmentCode(Base, TimestampMixin):
         if self.expires_at <= now:
             return False
         return self.redemption_count < self.max_redemptions
+
+
+class FacilityChangeRequest(Base, TimestampMixin):
+    """A change to a facility's own details, proposed by the laboratory and
+    ruled on by an administrator above it.
+
+    The facility register is not the laboratory's private record: regional and
+    national figures are grouped by it, the map is drawn from it, and the code
+    ties every batch ever submitted to one laboratory. A laboratory still knows
+    its own name, its contact and where it stands better than head office, so
+    it proposes and a district, regional or national administrator decides.
+
+    The code is deliberately not proposable. It is the identity batches are
+    tied to; changing it would orphan everything already submitted.
+
+    Both sides of the change are stored. ``proposed`` holds only the fields
+    actually being changed, so a request to correct one coordinate is not also
+    a silent re-assertion of the name. ``previous`` is the snapshot of those
+    same fields as they stood when the request was made, which is what makes
+    the decision reviewable later and what lets a stale request be spotted:
+    if the register moved on underneath it, the approver is looking at a
+    different change from the one proposed.
+    """
+
+    __tablename__ = "facility_change_request"
+
+    id: Mapped[uuid.UUID] = pk_column()
+    facility_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("facility.id"), nullable=False, index=True
+    )
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: Why the laboratory says the change is needed. Required by the API: a
+    #: change to shared infrastructure that nobody wrote a reason for is one
+    #: nobody can review later.
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    status: Mapped[FacilityChangeStatus] = mapped_column(
+        pg_enum(FacilityChangeStatus, "facility_change_status"),
+        nullable=False,
+        default=FacilityChangeStatus.PENDING,
+        index=True,
+    )
+
+    #: Field name → proposed value, for the fields being changed only.
+    proposed: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    #: The same fields as they stood when the request was made.
+    previous: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+
+    facility: Mapped[Facility] = relationship(back_populates="change_requests")

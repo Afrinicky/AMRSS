@@ -82,7 +82,10 @@ class TestNationalAuthorityIsExclusive:
         - ``READ_AUDIT`` is the auditor's, held by nobody operational except the
           national authority (see test_access_control);
         - ``MANAGE_FACILITY_USERS`` is the facility administrator's narrower
-          form of ``MANAGE_USERS``, which the regional role already holds.
+          form of ``MANAGE_USERS``, which the regional role already holds;
+        - ``PROPOSE_FACILITY_DETAILS`` is the laboratory's form of
+          ``APPROVE_FACILITY_DETAILS``, which the regional role already holds.
+          An account that rules on corrections does not queue its own.
         """
         regional = permissions_for(Role.REGIONAL_AMR_ADMINISTRATOR)
         missing = permissions_for(Role.SUPERADMIN) - regional
@@ -93,6 +96,7 @@ class TestNationalAuthorityIsExclusive:
             Permission.GRANT_BREAKPOINT_OVERRIDE,
             Permission.READ_AUDIT,
             Permission.MANAGE_FACILITY_USERS,
+            Permission.PROPOSE_FACILITY_DETAILS,
         }
         assert Permission.MANAGE_USERS in regional
 

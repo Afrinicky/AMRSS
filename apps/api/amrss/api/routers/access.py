@@ -106,9 +106,20 @@ PERMISSION_LABELS: dict[Permission, tuple[str, str]] = {
         "Decide which quality findings block a batch and which only warn. Applies "
         "across the whole block.",
     ),
+    Permission.PROPOSE_FACILITY_DETAILS: (
+        "Propose facility corrections",
+        "Suggest a correction to one's own laboratory's name, contact, position or "
+        "WHONET configuration version. The correction waits for an administrator "
+        "above the laboratory; the facility code can never be changed this way.",
+    ),
     Permission.ENROLL_FACILITY: (
         "Enrol laboratories",
         "Bring a laboratory into the programme and issue its enrollment code.",
+    ),
+    Permission.APPROVE_FACILITY_DETAILS: (
+        "Approve facility corrections",
+        "Rule on corrections laboratories propose to their register entries, and "
+        "edit those entries directly.",
     ),
     Permission.MANAGE_BLOCK: (
         "Run the region",
@@ -184,6 +195,7 @@ PERMISSION_GROUPS: dict[str, tuple[Permission, ...]] = {
         Permission.QC_ATTEST,
         Permission.REVIEW_BATCH,
         Permission.RETRACT_BATCH,
+        Permission.PROPOSE_FACILITY_DETAILS,
     ),
     "Data quality": (
         Permission.MANAGE_DICTIONARY,
@@ -192,6 +204,7 @@ PERMISSION_GROUPS: dict[str, tuple[Permission, ...]] = {
     ),
     "Running a region": (
         Permission.ENROLL_FACILITY,
+        Permission.APPROVE_FACILITY_DETAILS,
         Permission.MANAGE_BLOCK,
         Permission.CONFIGURE_ALERTS,
         Permission.ACKNOWLEDGE_SIGNAL,
