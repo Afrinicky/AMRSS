@@ -283,6 +283,20 @@ export const api = {
     request<AdminFacility[]>(`/api/v1/admin/facilities${queryString(params)}`),
   mappings: (params?: Record<string, string | undefined>) =>
     request<CodeMapping[]>(`/api/v1/admin/mappings${queryString(params)}`),
+  /** What laboratories have sent, and what is waiting on a decision.
+   * Scoped at the API by what the caller may review: a district's batches, a
+   * region's, or every one. */
+  batches: (params?: Record<string, string | undefined>) =>
+    request<UploadBatchSummary[]>(`/api/v1/ingestion/batches${queryString(params)}`),
+  /** One batch and the quality findings that held it. */
+  batch: (batchId: string) =>
+    request<UploadBatchDetail>(`/api/v1/ingestion/batches/${batchId}`),
+  transitionBatch: (batchId: string, toStatus: string, reason: string) =>
+    send<UploadBatchSummary>(`/api/v1/ingestion/batches/${batchId}/transition`, "POST", {
+      to_status: toStatus,
+      reason,
+    }),
+
   /** Corrections laboratories have proposed to their own register entry.
    * Scoped at the API: a laboratory sees its own, an administrator sees every
    * facility in its scope, and nobody sees past that. */
@@ -825,6 +839,47 @@ export interface MintedEnrollmentCode {
  * keyed by column name, so a request correcting one coordinate is not also a
  * silent re-assertion of the name. `stale` means the register moved underneath
  * it: whoever approves is looking at a different change from the one sent. */
+export type BatchStatus =
+  | "staged"
+  | "qc_hold"
+  | "accepted"
+  | "quarantined"
+  | "retracted"
+  | "rejected";
+
+export interface UploadBatchSummary {
+  id: string;
+  facility_code: string;
+  facility_name: string;
+  uploaded_at: string;
+  status: BatchStatus;
+  record_count: number;
+  accepted_isolate_count: number;
+  uploader_version: string;
+  coverage_start: string | null;
+  coverage_end: string | null;
+  finding_count: number;
+  decision_reason: string | null;
+  decided_at: string | null;
+  /** Which decisions this account may record on this batch, as the API
+   * computes them — so the page never offers a button the server refuses. */
+  available_transitions: BatchStatus[];
+}
+
+export interface BatchFinding {
+  id: string;
+  code: string;
+  severity: "info" | "warning" | "error";
+  message: string;
+  affected_record_count: number;
+  resolved_at: string | null;
+  resolution_note: string | null;
+}
+
+export interface UploadBatchDetail extends UploadBatchSummary {
+  findings: BatchFinding[];
+}
+
 export interface FacilityChangeRequest {
   id: string;
   facility_id: string;

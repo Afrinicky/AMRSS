@@ -665,13 +665,32 @@ export interface PlatformFacility {
 export interface PlatformBatch {
   id: string;
   facilityCode: string;
+  facilityName: string;
   status: string;
   uploadedAt: string;
-  isolateCount: number;
+  recordCount: number;
+  acceptedIsolateCount: number;
   coverageStart: string | null;
   coverageEnd: string | null;
   findingCount: number;
-  availableTransitions: string[];
+  decisionReason: string | null;
+  decidedAt: string | null;
+  /** Possibly absent: a platform older than this build does not send it. */
+  availableTransitions?: string[];
+}
+
+export interface BatchFinding {
+  id: string;
+  code: string;
+  severity: string;
+  message: string;
+  affectedRecordCount: number;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+}
+
+export interface PlatformBatchDetail extends PlatformBatch {
+  findings: BatchFinding[];
 }
 
 export interface PlatformMapping {
@@ -912,6 +931,7 @@ export interface Bridge {
   }): Promise<PlatformReply<unknown>>;
 
   platformBatches(input?: { status?: string | null }): Promise<PlatformReply<PlatformBatch[]>>;
+  platformBatch(input: { batchId: string }): Promise<PlatformReply<PlatformBatchDetail>>;
   facilityChanges(input?: { pendingOnly?: boolean }): Promise<PlatformReply<FacilityChange[]>>;
   proposeFacilityChange(input: Record<string, unknown>): Promise<PlatformReply<unknown>>;
   decideFacilityChange(input: {

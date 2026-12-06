@@ -430,8 +430,25 @@ for it.
 
 ## 7. Load the breakpoint table
 
-Until a CLSI table is loaded, zone diameters and MICs are stored but not
+**Every deploy publishes one already.** The API's bootstrap step publishes the
+shipped edition — CLSI M100 36th edition (2026), 707 criteria — whenever the
+programme has no national table with thresholds in it. It runs on every deploy,
+whatever `AMRSS_BOOTSTRAP` is set to, and it is idempotent: a second run leaves
+the table alone, and it never replaces an edition an administrator published,
+nor a regional block's own. Confirm it with:
+
+```
+GET /api/v1/breakpoints/active
+```
+
+Until a table is in force, zone diameters and MICs are stored but not
 interpreted, and the antibiogram will look far emptier than the data behind it.
+
+What ships is an extraction of the printed M100 and is listed, gaps and all, in
+`data/breakpoints/README.md`. A programme that reports under its own licensed
+copy, or under a later edition, imports that one — it supersedes rather than
+overwrites, so results already interpreted keep citing the edition they were
+interpreted under.
 
 Upload your licensed table — the workbook is accepted directly — and **preview
 it first**:

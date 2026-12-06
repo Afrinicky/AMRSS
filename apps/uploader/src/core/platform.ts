@@ -168,13 +168,37 @@ export interface FacilityChange {
 export interface PlatformBatch {
   id: string;
   facilityCode: string;
+  facilityName: string;
   status: string;
   uploadedAt: string;
-  isolateCount: number;
+  /** What the batch carried. */
+  recordCount: number;
+  /** What the platform kept, which is nil until the batch is accepted. */
+  acceptedIsolateCount: number;
   coverageStart: string | null;
   coverageEnd: string | null;
   findingCount: number;
-  availableTransitions: string[];
+  decisionReason: string | null;
+  decidedAt: string | null;
+  /** Decisions this account may record on this batch now, as the platform
+   * computes them. Named here as possibly absent because a platform older than
+   * this build does not send it, and a screen that assumed it threw while
+   * drawing the row — which is what left the queue blank. */
+  availableTransitions?: string[];
+}
+
+export interface BatchFinding {
+  id: string;
+  code: string;
+  severity: string;
+  message: string;
+  affectedRecordCount: number;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+}
+
+export interface PlatformBatchDetail extends PlatformBatch {
+  findings: BatchFinding[];
 }
 
 export interface PlatformMapping {
@@ -474,6 +498,22 @@ export class PlatformClient {
     return result.ok
       ? { ok: true, status: result.status, data: camelAll<PlatformBatch>(result.data) }
       : result;
+  }
+
+  /** One batch with the quality findings that held it.
+   *
+   * Separate from the list because findings are read when somebody opens a
+   * batch to decide on it, not when a queue is drawn. */
+  async batch(batchId: string): Promise<PlatformResult<PlatformBatchDetail>> {
+    const result = await this.get<unknown>(`/ingestion/batches/${batchId}`);
+    if (!result.ok) return result;
+    // `camel` goes one level deep, which is all every other shape here needs;
+    // the findings are a nested array, so they are converted in their own
+    // right rather than arriving with snake_case keys the screen cannot read.
+    const row = (result.data ?? {}) as Record<string, unknown>;
+    const detail = camel<PlatformBatchDetail>(row);
+    detail.findings = camelAll<BatchFinding>(row.findings);
+    return { ok: true, status: result.status, data: detail };
   }
 
   /** Corrections this account may see: its own laboratory's, or every

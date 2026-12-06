@@ -60,8 +60,12 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 COPY --chown=amrss:amrss apps/api/alembic ./alembic
 COPY --chown=amrss:amrss apps/api/alembic.ini ./
-# The breakpoint template ships; no breakpoint values do.
+# The template a laboratory fills in from its own licensed edition.
 COPY --chown=amrss:amrss data/breakpoints/clsi_m100.template.csv ./data/breakpoints/
+# The edition the platform publishes as its national table on first start, so
+# a laboratory interprets S/I/R without anybody loading a file by hand. See
+# amrss.seed.breakpoints.
+COPY --chown=amrss:amrss data/breakpoints/clsi_m100_ed36.csv ./data/breakpoints/
 COPY --chown=amrss:amrss --chmod=0755 infra/docker/entrypoint.sh ./entrypoint.sh
 
 USER amrss

@@ -125,6 +125,7 @@ contextBridge.exposeInMainWorld("amrss", {
     ipcRenderer.invoke("platform:setBreakpointOverride", input),
 
   platformBatches: (input: unknown) => ipcRenderer.invoke("platform:batches", input),
+  platformBatch: (input: unknown) => ipcRenderer.invoke("platform:batch", input),
   facilityChanges: (input: unknown) => ipcRenderer.invoke("platform:facilityChanges", input),
   proposeFacilityChange: (input: unknown) =>
     ipcRenderer.invoke("platform:proposeFacilityChange", input),
