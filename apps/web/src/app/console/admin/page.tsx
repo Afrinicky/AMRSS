@@ -170,6 +170,12 @@ export default async function AdminPage() {
               available={profile.permissions.includes("methodology:manage")}
             />
             <ConsoleCard
+              href="/console/admin/thresholds"
+              title="Reporting thresholds"
+              body="The isolate counts below which a figure is withheld — the reporting threshold the antibiogram and empiric guidance obey, and the privacy floor that guards a small cell in a district breakdown."
+              available={profile.role === "superadmin"}
+            />
+            <ConsoleCard
               href="/console/admin/methodology"
               title="Methodology versions"
               body="Thresholds, deduplication windows, suppression rules and loaded CLSI breakpoint tables, with their effective dates."

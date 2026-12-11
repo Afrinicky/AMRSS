@@ -325,6 +325,13 @@ export const api = {
     description?: string;
   }) => send<BreakpointPublished>("/api/v1/breakpoints/draft/publish", "POST", payload),
   settings: () => request<PlatformSettings>("/api/v1/settings"),
+  thresholds: () => request<ReportingThresholds>("/api/v1/settings/thresholds"),
+  saveThresholds: (payload: {
+    reporting: number;
+    small_cell: number;
+    reason: string;
+    effective_from?: string;
+  }) => send<ReportingThresholds>("/api/v1/settings/thresholds", "PUT", payload),
   saveSetting: (key: string, value: Record<string, unknown>) =>
     send<PlatformSettings>(`/api/v1/settings/${key}`, "PUT", { value }),
   watchList: () => request<WatchList>("/api/v1/settings/watch-list"),
@@ -1154,6 +1161,32 @@ export interface PlatformSetting {
   is_default: boolean;
   updated_by: string | null;
   updated_at: string | null;
+}
+
+/** One threshold in force, with enough provenance to say where it came from. */
+export interface ThresholdReading {
+  value: number;
+  /** The methodology version or setting that supplied it. */
+  source: string;
+  /** Still the value the platform shipped with. */
+  is_default: boolean;
+  effective_from: string | null;
+  approved_by: string | null;
+}
+
+export interface ReportingThresholds {
+  reporting: ThresholdReading;
+  small_cell: ThresholdReading;
+  map_minimum: ThresholdReading;
+  map_amber_at: ThresholdReading;
+  map_red_at: ThresholdReading;
+  can_edit: boolean;
+  published_versions: string[];
+  changed_settings: string[];
+  notes: string[];
+  reporting_range: [number, number];
+  small_cell_range: [number, number];
+  recommended_small_cell: number;
 }
 
 export interface PlatformSettings {
