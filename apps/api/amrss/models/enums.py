@@ -316,3 +316,46 @@ class AntimicrobialClass(StrEnum):
     POLYENE = "polyene"
     PYRIMIDINE_ANALOGUE = "pyrimidine_analogue"
     OTHER = "other"
+
+
+class FieldGroup(StrEnum):
+    """Where a header sits on the mapping screen.
+
+    Grouped the way a technologist reads a WHONET record rather than the way
+    the database stores it: somebody matching columns works down the entry
+    form, and a list of forty fields in alphabetical order is a list nobody
+    finishes.
+    """
+
+    PATIENT = "patient"
+    SPECIMEN = "specimen"
+    ORGANISM = "organism"
+    RESULT = "result"
+    CONTEXT = "context"
+
+
+class FieldType(StrEnum):
+    """What a mapped column is expected to hold.
+
+    Used to warn when a mapping is probably wrong — a date field pointed at a
+    column of ward names reads as valid until a year of data has been
+    misfiled — and to decide which column a custom value is stored in.
+    """
+
+    TEXT = "text"
+    DATE = "date"
+    INTEGER = "integer"
+    DECIMAL = "decimal"
+    CODE = "code"
+
+
+class FieldTransmission(StrEnum):
+    """Whether a field's values leave the laboratory.
+
+    ``LOCAL`` is the default and the safe one: the value is read, shown on the
+    bench and never sent. ``SURVEILLANCE`` means the platform stores it, which
+    is a decision a superadmin takes deliberately and the audit trail records.
+    """
+
+    LOCAL = "local"
+    SURVEILLANCE = "surveillance"

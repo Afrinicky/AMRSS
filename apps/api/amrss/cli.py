@@ -89,19 +89,26 @@ def _cmd_bootstrap(_: argparse.Namespace) -> int:
     only correct value in production — loads no demonstration or dictionary
     data.
 
-    The breakpoint table is outside that choice, and runs whatever the mode
-    is. It is not sample data: without it every measurement in the programme
-    reads as pending, and `none` is precisely the production setting where
-    that matters. It publishes once and never replaces a table that is already
-    there, so repeating it on each deploy costs a query.
+    The breakpoint table and the field registry are outside that choice, and
+    run whatever the mode is. Neither is sample data: without the breakpoints
+    every measurement in the programme reads as pending, and without the
+    registry no facility can map its columns onto anything. `none` is
+    precisely the production setting where both matter. Each is additive, so
+    repeating it on a deploy costs a query and changes nothing a programme has
+    decided for itself.
     """
     from amrss.config import get_settings
     from amrss.db import SessionLocal
     from amrss.seed.breakpoints import seed_national_breakpoints
+    from amrss.seed.platform_fields import seed_platform_fields
 
     with SessionLocal() as db:
         outcome = seed_national_breakpoints(db)
         print(f"Bootstrap (breakpoints): {outcome.message}.")
+
+    with SessionLocal() as db:
+        created = seed_platform_fields(db)
+        print(f"Bootstrap (data headers): {created} added.")
 
     mode = get_settings().bootstrap
     if mode == "none":

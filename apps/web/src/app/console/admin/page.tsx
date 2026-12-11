@@ -176,6 +176,12 @@ export default async function AdminPage() {
               available={profile.role === "superadmin"}
             />
             <ConsoleCard
+              href="/console/admin/data-headers"
+              title="Data headers"
+              body="The fields a facility maps its WHONET columns onto, which of them it must map before it may upload, and which carry values beyond the laboratory."
+              available={profile.role === "superadmin"}
+            />
+            <ConsoleCard
               href="/console/admin/methodology"
               title="Methodology versions"
               body="Thresholds, deduplication windows, suppression rules and loaded CLSI breakpoint tables, with their effective dates."

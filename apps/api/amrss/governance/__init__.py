@@ -1,5 +1,19 @@
 """Acts that change the rules the analytics engine computes under."""
 
+from amrss.governance.fields import (
+    CUSTOM_PREFIX,
+    MAXIMUM_ALIASES,
+    MAXIMUM_LABEL,
+    MINIMUM_LABEL,
+    FieldChange,
+    FieldNotFoundError,
+    FieldValidationError,
+    create_field,
+    delete_field,
+    get_field,
+    list_fields,
+    update_field,
+)
 from amrss.governance.thresholds import (
     MAXIMUM_REPORTING_THRESHOLD,
     MAXIMUM_SMALL_CELL,
@@ -15,15 +29,27 @@ from amrss.governance.thresholds import (
 )
 
 __all__ = [
+    "CUSTOM_PREFIX",
+    "MAXIMUM_ALIASES",
+    "MAXIMUM_LABEL",
     "MAXIMUM_REPORTING_THRESHOLD",
     "MAXIMUM_SMALL_CELL",
+    "MINIMUM_LABEL",
     "MINIMUM_REPORTING_THRESHOLD",
     "MINIMUM_SMALL_CELL",
     "RECOMMENDED_SMALL_CELL",
+    "FieldChange",
+    "FieldNotFoundError",
+    "FieldValidationError",
     "ThresholdChange",
     "ThresholdSet",
     "ThresholdValidationError",
     "ThresholdValue",
+    "create_field",
+    "delete_field",
+    "get_field",
+    "list_fields",
     "publish_thresholds",
     "read_thresholds",
+    "update_field",
 ]
