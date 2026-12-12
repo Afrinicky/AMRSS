@@ -729,13 +729,36 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
   );
 }
 
+/**
+ * Where the reporting threshold came from.
+ *
+ * It is the programme's decision, not this laboratory's, so the screen states
+ * it rather than offering it. A laboratory working to its own number would read
+ * its own data differently from the way the platform reads the same data, which
+ * is the one thing a surveillance client must not do.
+ */
+function thresholdSource(context: ViewContext): string {
+  const threshold = context.status.reportingThreshold;
+  if (threshold.source === "shipped") {
+    return (
+      "Set nationally. This computer has not read it from the platform yet, so the " +
+      "installer's figure is standing in; it is replaced at the next sign-in."
+    );
+  }
+  const version = threshold.version ? ` (${threshold.version})` : "";
+  const from = threshold.effectiveFrom ? `, in force from ${threshold.effectiveFrom}` : "";
+  return (
+    `Set nationally${version}${from}. Read ${relativeTime(threshold.readAt)}. Cells below it ` +
+    "are shown here but marked, so you can see your own small numbers without publishing them."
+  );
+}
+
 function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
+  const threshold = context.status.reportingThreshold;
   const pollSeconds = textInput(String(settings.realtime.pollSeconds), { type: "number" });
   const alertSeconds = textInput(String(settings.connectivity.alertIntervalSeconds), {
     type: "number",
   });
-  const minimumIsolates = textInput(String(settings.analysis.minimumIsolates), { type: "number" });
-
   const realtimeEnabled = checkbox(
     "Follow the WHONET file and reload as results are entered",
     settings.realtime.enabled,
@@ -777,14 +800,10 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
           className: "field",
           children: [
             el("label", { text: "Withhold percentages below (isolates)" }),
-            minimumIsolates,
-            el("div", {
-              className: "help",
-              text: "The platform's reporting threshold. Cells below it are shown here but marked, so you can see your own small numbers without publishing them.",
-            }),
+            el("div", { className: "static-value", text: String(threshold.minimumIsolates) }),
+            el("div", { className: "help", text: thresholdSource(context) }),
           ],
         }),
-
       ],
     }),
     el("div", { children: [realtimeEnabled, audible, firstIsolate] }),
@@ -803,7 +822,6 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
           },
           analysis: {
             firstIsolateOnly: (firstIsolate.querySelector("input") as HTMLInputElement).checked,
-            minimumIsolates: Math.max(1, Number(minimumIsolates.value) || 30),
           },
         });
         await context.refresh();

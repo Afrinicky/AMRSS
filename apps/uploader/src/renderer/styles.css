@@ -1172,6 +1172,18 @@ input[type="checkbox"] {
   max-width: 70ch;
 }
 
+/* A value a laboratory may read but not set — the national reporting threshold
+   is the one of these. Deliberately not a disabled input: a greyed-out box
+   invites a click and reads as something broken, where a plain figure reads as
+   a statement of fact, which is what it is. */
+.field .static-value {
+  padding: 9px 0;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
 /* A field the validation queue has a finding against. The rule is the whole
    marker: a record with eight fields and one gap should not have to be read
    through to find the gap. */
