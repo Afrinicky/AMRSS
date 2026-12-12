@@ -10,8 +10,8 @@ submits de-identified surveillance records to the platform.
 It is the only part of AMRSS that ever touches identifiable patient data, and
 the boundary is structural: what leaves the building is assembled field by field
 from an allow-list in `src/core/deidentify.ts`, so a patient name, hospital
-number, date of birth, ward or free-text comment has no route out, whatever a
-facility's WHONET happens to contain.
+number, date of birth, ward, free-text comment or clinical details has no
+route out, whatever a facility's WHONET happens to contain.
 
 **For an administrator** it carries the same consoles the browser does —
 accounts, the network of regions and laboratories, the submission queues, the

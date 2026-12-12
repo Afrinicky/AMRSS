@@ -279,6 +279,27 @@ BUILTIN_FIELDS: list[FieldSeed] = [
         data_type=FieldType.TEXT,
         aliases=["COMMENT", "COMMENTS", "NOTE", "NOTES"],
     ),
+    FieldSeed(
+        key="clinicalDetails",
+        label="Clinical details",
+        description=(
+            "Why the specimen was taken, as the bench recorded it. Kept on the laboratory's "
+            "own machine and never transmitted: it is free text, which is where identifiers "
+            "end up however carefully a form is designed. How it might be coded into "
+            "something a region can count is not settled, and capturing it now is what makes "
+            "settling it possible later."
+        ),
+        group=FieldGroup.CONTEXT,
+        data_type=FieldType.TEXT,
+        aliases=[
+            "CLINICAL_DETAILS",
+            "CLIN_DETAILS",
+            "CLINICAL",
+            "DIAGNOSIS",
+            "DIAGNOS",
+            "HISTORY",
+        ],
+    ),
 ]
 
 

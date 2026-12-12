@@ -91,6 +91,7 @@ export interface ColumnProfile {
   betaLactamase?: string | null;
   esbl?: string | null;
   comment?: string | null;
+  clinicalDetails?: string | null;
 
   /**
    * Programme-defined headers, keyed by their registry key.
@@ -135,6 +136,14 @@ export const CANDIDATES = {
   betaLactamase: ["BETA_LACT", "BETALACT"],
   esbl: ["ESBL"],
   comment: ["COMMENT", "COMMENTS", "NOTE", "NOTES"],
+  clinicalDetails: [
+    "CLINICAL_DETAILS",
+    "CLIN_DETAILS",
+    "CLINICAL",
+    "DIAGNOSIS",
+    "DIAGNOS",
+    "HISTORY",
+  ],
 } as const;
 
 const CANDIDATE_TABLES = ["isolates", "Isolates", "ISOLATES", "data", "WHONET"];
@@ -303,6 +312,7 @@ export function detectProfile(databasePath: string, headers?: DataHeader[]): Det
         betaLactamase: pick(columns, candidates.betaLactamase),
         esbl: pick(columns, candidates.esbl),
         comment: pick(columns, candidates.comment),
+        clinicalDetails: pick(columns, candidates.clinicalDetails),
       },
       table,
       availableTables: tables,
@@ -368,6 +378,7 @@ export function profileFromMapping(
     "betaLactamase",
     "esbl",
     "comment",
+    "clinicalDetails",
   ]);
 
   const customColumns: Record<string, string> = {};
@@ -402,6 +413,7 @@ export function profileFromMapping(
     betaLactamase: at("betaLactamase"),
     esbl: at("esbl"),
     comment: at("comment"),
+    clinicalDetails: at("clinicalDetails"),
     ...(Object.keys(customColumns).length ? { customColumns } : {}),
   };
 }
@@ -506,6 +518,8 @@ export interface WhonetRecord {
   betaLactamase: string | null;
   esbl: string | null;
   comment: string | null;
+  /** The bench's note on why the specimen was taken. Never transmitted. */
+  clinicalDetails: string | null;
   readings: WhonetReading[];
   /** Every column of the source row, as text, for the grid's "all columns" view. */
   raw: Record<string, string | null>;
@@ -863,6 +877,7 @@ function toRecord(
     betaLactamase: at(profile.betaLactamase),
     esbl: at(profile.esbl),
     comment: at(profile.comment),
+    clinicalDetails: at(profile.clinicalDetails),
     readings: agentColumns
       .map((entry) => readReading(row[entry.column], entry))
       .filter((entry): entry is WhonetReading => entry !== null),

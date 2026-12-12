@@ -75,6 +75,7 @@ const SHIPPED: ReadonlyArray<{
   { key: "institution", label: "Institution", group: "context", groupLabel: "Context", dataType: "text", dataTypeLabel: "Text" },
   { key: "laboratory", label: "Laboratory", group: "context", groupLabel: "Context", dataType: "text", dataTypeLabel: "Text" },
   { key: "comment", label: "Comment", group: "context", groupLabel: "Context", dataType: "text", dataTypeLabel: "Text" },
+  { key: "clinicalDetails", label: "Clinical details", group: "context", groupLabel: "Context", dataType: "text", dataTypeLabel: "Text" },
 ];
 
 /**

@@ -81,6 +81,7 @@ const CORE_COLUMNS: GridColumn[] = [
   { key: "organismCode", label: "Organism", kind: "code" },
   { key: "organismType", label: "Organism type", kind: "code" },
   { key: "comment", label: "Comment", kind: "text" },
+  { key: "clinicalDetails", label: "Clinical details", kind: "text" },
 ];
 
 export function buildGrid(
@@ -151,6 +152,7 @@ export function buildGrid(
       },
       organismType: { value: record.organismType },
       comment: { value: record.comment },
+      clinicalDetails: { value: record.clinicalDetails },
     };
 
     for (const reading of record.readings) {

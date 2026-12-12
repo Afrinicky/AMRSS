@@ -251,6 +251,7 @@ function record(
     betaLactamase: null,
     esbl: null,
     comment: null,
+    clinicalDetails: null,
     readings,
     raw: {},
   };
