@@ -153,6 +153,8 @@ contextBridge.exposeInMainWorld("amrss", {
   platformSurveillance: (input: unknown) => ipcRenderer.invoke("platform:surveillance", input),
   platformBreakpointAuthority: (input: unknown) =>
     ipcRenderer.invoke("platform:breakpointAuthority", input),
+  platformMap: () => ipcRenderer.invoke("platform:map"),
+  geography: (input: unknown) => ipcRenderer.invoke("map:geography", input),
 
   onStatus: (listener: Listener) => subscribe("amrss:status", listener),
   onData: (listener: Listener) => subscribe("amrss:data", listener),

@@ -117,6 +117,7 @@ And, for the accounts that hold the permissions for them:
 
 | Console | What it answers | Needs |
 |---|---|---|
+| **Surveillance map** | Where the results are coming from and what they show, as far as this account may read. No permission gates it: the endpoint resolves the scope itself, so the same screen draws the country for the national programme and one district for a bench. | — |
 | **Regional picture** | What the platform's figures say across every contributing facility — antibiogram, trends, signals. Deliberately separate from Analysis, which is this computer's WHONET file. | `surveillance:view_regional` |
 | **Submissions** | Which batches are waiting on a decision, and which facility codes are holding data out of the aggregates until somebody maps them. | `batch:review`, `mapping:review` |
 | **Accounts** | Who can sign in, what they may do, and where their authority stops. Role changes are their own step. | `user:manage`, `user:manage_facility` |
@@ -650,6 +651,54 @@ interval of zero reminds once and then waits for the next entry.
 
 ---
 
+## The surveillance map
+
+The same map the browser console draws, and for the same reason the console
+has one: a table of regions says which has the highest figure, and a map says
+whether the high ones are next to each other.
+
+**What it draws.** Outlines come from two files this installation ships —
+`regions.json` and `districts.json`, projected once at authoring time into SVG
+paths (ADR-0007). No tiles, no key, nothing fetched: the uploader runs offline,
+and a tile request would tell a third party which district an official is
+looking at. Colours, counts and alerts come from the platform's `/map`
+endpoint, which has already applied this account's scope, the resistance bands
+an administrator set and the reporting threshold beneath which a place is drawn
+grey rather than green. Nothing on the screen is recomputed here.
+
+**What it opens on.** Whatever the account may read. The national programme
+opens on the country; a regional administrator opens inside their own region
+and cannot zoom out past it; a laboratory scientist opens on their district
+with their own bench ringed. The map refuses to go wider than the endpoint's
+ceiling, which is belt and braces — the API already refuses the figures — but
+"nothing" and "not allowed" look identical on a map and only one of them is
+true.
+
+**The two gestures.** Pointing at a place gives its figures: how many
+laboratories are reporting out of how many enrolled, the alert phenotypes
+behind its colour, and for a laboratory the interpreted split, the organisms
+driving the figure and twelve months of it. A month too thin to report is drawn
+as a gap in that line, never as a zero. Clicking a place goes into it: region,
+then district, then back out with the arrow. The wheel and the two buttons zoom
+freely within a level, and past a certain magnification over the whole country
+the districts appear without entering a region first.
+
+**A hollow pin** is a laboratory placed at its district's centre because nobody
+has recorded where it is. It is drawn rather than dropped: a laboratory missing
+from a map of laboratories reads as a laboratory that does not exist. A pin
+that beats is receiving results now.
+
+**It needs a connection.** The outlines are on the disk, but the figures are
+the platform's, so offline the screen says so and sends you back to the work
+this computer can still do.
+
+The figures are asked for again every thirty seconds while the window is in
+front, and not at all while it is behind another or in the tray. A place whose
+figure moves under the reader is marked for a moment, so a map that changes
+while somebody is reading it says which part of it did.
+
+---
+
 ## Development
 
 ```bash
@@ -690,3 +739,5 @@ token or a linkage key.
 | `src/core/xlsx-read.ts` | Workbook reader, no dependency. |
 | `src/core/session.ts` | Online and offline sign-in, connectivity probe, console handoff. |
 | `src/core/schedule.ts` | When to send, and everything that must be true first. |
+| `src/renderer/geography.ts` | The bundled boundaries, and the arithmetic that puts a laboratory on them. |
+| `scripts/stage-renderer.mjs` | What `dist/renderer` is served out of, the boundary files included. |

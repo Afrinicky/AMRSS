@@ -96,6 +96,12 @@ export const NAV: NavGroup[] = [
   {
     group: "Surveillance platform",
     items: [
+      // Ungated, and the only entry here that is. The map is the platform's
+      // own drawing of whatever this account may read: a national account sees
+      // the country, a regional one its region, a scientist their district
+      // with their own bench marked on it. There is no narrower thing to gate
+      // it on, and the endpoint resolves the scope itself.
+      { route: "map", label: "Surveillance map", icon: "compass" },
       {
         route: "national",
         label: "National oversight",
@@ -217,6 +223,7 @@ export const ICONS: Record<string, string> = {
   table: "M3 5h18v14H3zM3 10h18M9 10v9M15 10v9",
   pin: "M12 21s7-6.3 7-11a7 7 0 10-14 0c0 4.7 7 11 7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
   map: "M9 4.5L3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8zM9 4.5v12.7M15 6.8v12.7",
+  compass: "M12 3a9 9 0 100 18 9 9 0 000-18zM15.3 8.7l-1.8 4.8-4.8 1.8 1.8-4.8z",
   clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2",
   sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M7 14.5v5",
 };

@@ -33,6 +33,7 @@ import {
 import { renderBreakpoints } from "./views/breakpoints.js";
 import { renderFacility } from "./views/facility.js";
 import { renderHistory } from "./views/history.js";
+import { renderMap } from "./views/map.js";
 import { renderSettings } from "./views/settings.js";
 import { renderAccounts } from "./views/platform/accounts.js";
 import { renderNetwork } from "./views/platform/network.js";
@@ -62,6 +63,7 @@ const VIEWS: Record<string, View> = {
   antibiotics: renderAntibiotics,
   specimens: renderSpecimens,
   trends: renderTrends,
+  map: renderMap,
   national: renderNational,
   regional: renderRegional,
   submissions: renderSubmissions,

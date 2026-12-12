@@ -611,6 +611,100 @@ export interface PlatformReply<T> {
   data?: T;
 }
 
+/* --- The map ------------------------------------------------------------ */
+//
+// The platform's own shapes, named as it names them. Snake case here, unlike
+// the rest of this file, because the map endpoint is passed through unshaped:
+// the bands, the tones and the suppression are the platform's decisions, and
+// renaming the fields on the way in would invite a renderer to recompute one.
+
+export interface MapBands {
+  amber_at: number;
+  red_at: number;
+  minimum_isolates: number;
+}
+
+export interface MapAlert {
+  code: string;
+  label: string;
+  count: number;
+  organisms: string[];
+}
+
+/** A region or a district, as one shape on the map. */
+export interface MapArea {
+  id: string;
+  name: string;
+  /** Key into the bundled geometry. Null where nobody has linked this row to a
+   * boundary yet, in which case there are figures with nowhere to draw them. */
+  boundary_code: string | null;
+  region_boundary_code?: string | null;
+  isolate_count: number;
+  interpretable: number;
+  resistant_percent: number | null;
+  tone: string;
+  facilities: number;
+  reporting_facilities: number;
+  alerts: MapAlert[];
+  is_syncing: boolean;
+}
+
+export interface MapOrganismShare {
+  name: string;
+  interpretable: number;
+  resistant_percent: number;
+}
+
+export interface MapTrendPoint {
+  month: string;
+  interpretable: number;
+  /** Null where the month is too thin to report. Drawn as a gap, never a zero. */
+  resistant_percent: number | null;
+}
+
+export interface MapPatterns {
+  susceptible: number;
+  intermediate: number;
+  resistant: number;
+  organisms: MapOrganismShare[];
+  trend: MapTrendPoint[];
+}
+
+export interface MapFacility {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  district_id: string;
+  district_boundary_code: string | null;
+  region_boundary_code: string | null;
+  /** Null where nobody has recorded where this laboratory is. It is drawn at
+   * its district's centre and said to be approximate, not dropped. */
+  latitude: number | null;
+  longitude: number | null;
+  isolate_count: number;
+  interpretable: number;
+  resistant_percent: number | null;
+  tone: string;
+  alerts: MapAlert[];
+  is_syncing: boolean;
+  last_upload_at: string | null;
+  patterns: MapPatterns;
+}
+
+export interface MapPayload {
+  /** The widest level this account may view. The map opens here and refuses to
+   * zoom out past it. */
+  ceiling: string;
+  home_region_boundary_code: string | null;
+  home_district_boundary_code: string | null;
+  home_facility_id: string | null;
+  bands: MapBands;
+  regions: MapArea[];
+  districts: MapArea[];
+  facilities: MapFacility[];
+}
+
 export interface PlatformUser {
   id: string;
   email: string;
@@ -1051,6 +1145,11 @@ export interface Bridge {
     refusal: string;
     source: string;
   }>>;
+  platformMap(): Promise<PlatformReply<MapPayload>>;
+  /** The bundled boundaries, read from this installation by the main process.
+   * `unknown` because the renderer's geography module owns the shape of the
+   * file, and nothing else has any business reading it. */
+  geography(input: { level: "regions" | "districts" }): Promise<PlatformReply<unknown>>;
 
   onStatus(listener: (payload: Status) => void): () => void;
   onData(listener: (payload: { snapshot: WorkspaceSnapshot; trigger: string }) => void): () => void;

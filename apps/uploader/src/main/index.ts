@@ -3201,6 +3201,34 @@ ipcMain.handle("platform:breakpointAuthority", async (_event, input: { facilityI
   bridged(await platform.breakpointAuthority(input.facilityId), "Loaded."),
 );
 
+ipcMain.handle("platform:map", async () => bridged(await platform.map(), "Loaded."));
+
+/**
+ * The bundled boundaries.
+ *
+ * Read here rather than in the renderer because the renderer's content policy
+ * allows no connections of any kind, and a map drawn from a file already on
+ * this disk is no reason to open one — ADR-0007 chose bundled geometry partly
+ * so that nothing about which district an official is looking at ever leaves
+ * the machine. The files are staged beside the renderer at build time, so the
+ * same path serves the unpacked build and the installed application.
+ */
+ipcMain.handle("map:geography", async (_event, input: { level?: string } = {}) => {
+  const level = input.level;
+  if (level !== "regions" && level !== "districts") {
+    return { ok: false, message: "Unknown map level." };
+  }
+  try {
+    const path = join(__dirname, "..", "renderer", "geography", `${level}.json`);
+    return { ok: true, message: "Loaded.", data: JSON.parse(await readFile(path, "utf8")) };
+  } catch {
+    return {
+      ok: false,
+      message: "The map outlines are missing from this installation of the uploader.",
+    };
+  }
+});
+
 ipcMain.handle("app:openStateFolder", async () => {
   await shell.openPath(store.stateDirectory);
   return { ok: true, message: "Opened the AMRSS data folder." };

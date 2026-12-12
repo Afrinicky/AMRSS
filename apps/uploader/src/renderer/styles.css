@@ -2904,3 +2904,742 @@ td.insufficient {
   cursor: default;
   opacity: 0.7;
 }
+
+/* --- The surveillance map -------------------------------------------------
+ *
+ * The camera is three registered custom properties rather than a transform
+ * string, and that is load-bearing. A pin has to keep its size while the map
+ * grows under it, so it carries the inverse of the camera's scale — and two
+ * separately-interpolating transforms would drift apart mid-flight, swelling
+ * every pin by half again at the midpoint of a zoom before settling. Driving
+ * both from one interpolated number keeps `k * (1/k)` exactly 1 on every
+ * frame.
+ *
+ * Only the camera group and the handful of visible pins read these, so the
+ * per-frame style recalculation touches a few elements, not the 260 district
+ * paths inside them. */
+@property --cam-x {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --cam-y {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --cam-k {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@keyframes map-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.map-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.map-panel {
+  position: relative;
+  height: min(62vh, 620px);
+  min-height: 22rem;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-muted);
+}
+
+.map-attribution {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-faint);
+}
+
+.map-surface {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+.map-surface.is-dragging {
+  cursor: grabbing;
+}
+
+/* Longer than the 300ms the rest of the application keeps to, and for the same
+ * reason a drawer is: this is a move across the whole country, and at 200ms a
+ * fourfold zoom reads as a cut rather than as travel. */
+.map-camera {
+  transform: translate(calc(var(--cam-x) * 1px), calc(var(--cam-y) * 1px)) scale(var(--cam-k));
+  transition:
+    --cam-x 420ms cubic-bezier(0.77, 0, 0.175, 1),
+    --cam-y 420ms cubic-bezier(0.77, 0, 0.175, 1),
+    --cam-k 420ms cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+/* A drag has to track the pointer, not ease towards it. Anything that eases
+ * here feels like the map is attached to the hand by elastic. */
+.is-dragging .map-camera {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-camera {
+    transition: none;
+  }
+}
+
+/* The outline is the map. A fill the colour of the surface separates nothing
+ * from nothing: on a country where most districts are still grey, pale borders
+ * would make the whole of Ghana read as one shape. The stroke is ink at low
+ * mix — dark enough to read over green, amber, red and grey alike — and
+ * `non-scaling-stroke` keeps it one pixel at every zoom rather than letting a
+ * fourfold camera turn a hairline into a ribbon. */
+.map-area {
+  fill: var(--insufficient);
+  stroke: color-mix(in srgb, var(--brand-900) 32%, transparent);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  transition:
+    fill 180ms var(--ease),
+    opacity 180ms var(--ease);
+  animation: map-fade 360ms var(--ease) backwards;
+  animation-delay: calc(var(--order, 0) * 14ms);
+}
+
+.map-area[role="button"] {
+  cursor: pointer;
+}
+
+/* Regions behind the one being examined stay on screen and recede. Removing
+ * them would leave a district floating with no country around it, which is
+ * where a reader loses the thread. */
+.map-area.is-dimmed {
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+/* Districts are the finer grain, so they get the finer line — but still ink,
+ * not surface. Below about 0.6 a non-scaling stroke starts dropping out on a
+ * standard-density display. */
+.map-area.is-district {
+  stroke: color-mix(in srgb, var(--brand-900) 28%, transparent);
+  stroke-width: 0.8;
+}
+
+.map-area.tone-green {
+  fill: color-mix(in srgb, var(--sir-s) 55%, var(--surface));
+}
+
+.map-area.tone-amber {
+  fill: color-mix(in srgb, var(--sir-i) 55%, var(--surface));
+}
+
+.map-area.tone-red {
+  fill: color-mix(in srgb, var(--sir-r) 55%, var(--surface));
+}
+
+.map-area.tone-quiet,
+.map-area.tone-none {
+  fill: var(--insufficient);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-area[role="button"]:hover {
+    fill: color-mix(in srgb, var(--brand-600) 18%, var(--surface-tint));
+    stroke: var(--brand-900);
+    stroke-width: 2;
+  }
+}
+
+/* A stroke, not an outline. `outline` on an SVG path is drawn around its
+ * bounding box, so focusing a concave region — and most of them are — would
+ * produce a large rectangle lying across several of its neighbours. */
+.map-area:focus,
+.map-pin:focus {
+  outline: none;
+}
+
+.map-area:focus-visible,
+.map-pin:focus-visible {
+  stroke: var(--brand-900);
+  stroke-width: 3;
+}
+
+.map-borders {
+  pointer-events: none;
+}
+
+.map-border {
+  fill: none;
+  stroke: color-mix(in srgb, var(--brand-900) 55%, transparent);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  transition: opacity 180ms var(--ease);
+}
+
+/* The regions around the one being examined recede with their fills. Left at
+ * full strength they read as lines drawn over nothing. */
+.map-border.is-dimmed {
+  opacity: 0.3;
+}
+
+/* The pin carries the inverse camera scale, so it is the same size on screen
+ * at every zoom. Without it a laboratory becomes a dinner plate inside one
+ * district and a speck across the country. */
+.map-pin-anchor {
+  transform: translate(calc(var(--pin-x) * 1px), calc(var(--pin-y) * 1px))
+    scale(calc(1 / var(--cam-k)));
+}
+
+.map-pin {
+  stroke: var(--surface);
+  stroke-width: 2;
+  cursor: pointer;
+  transition:
+    r 160ms var(--ease),
+    fill 220ms var(--ease);
+  transform-origin: center;
+  animation: map-pin-in 320ms var(--ease) backwards;
+  animation-delay: calc(var(--order, 0) * 26ms);
+}
+
+/* A laboratory enrolled since the last refresh arrives from slightly small,
+ * not from nothing. */
+@keyframes map-pin-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+.map-pin.tone-green {
+  fill: var(--sir-s);
+}
+
+.map-pin.tone-amber {
+  fill: var(--sir-i);
+}
+
+.map-pin.tone-red {
+  fill: var(--sir-r);
+}
+
+.map-pin.tone-quiet,
+.map-pin.tone-none {
+  fill: var(--sir-nt);
+}
+
+/* A laboratory placed at its district's centre because nobody recorded where
+ * it is. Drawn hollow so it is visibly an approximation rather than quietly
+ * wrong by several kilometres. */
+.map-pin.is-approximate {
+  fill: var(--surface);
+  stroke-width: 3;
+}
+
+.map-pin.is-approximate.tone-green {
+  stroke: var(--sir-s);
+}
+
+.map-pin.is-approximate.tone-amber {
+  stroke: var(--sir-i);
+}
+
+.map-pin.is-approximate.tone-red {
+  stroke: var(--sir-r);
+}
+
+/* This computer's own laboratory, among its neighbours. The one pin whose
+ * position the person reading already knows, and the reason the map is worth
+ * opening on a bench rather than only in a ministry. */
+.map-pin.is-home {
+  stroke: var(--brand-900);
+  stroke-width: 3;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-pin:hover {
+    r: 9;
+  }
+}
+
+/* The pulse means one thing and only one: results are arriving from this
+ * laboratory right now. A separate ring rather than a property of the pin, so
+ * the pin's colour still reads its resistance while it beats. */
+.map-pin-pulse {
+  fill: none;
+  stroke: var(--brand-600);
+  stroke-width: 2;
+  transform-origin: center;
+  animation: map-pin-pulse 1800ms var(--ease) infinite;
+  pointer-events: none;
+}
+
+@keyframes map-pin-pulse {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+/* A place whose figures have just moved under the reader. A shorthand, so it
+ * replaces the arrival animation outright rather than queueing behind it. */
+.map-area.is-changed {
+  animation: map-flash 1400ms var(--ease) 1 both;
+}
+
+@keyframes map-flash {
+  0%,
+  100% {
+    filter: none;
+  }
+  22% {
+    filter: brightness(1.4) saturate(1.25);
+  }
+  55% {
+    filter: brightness(1.06);
+  }
+}
+
+.map-pin.is-changed {
+  animation: map-pin-flash 1400ms var(--ease) 1 both;
+}
+
+@keyframes map-pin-flash {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.6);
+  }
+}
+
+/* Reduced motion keeps every signal and drops the movement: a steady ring says
+ * what a beating one says, a shape still announces itself by brightness, and
+ * nothing on this screen is carried by motion alone. */
+@media (prefers-reduced-motion: reduce) {
+  .map-area,
+  .map-pin {
+    animation-name: map-fade;
+    animation-delay: 0s;
+  }
+
+  .map-pin-pulse {
+    animation: none;
+    opacity: 0.55;
+  }
+
+  .map-pin.is-changed {
+    animation-name: map-flash;
+  }
+}
+
+/* --- The chrome over the map --------------------------------------------- */
+
+.map-chrome {
+  position: absolute;
+  top: 10px;
+  display: flex;
+  gap: 6px;
+}
+
+.map-chrome.left {
+  left: 10px;
+  align-items: center;
+}
+
+.map-chrome.right {
+  right: 10px;
+  flex-direction: column;
+}
+
+.map-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+/* `hidden` has to beat the rule above it. The user-agent sheet's
+ * `[hidden] { display: none }` loses to any author `display`, so without this
+ * the chrome keeps offering a way out of the national view and a way into the
+ * place already being looked at. */
+.map-chip[hidden] {
+  display: none;
+}
+
+button.map-chip {
+  cursor: pointer;
+  transition: background 130ms var(--ease);
+}
+
+button.map-chip:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+/* The offer to open up the place the pointer was last over. It arrives rather
+ * than appears, because it appears beside a chip that was already there and a
+ * silent swap reads as the breadcrumb having changed. */
+.map-into {
+  cursor: zoom-in;
+  gap: 5px;
+  max-width: 13rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--brand-700);
+  border-color: color-mix(in srgb, var(--brand-600) 45%, var(--line));
+  animation: map-into-in 180ms var(--ease) backwards;
+}
+
+@keyframes map-into-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-into {
+    animation-name: map-fade;
+  }
+}
+
+/* Square rather than pill: these are a pair that reads as one control, and a
+ * pill each would read as two unrelated chips. */
+.map-zoom {
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.map-zoom:disabled {
+  cursor: default;
+  color: var(--ink-faint);
+  opacity: 0.45;
+}
+
+/* On its own pill, like the rest of the chrome. The country reaches the foot
+ * of the panel at most zooms, and a legend set straight on the map had its
+ * own key sitting on a red district. */
+.map-legend {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 4px 11px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow: var(--shadow-sm);
+}
+
+.map-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.map-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--insufficient);
+}
+
+.map-swatch.tone-green {
+  background: var(--sir-s);
+}
+
+.map-swatch.tone-amber {
+  background: var(--sir-i);
+}
+
+.map-swatch.tone-red {
+  background: var(--sir-r);
+}
+
+.map-swatch.tone-quiet,
+.map-swatch.tone-none {
+  background: var(--sir-nt);
+}
+
+/* The live mark. One dot and a clock: the figures are current, and this is
+ * when they were last asked for. */
+.map-live {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  gap: 6px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sir-s);
+  animation: map-live-beat 2400ms var(--ease) infinite;
+}
+
+@keyframes map-live-beat {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-live-dot {
+    animation: none;
+  }
+}
+
+/* --- What a hover says --------------------------------------------------- */
+
+.map-hover {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  width: 17rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 8px 10px;
+  box-shadow: var(--shadow);
+  animation: map-fade 120ms var(--ease) backwards;
+}
+
+.map-hover-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.map-hover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.map-hover-line {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-caption {
+  display: block;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+/* --- The three charts on a laboratory's card ------------------------------
+ *
+ * Each draws itself on arrival. Not decoration: the pointer is on the pin for
+ * a second or two, and a bar that grows from nothing is read in the growing —
+ * a reader sees which of four organisms is the long one before they have read
+ * a single name. All of it collapses to a plain fade under reduced motion. */
+.map-charts {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.map-split {
+  display: flex;
+  height: 7px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-muted);
+}
+
+.map-split-part {
+  flex: 0 0 auto;
+  width: calc(var(--part) * 100%);
+  transform-origin: left center;
+  animation: map-grow 420ms var(--ease) backwards;
+}
+
+.map-split-part.tone-sir-s {
+  background: var(--sir-s);
+}
+
+.map-split-part.tone-sir-i {
+  background: var(--sir-i);
+}
+
+.map-split-part.tone-sir-r {
+  background: var(--sir-r);
+}
+
+@keyframes map-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.map-split-key {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 10px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-organisms {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.map-organisms li {
+  display: grid;
+  grid-template-columns: 1fr 2.25rem;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-bar-row {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.map-organism {
+  overflow: hidden;
+  font-size: 10px;
+  font-style: italic;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+
+.map-organism-value {
+  font-size: 10px;
+  text-align: right;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-bar {
+  display: block;
+  height: 4px;
+  width: calc(var(--share) * 100%);
+  min-width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--sir-r) 55%, var(--sir-i)),
+    var(--sir-r)
+  );
+  transform-origin: left center;
+  animation: map-grow 420ms var(--ease) backwards;
+  animation-delay: calc(var(--step, 0) * 60ms);
+}
+
+.map-spark {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 4px;
+  overflow: visible;
+}
+
+.map-spark-base {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.map-spark-line {
+  fill: none;
+  stroke: var(--brand-600);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  /* Longer than any segment can be, so one value draws every segment fully. */
+  stroke-dasharray: 600;
+  animation: map-draw 620ms var(--ease) backwards;
+}
+
+@keyframes map-draw {
+  from {
+    stroke-dashoffset: 600;
+  }
+}
+
+.map-spark-dot {
+  fill: var(--brand-600);
+}
+
+.map-spark-head {
+  fill: var(--brand-600);
+  stroke: var(--surface);
+  stroke-width: 1.2;
+  animation: map-fade 260ms var(--ease) 420ms backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-split-part,
+  .map-bar,
+  .map-spark-line,
+  .map-spark-head {
+    animation: none;
+  }
+
+  .map-spark-line {
+    stroke-dasharray: none;
+  }
+}

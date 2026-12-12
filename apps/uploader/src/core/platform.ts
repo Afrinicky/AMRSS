@@ -617,6 +617,19 @@ export class PlatformClient {
     );
   }
 
+  /**
+   * The map, with every colour and threshold already applied.
+   *
+   * Its own endpoint rather than one of the surveillance paths above, and
+   * passed through unshaped for the same reason they are: the bands, the
+   * suppression and the scope the caller may read are the platform's
+   * decisions, and a renderer that recomputed any of them would be a second
+   * place for a district's colour to go wrong.
+   */
+  map<T>(): Promise<PlatformResult<T>> {
+    return this.get<T>("/map");
+  }
+
   /** What this account may do to breakpoints, for the facility in question. */
   breakpointAuthority(facilityId?: string | null): Promise<
     PlatformResult<{
