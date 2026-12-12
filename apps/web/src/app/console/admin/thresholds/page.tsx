@@ -145,8 +145,11 @@ function Row({
           ) : (
             <>
               {reading.source}
-              {reading.effective_from ? `, in force from ${formatDate(reading.effective_from)}` : ""}
-              {reading.approved_by ? `, published by ${reading.approved_by}` : ""}.
+              {/* "Published on", never "in force from". A threshold is not
+                  dated to a period of data: the one in force governs every
+                  figure on the platform, whenever the isolates were collected. */}
+              {reading.effective_from ? `, published ${formatDate(reading.effective_from)}` : ""}
+              {reading.approved_by ? ` by ${reading.approved_by}` : ""}.
             </>
           )}
           {setOn ? (
