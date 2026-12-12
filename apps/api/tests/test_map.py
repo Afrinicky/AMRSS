@@ -216,7 +216,7 @@ def isolate(facility_id: uuid.UUID, results: list[SirResult], organism_id: uuid.
         organism_kingdom=OrganismKingdom.BACTERIA,
         specimen_type_id=uuid.uuid4(),
         care_setting=CareSetting.INPATIENT,
-        age_band=AgeBand.FROM_15_TO_44,
+        age_band=AgeBand.FROM_25_TO_29,
         sex=Sex.FEMALE,
         patient_linkage_key=b"k",
         results={uuid.uuid4(): value for value in results},

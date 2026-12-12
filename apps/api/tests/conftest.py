@@ -106,7 +106,7 @@ def make_isolate(
         organism_kingdom=kingdom,
         specimen_type_id=specimen_type_id,
         care_setting=CareSetting.INPATIENT,
-        age_band=AgeBand.FROM_15_TO_44,
+        age_band=AgeBand.FROM_25_TO_29,
         sex=Sex.FEMALE,
         patient_linkage_key=patient.encode().ljust(32, b"\0"),
         results=results,

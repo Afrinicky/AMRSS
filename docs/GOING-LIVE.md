@@ -308,7 +308,7 @@ Then the things that are not the software's to do for you:
       bench, and pick up a change within ten minutes of it being published.
 - [ ] **Review the data headers.** **Administration → Data headers** lists
       what the platform collects and which headers a laboratory must map
-      before it may upload. Twenty-two ship, keyed as the uploader's reader
+      before it may upload. Twenty-three ship, keyed as the uploader's reader
       names them. Two things are worth doing before the first laboratory is
       enrolled: add the column names your national WHONET configuration uses,
       so detection proposes the right mapping at every bench rather than

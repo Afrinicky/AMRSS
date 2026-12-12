@@ -35,6 +35,7 @@ export default async function OrganismDetailPage({
     facility_id?: string;
     antibiotic_id?: string;
     care_setting?: string;
+    age_band?: string;
     date_from?: string;
     date_to?: string;
   }>;
@@ -51,6 +52,7 @@ export default async function OrganismDetailPage({
     antibiotic_id: query.antibiotic_id,
     ...scopeParams(place),
     care_setting: query.care_setting,
+    age_band: query.age_band,
     date_from: query.date_from,
     date_to: query.date_to,
   });
@@ -105,6 +107,7 @@ export default async function OrganismDetailPage({
           districtId={place.district_id}
           facilityId={place.facility_id}
           careSetting={query.care_setting}
+          ageBand={query.age_band}
           dateFrom={query.date_from}
           dateTo={query.date_to}
         >

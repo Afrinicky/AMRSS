@@ -1,7 +1,7 @@
 import type { Scope } from "@/lib/api";
 
 /**
- * Geography, care-setting and date-range filter, shared by every analytical view.
+ * Geography, population and date-range filter, shared by every analytical view.
  *
  * A plain GET form with no client JavaScript: the selection ends up in the URL,
  * which means a filtered view can be bookmarked, sent to a colleague, or cited
@@ -26,6 +26,7 @@ export function FilterBar({
   facilityId,
   showFacility = true,
   careSetting,
+  ageBand,
   dateFrom,
   dateTo,
   leading,
@@ -42,6 +43,7 @@ export function FilterBar({
    * pinning a single facility would leave nothing to compare. */
   showFacility?: boolean;
   careSetting?: string;
+  ageBand?: string;
   dateFrom?: string;
   dateTo?: string;
   /** Controls that choose *what* is being shown, rendered before the geography.
@@ -160,6 +162,21 @@ export function FilterBar({
         </select>
       </Field>
 
+      {/* Next to care setting, because both narrow the population rather than
+          the place. The bands are the national ones the platform stores; a
+          figure for one group is computed on that group alone, threshold and
+          suppression included. */}
+      <Field htmlFor="age_band" label="Age group" className="lg:w-48">
+        <select id="age_band" name="age_band" defaultValue={ageBand ?? ""} className={CONTROL}>
+          <option value="">All ages</option>
+          {AGE_GROUPS.map((group) => (
+            <option key={group.value} value={group.value}>
+              {group.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+
       <Field htmlFor="date_from" label="From" className="lg:w-40">
         <input
           id="date_from"
@@ -193,6 +210,38 @@ export function FilterBar({
 }
 
 const CONTROL = "mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink";
+
+/**
+ * The Ghana Health Service age grouping, as the API declares it.
+ *
+ * Written here rather than fetched, exactly as the care-setting options are:
+ * the bands are a fixed national grouping, not a dictionary a deployment
+ * edits, and a round trip to populate a select of constants would cost a
+ * render on every filtered page.
+ */
+const AGE_GROUPS: Array<{ value: string; label: string }> = [
+  { value: "<28d", label: "Under 28 days" },
+  { value: "1-11m", label: "1-11 months" },
+  { value: "<1y", label: "Under 1 year (years only)" },
+  { value: "1-4", label: "1-4 years" },
+  { value: "5-9", label: "5-9 years" },
+  { value: "10-14", label: "10-14 years" },
+  { value: "15-19", label: "15-19 years" },
+  { value: "20-24", label: "20-24 years" },
+  { value: "25-29", label: "25-29 years" },
+  { value: "30-34", label: "30-34 years" },
+  { value: "35-39", label: "35-39 years" },
+  { value: "40-44", label: "40-44 years" },
+  { value: "45-49", label: "45-49 years" },
+  { value: "50-54", label: "50-54 years" },
+  { value: "55-59", label: "55-59 years" },
+  { value: "60-64", label: "60-64 years" },
+  { value: "65-69", label: "65-69 years" },
+  { value: "70-74", label: "70-74 years" },
+  { value: "75-79", label: "75-79 years" },
+  { value: "80+", label: "80 years and over" },
+  { value: "unknown", label: "Age not recorded" },
+];
 
 function laboratories(count: number): string {
   return `${count} ${count === 1 ? "laboratory" : "laboratories"}`;

@@ -100,6 +100,7 @@ export function gridWorkbook(
     "Beta-lactamase",
     "ESBL",
     "Comment",
+    "Clinical details",
     ...custom.map((header) => header.label),
     ...agents.map((agent) => agent.column),
   ];
@@ -133,6 +134,7 @@ export function gridWorkbook(
       record.betaLactamase,
       record.esbl,
       record.comment,
+      record.clinicalDetails,
       ...custom.map((header) => record.raw[header.column] ?? null),
       ...agents.map((agent) => {
         const reading = byColumn.get(agent.column);

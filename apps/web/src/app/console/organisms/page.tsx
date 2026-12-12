@@ -31,6 +31,7 @@ export default async function OrganismsPage({
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
+    age_band?: string;
     organism_kingdom?: string;
     date_from?: string;
     date_to?: string;
@@ -47,6 +48,7 @@ export default async function OrganismsPage({
     api.organismExplorer({
       ...scopeParams(place),
       care_setting: params.care_setting,
+      age_band: params.age_band,
       organism_kingdom: params.organism_kingdom,
       date_from: params.date_from,
       date_to: params.date_to,
@@ -101,6 +103,7 @@ export default async function OrganismsPage({
           districtId={place.district_id}
           facilityId={place.facility_id}
           careSetting={params.care_setting}
+          ageBand={params.age_band}
           dateFrom={params.date_from}
           dateTo={params.date_to}
         />

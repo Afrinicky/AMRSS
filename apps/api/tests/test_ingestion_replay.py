@@ -93,7 +93,7 @@ def _payload(facility: Facility, *, count: int = 4) -> UploadPayload:
                 "source_record_hash": hashlib.sha256(f"r-{i}".encode()).hexdigest(),
                 "patient_linkage_key": hashlib.sha256(f"p-{i}".encode()).hexdigest(),
                 "specimen_date": TODAY.isoformat(),
-                "age_band": "15-44",
+                "age_band": "25-29",
                 "sex": "female",
                 "care_setting": "OPD",
                 "organism_code": "eco",

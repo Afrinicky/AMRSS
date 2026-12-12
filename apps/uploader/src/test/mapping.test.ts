@@ -240,6 +240,19 @@ test("a programme-defined header is kept apart from the reader's own fields", ()
   assert.equal("custom_specimenVolume" in (profile ?? {}), false);
 });
 
+test("clinical details are the reader's own field, so they cannot be transmitted", () => {
+  // Free text the bench wrote about why the specimen was taken. It is read, it
+  // is shown on the bench record, and it is kept on this machine: a header the
+  // reader owns has no route into `customColumns`, which is the only thing a
+  // programme can mark for transmission.
+  const profile = profileFromMapping(
+    { ...COMPLETE, clinicalDetails: "CLINICAL_DETAILS" },
+    { table: "isolates" },
+  );
+  assert.equal(profile?.clinicalDetails, "CLINICAL_DETAILS");
+  assert.equal(profile?.customColumns, undefined);
+});
+
 test("a stored profile reads back as the mapping that produced it", () => {
   const mapping = { ...COMPLETE, careSetting: "WARD_TYPE", custom_volume: "SPEC_VOL" };
   const profile = profileFromMapping(mapping, { table: "isolates" });

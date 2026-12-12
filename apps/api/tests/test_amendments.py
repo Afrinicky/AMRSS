@@ -150,7 +150,7 @@ def _payload(
                 "amends_previous": amends,
                 "patient_linkage_key": hashlib.sha256(b"p-1").hexdigest(),
                 "specimen_date": TODAY.isoformat(),
-                "age_band": "15-44",
+                "age_band": "25-29",
                 "sex": "female",
                 "care_setting": "OPD",
                 "organism_code": "eco",

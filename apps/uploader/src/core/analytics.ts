@@ -26,21 +26,12 @@ import {
   organismLabel,
   specimenLabel,
 } from "./dictionary";
+import { type AgeBand, ageBandLabel, ageBandOrder, bandAge } from "./age";
 import type { AppliedRecord } from "./corrections";
 import { BreakpointIndex, type InterpretedCategory, interpretReading } from "./interpret";
 
-export type AgeBand = "<5" | "5-14" | "15-44" | "45-64" | "65+" | "unknown";
+export { AGE_BANDS, AGE_BAND_LABELS, ageBandLabel, type AgeBand } from "./age";
 
-export const AGE_BANDS: AgeBand[] = ["<5", "5-14", "15-44", "45-64", "65+", "unknown"];
-
-export function ageBand(years: number | null): AgeBand {
-  if (years === null || !Number.isFinite(years) || years < 0 || years > 130) return "unknown";
-  if (years < 5) return "<5";
-  if (years < 15) return "5-14";
-  if (years < 45) return "15-44";
-  if (years < 65) return "45-64";
-  return "65+";
-}
 
 export interface AnalysisFilters {
   dateFrom?: string | null;
@@ -144,7 +135,10 @@ export function analyse(records: AppliedRecord[], index: BreakpointIndex): Analy
       careSetting: record.careSetting,
       sex: normaliseSexToken(record.sex),
       ageYears: record.ageYears,
-      ageBand: ageBand(record.ageYears),
+      // The same banding the batch uses, from the same inputs: a facility
+      // filtering the national dashboard to itself must land in the band it
+      // sees here.
+      ageBand: bandAge(record.ageYears, record.dateOfBirth, record.specimenDate),
       ward: record.ward,
       department: record.department,
       results: record.readings.map((reading) => {
@@ -417,9 +411,15 @@ export function demographicBreakdown(isolates: AnalysedIsolate[]): {
 } {
   return {
     sex: tally(isolates, (isolate) => isolate.sex, (key) => key),
-    ageBands: tally(isolates, (isolate) => isolate.ageBand, (key) => key),
+    // In band order rather than by count: an age distribution is read as a
+    // shape from youngest to oldest, and a ranked list hides the shape.
+    ageBands: inBandOrder(tally(isolates, (isolate) => isolate.ageBand, ageBandLabel)),
     careSetting: tally(isolates, (isolate) => isolate.careSetting, (key) => key),
   };
+}
+
+function inBandOrder(rows: CountRow[]): CountRow[] {
+  return [...rows].sort((a, b) => ageBandOrder(a.key) - ageBandOrder(b.key));
 }
 
 export interface AntibioticProfile {

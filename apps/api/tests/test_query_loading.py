@@ -109,7 +109,7 @@ class TestTheCacheKeyCoversEveryScope:
             "specimen_type_ids": [SPECIMEN_URINE],
             "care_setting": CareSetting.INPATIENT,
             "organism_kingdom": OrganismKingdom.BACTERIA,
-            "age_bands": ["15-44"],
+            "age_bands": ["25-29"],
             "date_from": date(2026, 1, 1),
             "date_to": date(2026, 12, 31),
         }

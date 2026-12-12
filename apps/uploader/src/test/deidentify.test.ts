@@ -95,7 +95,7 @@ test("the source record hash is derived from the linkage key, not the raw identi
 
 test("age is banded, and exact age is omitted unless explicitly approved", () => {
   const record = deidentify(source({ ageYears: 34 }), options);
-  assert.equal(record.age_band, "15-44");
+  assert.equal(record.age_band, "30-34");
   assert.equal("age_exact_years" in record, false);
 
   const withExact = deidentify(source({ ageYears: 34 }), { ...options, retainExactAge: true });
@@ -104,17 +104,46 @@ test("age is banded, and exact age is omitted unless explicitly approved", () =>
 
 test("age bands cover the boundaries", () => {
   const on = new Date(Date.UTC(2026, 0, 1));
-  assert.equal(bandAge(4, null, on), "<5");
-  assert.equal(bandAge(5, null, on), "5-14");
-  assert.equal(bandAge(14, null, on), "5-14");
-  assert.equal(bandAge(15, null, on), "15-44");
-  assert.equal(bandAge(44, null, on), "15-44");
-  assert.equal(bandAge(45, null, on), "45-64");
-  assert.equal(bandAge(64, null, on), "45-64");
-  assert.equal(bandAge(65, null, on), "65+");
+  assert.equal(bandAge(1, null, on), "1-4");
+  assert.equal(bandAge(4, null, on), "1-4");
+  assert.equal(bandAge(5, null, on), "5-9");
+  assert.equal(bandAge(14, null, on), "10-14");
+  assert.equal(bandAge(15, null, on), "15-19");
+  assert.equal(bandAge(44, null, on), "40-44");
+  assert.equal(bandAge(79, null, on), "75-79");
+  assert.equal(bandAge(80, null, on), "80+");
+  assert.equal(bandAge(104, null, on), "80+");
   assert.equal(bandAge(null, null, on), "unknown");
   assert.equal(bandAge(-1, null, on), "unknown");
   assert.equal(bandAge(200, null, on), "unknown");
+});
+
+test("an age of nought without a date of birth is under one, not a neonate", () => {
+  // WHONET's AGE column holds whole years, so a 0 could be two days or eleven
+  // months. The band says which precision the facility actually has.
+  const on = new Date(Date.UTC(2026, 0, 1));
+  assert.equal(bandAge(0, null, on), "<1y");
+  assert.equal(deidentify(source({ ageYears: 0, dateOfBirth: null }), options).age_band, "<1y");
+});
+
+test("a date of birth separates the neonate from the infant", () => {
+  const on = new Date(Date.UTC(2026, 6, 15));
+  assert.equal(bandAge(null, new Date(Date.UTC(2026, 6, 14)), on), "<28d");
+  assert.equal(bandAge(null, new Date(Date.UTC(2026, 5, 18)), on), "<28d");
+  assert.equal(bandAge(null, new Date(Date.UTC(2026, 5, 16)), on), "1-11m");
+  assert.equal(bandAge(null, new Date(Date.UTC(2025, 7, 1)), on), "1-11m");
+  assert.equal(bandAge(null, new Date(Date.UTC(2025, 6, 15)), on), "1-4");
+  // The date of birth is the finer fact, so it outranks a rounded age column.
+  assert.equal(bandAge(0, new Date(Date.UTC(2026, 6, 1)), on), "<28d");
+  assert.equal(bandAge(1, new Date(Date.UTC(2026, 6, 1)), on), "<28d");
+});
+
+test("an unusable date of birth falls back to the recorded age", () => {
+  const on = new Date(Date.UTC(2026, 0, 1));
+  // Born after the specimen was taken: a data-entry error, not a newborn.
+  assert.equal(bandAge(37, new Date(Date.UTC(2027, 0, 1)), on), "35-39");
+  assert.equal(bandAge(37, new Date(Number.NaN), on), "35-39");
+  assert.equal(bandAge(null, new Date(Date.UTC(2027, 0, 1)), on), "unknown");
 });
 
 test("age is derived from date of birth when no age column exists", () => {
@@ -122,7 +151,7 @@ test("age is derived from date of birth when no age column exists", () => {
     source({ ageYears: null, dateOfBirth: new Date(Date.UTC(1960, 0, 1)) }),
     options,
   );
-  assert.equal(record.age_band, "65+");
+  assert.equal(record.age_band, "65-69");
 });
 
 test("the date of birth itself never appears in the output", () => {
@@ -231,7 +260,7 @@ test("the identifier guard catches a forbidden field anywhere in the payload", (
     () => assertNoDirectIdentifiers({ a: { b: [{ dateOfBirth: "1990-01-01" }] } }),
     /may identify a patient/,
   );
-  assert.doesNotThrow(() => assertNoDirectIdentifiers({ isolates: [{ age_band: "15-44" }] }));
+  assert.doesNotThrow(() => assertNoDirectIdentifiers({ isolates: [{ age_band: "25-29" }] }));
 });
 
 test("a built batch passes the identifier guard and compresses to a checksummed body", () => {

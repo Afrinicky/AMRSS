@@ -22,6 +22,7 @@ export default async function ConsoleEmpiricSite({
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
+    age_band?: string;
     date_from?: string;
     date_to?: string;
   }>;
@@ -46,6 +47,7 @@ export default async function ConsoleEmpiricSite({
     site: match.site,
     ...scopeParams(place),
     care_setting: filters.care_setting,
+    age_band: filters.age_band,
     date_from: filters.date_from,
     date_to: filters.date_to,
   });
@@ -57,6 +59,7 @@ export default async function ConsoleEmpiricSite({
     Object.entries({
       ...place,
       care_setting: filters.care_setting,
+      age_band: filters.age_band,
       date_from: filters.date_from,
       date_to: filters.date_to,
     }).filter(([, value]) => value) as [string, string][],
@@ -83,6 +86,7 @@ export default async function ConsoleEmpiricSite({
           districtId={place.district_id}
           facilityId={place.facility_id}
           careSetting={filters.care_setting}
+          ageBand={filters.age_band}
           dateFrom={filters.date_from}
           dateTo={filters.date_to}
         />

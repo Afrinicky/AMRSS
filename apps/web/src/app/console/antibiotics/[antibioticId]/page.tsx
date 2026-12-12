@@ -31,6 +31,7 @@ export default async function AntibioticDetailPage({
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
+    age_band?: string;
     date_from?: string;
     date_to?: string;
   }>;
@@ -45,6 +46,7 @@ export default async function AntibioticDetailPage({
   const detailPromise = api.antibioticDetail(antibioticId, {
     ...scopeParams(place),
     care_setting: query.care_setting,
+    age_band: query.age_band,
     date_from: query.date_from,
     date_to: query.date_to,
   });
@@ -102,6 +104,7 @@ export default async function AntibioticDetailPage({
           districtId={place.district_id}
           facilityId={place.facility_id}
           careSetting={query.care_setting}
+          ageBand={query.age_band}
           dateFrom={query.date_from}
           dateTo={query.date_to}
         />

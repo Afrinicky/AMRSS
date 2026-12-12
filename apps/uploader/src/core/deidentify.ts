@@ -18,7 +18,9 @@
 
 import { createHash, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 
-export type AgeBand = "<5" | "5-14" | "15-44" | "45-64" | "65+" | "unknown";
+import { type AgeBand, bandAge } from "./age";
+
+export { bandAge, type AgeBand } from "./age";
 export type Sex = "male" | "female" | "unknown";
 export type CareSetting = "IPD" | "OPD" | "unknown";
 export type SirResult = "S" | "I" | "R" | "SDD" | "NS" | "NI" | "PI";
@@ -330,25 +332,6 @@ export function computeContentHash(record: DeidentifiedIsolate): string {
       ].join("|"),
     )
     .digest("hex");
-}
-
-export function bandAge(ageYears: number | null, dateOfBirth: Date | null, on: Date): AgeBand {
-  const age = ageYears ?? (dateOfBirth ? yearsBetween(dateOfBirth, on) : null);
-  if (age === null || Number.isNaN(age) || age < 0 || age > 130) return "unknown";
-  if (age < 5) return "<5";
-  if (age < 15) return "5-14";
-  if (age < 45) return "15-44";
-  if (age < 65) return "45-64";
-  return "65+";
-}
-
-function yearsBetween(from: Date, to: Date): number {
-  let years = to.getUTCFullYear() - from.getUTCFullYear();
-  const monthDelta = to.getUTCMonth() - from.getUTCMonth();
-  if (monthDelta < 0 || (monthDelta === 0 && to.getUTCDate() < from.getUTCDate())) {
-    years -= 1;
-  }
-  return years;
 }
 
 export function normaliseSex(value: string | null): Sex {

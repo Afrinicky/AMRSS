@@ -25,7 +25,7 @@ def isolate(
         "source_record_hash": hashlib.sha256(f"record-{index}".encode()).hexdigest(),
         "patient_linkage_key": hashlib.sha256(f"patient-{index}".encode()).hexdigest(),
         "specimen_date": (TODAY - timedelta(days=day_offset)).isoformat(),
-        "age_band": "15-44",
+        "age_band": "25-29",
         "sex": "female",
         "care_setting": "OPD",
         "organism_code": organism,
