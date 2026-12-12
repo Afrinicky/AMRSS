@@ -69,6 +69,26 @@ export interface RealtimeSettings {
   pollSeconds: number;
 }
 
+/**
+ * Whether the uploader keeps running when its window is closed.
+ *
+ * On by default, and the default matters. The point of this application is
+ * that a result entered in WHONET reaches the programme without anybody
+ * remembering to open anything; an uploader that only runs while its window is
+ * open is an uploader that runs on the days somebody thought of it. Closing
+ * the window therefore hides it, and quitting is a separate, deliberate act
+ * from the tray.
+ *
+ * A laboratory that does not want it can turn both off, and then the window is
+ * the application again.
+ */
+export interface BackgroundSettings {
+  /** Keep running in the notification area when the window is closed. */
+  runInTray: boolean;
+  /** Start with the computer, hidden, so the first entry of the day is seen. */
+  startAtLogin: boolean;
+}
+
 /** Which layer of `deployment.ts`'s ladder supplied the address in force. */
 export type ConnectionSource =
   | "unset"
@@ -133,6 +153,7 @@ export interface UploaderState {
   testingMethod: TestingMethodPreference;
   schedule: SyncSchedule;
   realtime: RealtimeSettings;
+  background: BackgroundSettings;
   connectivity: ConnectivitySettings;
   analysis: AnalysisOptions;
   /** Days a laboratory may keep working offline before it must reach the
@@ -220,6 +241,7 @@ const EMPTY_STATE: UploaderState = {
   testingMethod: "both",
   schedule: DEFAULT_SCHEDULE,
   realtime: { enabled: true, pollSeconds: 30 },
+  background: { runInTray: true, startAtLogin: true },
   connectivity: { pollSeconds: 30, audibleAlert: true, alertIntervalSeconds: 60 },
   analysis: DEFAULT_ANALYSIS_OPTIONS,
   offlineGraceDays: 30,
@@ -294,6 +316,7 @@ export class LocalStore {
       // earlier version keeps the new defaults instead of arriving undefined.
       schedule: { ...DEFAULT_SCHEDULE, ...(stored.schedule ?? {}) },
       realtime: { ...EMPTY_STATE.realtime, ...(stored.realtime ?? {}) },
+      background: { ...EMPTY_STATE.background, ...(stored.background ?? {}) },
       connectivity: { ...EMPTY_STATE.connectivity, ...(stored.connectivity ?? {}) },
       analysis: { ...DEFAULT_ANALYSIS_OPTIONS, ...(stored.analysis ?? {}) },
     });

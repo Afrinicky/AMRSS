@@ -14,7 +14,19 @@
  * trades on.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  Notification,
+  protocol,
+  shell,
+  Tray,
+} from "electron";
 import { readFileSync, statSync, watch, type FSWatcher, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join, normalize } from "node:path";
@@ -74,6 +86,7 @@ import {
 import {
   batchIdentifiers,
   buildBatch,
+  countWaiting,
   describeTransportFailure,
   transmit,
   UPLOADER_VERSION,
@@ -178,6 +191,14 @@ const FUNGAL_CODES = new Set(
 );
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+/** Set once the user has actually asked to quit, so the close handler knows the
+ * difference between "put it away" and "stop". */
+let quitting = false;
+/** Said once per run, the first time the window is closed to the tray. A
+ * laboratory that closes the window and finds the application gone from the
+ * taskbar needs to be told where it went — once, not every time. */
+let explainedTheTray = false;
 let connectivity = {
   online: false,
   checkedAt: null as string | null,
@@ -223,8 +244,29 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.once("ready-to-show", () => mainWindow?.show());
+  // Started by the login item, the window stays hidden: the point of starting
+  // with the computer is to be watching, not to put a window in front of
+  // somebody who was opening something else.
+  const hidden = startedHidden();
+  mainWindow.once("ready-to-show", () => {
+    if (!hidden) mainWindow?.show();
+  });
   void mainWindow.loadURL("amrss://app/index.html");
+
+  mainWindow.on("close", (event) => {
+    if (quitting || !store.read().background.runInTray) return;
+    event.preventDefault();
+    mainWindow?.hide();
+    if (!explainedTheTray) {
+      explainedTheTray = true;
+      notify(
+        "AMRSS is still running",
+        "It is in the notification area, watching for new WHONET results. " +
+          "Quit it from there when you want it stopped.",
+      );
+    }
+    refreshTray();
+  });
 
   // Nothing in this application should open a second window or navigate away
   // from its own interface. A link a laboratory clicks goes to the browser.
@@ -232,6 +274,200 @@ function createWindow(): void {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
+}
+
+
+/**
+ * A desktop notification, where the desktop has them.
+ *
+ * Used for statements that need no answer. Anything the laboratory has to
+ * decide goes to the prompt window instead, which can carry buttons on every
+ * platform — a native toast cannot, outside macOS.
+ */
+function notify(title: string, body: string): void {
+  try {
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({ title, body, silent: false });
+    notification.on("click", () => showWindow());
+    notification.show();
+  } catch {
+    // A desktop with no notification daemon. Nothing here is load-bearing.
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * The notification area.
+ *
+ * What a laboratory expects of something that runs all day: an icon it can
+ * click to bring the window back, a right-click menu with the two or three
+ * things it would open the window to do anyway, and a quit that means quit.
+ * ------------------------------------------------------------------ */
+
+/** Whether this run was started by the login item rather than by a person. */
+function startedHidden(): boolean {
+  // A hidden window with no tray icon is an application nobody can reach, so
+  // the two settings are read together however they were last left.
+  if (!store.read().background.runInTray) return false;
+  if (process.argv.includes("--hidden")) return true;
+  try {
+    return app.getLoginItemSettings().wasOpenedAsHidden === true;
+  } catch {
+    return false;
+  }
+}
+
+function trayIcon(): Electron.NativeImage {
+  // Packaged, the icon sits beside the compiled main process; in development
+  // it is still in build/. Either way a missing file must not stop the
+  // application starting, so an empty image is an acceptable answer.
+  const candidates = [
+    join(__dirname, "..", "..", "build", "tray.png"),
+    join(process.resourcesPath ?? "", "build", "tray.png"),
+  ];
+  for (const candidate of candidates) {
+    const image = nativeImage.createFromPath(candidate);
+    if (!image.isEmpty()) return image.resize({ width: 16, height: 16 });
+  }
+  return nativeImage.createEmpty();
+}
+
+function showWindow(route?: string): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    // The window is not loaded yet; the route is delivered once it is.
+    if (route) {
+      mainWindow?.webContents.once("did-finish-load", () => send("amrss:navigate", { route }));
+    }
+    mainWindow?.once("ready-to-show", () => mainWindow?.show());
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  if (route) send("amrss:navigate", { route });
+}
+
+/**
+ * How many isolates are waiting, for the menu and the tooltip.
+ *
+ * Costs no key derivation — see `countWaiting`. Returns null where the
+ * question cannot be answered yet (no file read, no facility configured),
+ * which the menu shows as nothing rather than as zero: "0 waiting" and "I have
+ * not looked" are different statements.
+ */
+function waitingCount(): number | null {
+  const state = store.read();
+  const dataset = workspace.appliedDataset;
+  const report = workspace.validation;
+  if (!state.profile || !dataset || !report || !state.saltFingerprint) return null;
+  try {
+    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
+    const salt = store.loadOrCreateSalt();
+    const keyring = store.openKeyring(salt);
+    const identifiers = batchIdentifiers(sources, historyFloor(state));
+    return countWaiting(sources, {
+      known: keyring.known(identifiers),
+      sent: store.readSentRecords(),
+      earliestSpecimenDate: historyFloor(state),
+    });
+  } catch {
+    return null;
+  }
+}
+
+function buildTray(): void {
+  if (tray) return;
+  tray = new Tray(trayIcon());
+  tray.setToolTip("AMRSS Uploader");
+  // Windows raises "click"; on macOS and most Linux shells the menu is the
+  // primary gesture and a click may not arrive at all, which is why the menu
+  // repeats everything a click would do.
+  tray.on("click", () => showWindow());
+  tray.on("double-click", () => showWindow());
+  refreshTray();
+}
+
+function refreshTray(): void {
+  if (!tray) return;
+  const state = store.read();
+  const waiting = waitingCount();
+  const outstanding =
+    waiting === null
+      ? "Outstanding uploads"
+      : waiting === 0
+        ? "Nothing waiting to be uploaded"
+        : `Manage ${waiting.toLocaleString()} outstanding ${waiting === 1 ? "result" : "results"}`;
+
+  tray.setToolTip(
+    waiting === null || waiting === 0
+      ? "AMRSS Uploader"
+      : `AMRSS Uploader — ${waiting.toLocaleString()} waiting`,
+  );
+
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open the uploader", click: () => showWindow() },
+      {
+        label: outstanding,
+        enabled: waiting !== 0,
+        click: () => showWindow("upload"),
+      },
+      {
+        label: "Open the AMRSS platform",
+        enabled: Boolean(state.webUrl),
+        click: () => {
+          if (state.webUrl) void shell.openExternal(state.webUrl);
+        },
+      },
+      { type: "separator" },
+      {
+        label: "Quit AMRSS Uploader",
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
+function destroyTray(): void {
+  tray?.destroy();
+  tray = null;
+}
+
+/**
+ * Start with the computer, or stop doing so.
+ *
+ * Electron writes the login item itself on Windows and macOS. Linux has no
+ * single answer — every desktop keeps its autostart entries somewhere
+ * different — so the setting is recorded and honoured where the platform
+ * supports it, and the screen says so rather than claiming something untrue.
+ */
+function applyLoginItem(): void {
+  if (process.platform === "linux") return;
+  const wanted = store.read().background.startAtLogin;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: wanted,
+      openAsHidden: true,
+      args: ["--hidden"],
+    });
+  } catch {
+    // A locked-down workstation may refuse. The uploader still runs; it just
+    // will not start on its own, and the settings screen reads back what the
+    // system actually did.
+  }
+}
+
+/** What the system says, not what was asked for. */
+function loginItemState(): { supported: boolean; openAtLogin: boolean } {
+  if (process.platform === "linux") return { supported: false, openAtLogin: false };
+  try {
+    return { supported: true, openAtLogin: app.getLoginItemSettings().openAtLogin };
+  } catch {
+    return { supported: false, openAtLogin: false };
+  }
 }
 
 /** Serve the compiled renderer, and nothing outside it. */
@@ -251,7 +487,28 @@ function registerRendererProtocol(): void {
   });
 }
 
+/**
+ * One uploader per computer.
+ *
+ * Without this, a laboratory whose window is hidden in the tray and who
+ * double-clicks the desktop shortcut gets a second process: two file watchers,
+ * two schedulers, two copies of a batch prepared from the same rows. The
+ * second instance hands its arguments to the first and exits; the first shows
+ * its window, which is what the person clicking actually wanted.
+ */
+const singleInstance = app.requestSingleInstanceLock();
+if (!singleInstance) {
+  app.quit();
+} else {
+  app.on("second-instance", () => showWindow());
+}
+
 app.whenReady().then(() => {
+  // Windows attributes a toast to the application through this identifier, and
+  // shows nothing at all when it does not match the installed shortcut's.
+  // Harmless elsewhere.
+  app.setAppUserModelId("org.amrss.uploader");
+
   // Lift the sent-record list out of the settings file, which every screen
   // reads. Does nothing on an installation that has already been upgraded.
   store.migrateSentRecords();
@@ -263,6 +520,8 @@ app.whenReady().then(() => {
 
   registerRendererProtocol();
   buildMenu();
+  buildTray();
+  applyLoginItem();
   createWindow();
   workspace.reload();
   startConnectivityMonitor();
@@ -309,7 +568,15 @@ async function refreshConnection(): Promise<string> {
 }
 
 app.on("window-all-closed", () => {
+  // Running in the tray is the point: the window closing is not the
+  // application ending, or an entry made at four o'clock waits until somebody
+  // opens the uploader again.
+  if (store.read().background.runInTray) return;
   if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  quitting = true;
 });
 
 function buildMenu(): void {
@@ -470,6 +737,7 @@ function reloadAndNotify(trigger: string): void {
 
   send("amrss:data", { snapshot, trigger });
   send("amrss:status", statusPayload(store.read()));
+  refreshTray();
 }
 
 function startScheduler(): void {
@@ -631,6 +899,7 @@ function statusPayload(state: UploaderState) {
       nextRunAt: nextRunAt(state.schedule, state.lastAutomaticRunAt, new Date())?.toISOString() ?? null,
     },
     realtime: state.realtime,
+    background: { ...state.background, ...loginItemState() },
     connectivitySettings: state.connectivity,
     analysis: state.analysis,
     approval: state.approval,
@@ -667,6 +936,7 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     apiUrl: patch.apiUrl !== undefined ? normaliseApiUrl(patch.apiUrl) : previous.apiUrl,
     schedule: { ...previous.schedule, ...(patch.schedule ?? {}) },
     realtime: { ...previous.realtime, ...(patch.realtime ?? {}) },
+    background: { ...previous.background, ...(patch.background ?? {}) },
     connectivity: { ...previous.connectivity, ...(patch.connectivity ?? {}) },
     analysis: { ...previous.analysis, ...(patch.analysis ?? {}) },
   };
@@ -686,6 +956,18 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     reloadAndNotify("settings");
   }
   if (patch.connectivity !== undefined || patch.apiUrl !== undefined) startConnectivityMonitor();
+
+  if (patch.background !== undefined) {
+    // Turning the tray off while the window is hidden would leave the
+    // application running with nothing to click, so the window comes back
+    // first and the icon goes afterwards.
+    applyLoginItem();
+    if (next.background.runInTray) buildTray();
+    else {
+      showWindow();
+      destroyTray();
+    }
+  }
 
   return statusPayload(next);
 });
@@ -2302,6 +2584,7 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   pending = null;
 
   send("amrss:status", statusPayload(store.read()));
+  refreshTray();
   return result;
 }
 

@@ -11,13 +11,14 @@ import {
   computeSourceRecordHash,
   deidentify,
   normaliseCareSetting,
+  normaliseIdentifier,
   normaliseResult,
   normaliseSex,
   saltFingerprint,
   saltMatchesFingerprint,
   type SourceIsolate,
 } from "../core/deidentify";
-import { batchIdentifiers, buildBatch } from "../core/payload";
+import { batchIdentifiers, buildBatch, countWaiting } from "../core/payload";
 
 const SALT = Buffer.from("0".repeat(64), "hex");
 const OTHER_SALT = Buffer.from("1".repeat(64), "hex");
@@ -460,4 +461,81 @@ test("the batch carries the marked headers through to the transmitted body", () 
   };
   assert.deepEqual(sent.isolates[0]!.custom_fields, { custom_volumeMl: "4" });
   assert.ok(!gunzipSync(batch.body).toString("utf8").includes("seen"));
+});
+
+/* ------------------------------------------------------------------ *
+ * Counting what is waiting
+ *
+ * The tray and the popup both ask this on every file change, so it must be
+ * exact without paying for a key derivation. The shortcut is that a patient
+ * with no derived key can have sent nothing.
+ * ------------------------------------------------------------------ */
+
+test("with nothing sent and no keys derived, everything is waiting", () => {
+  const sources = [source(), source({ patientIdentifier: "HOSP-2" })];
+  assert.equal(countWaiting(sources, { known: new Map(), sent: new Set() }), 2);
+});
+
+test("a record already sent is not counted", () => {
+  const sources = [source()];
+  const batch = buildBatch("TEST-001", sources, options);
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+
+  assert.equal(
+    countWaiting(sources, { known, sent: new Set(batch.records.map((entry) => entry.hash)) }),
+    0,
+  );
+});
+
+test("a new record for a patient already known is counted", () => {
+  const sent = source();
+  const fresh = source({ specimenNumber: "LAB-9002" });
+  const batch = buildBatch("TEST-001", [sent], options);
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+
+  assert.equal(
+    countWaiting([sent, fresh], {
+      known,
+      sent: new Set(batch.records.map((entry) => entry.hash)),
+    }),
+    1,
+  );
+});
+
+test("the history floor is applied, as it is when the batch is built", () => {
+  const old = source({ specimenDate: new Date(Date.UTC(2024, 0, 5)) });
+  const recent = source({ specimenNumber: "LAB-9003" });
+
+  assert.equal(
+    countWaiting([old, recent], {
+      known: new Map(),
+      sent: new Set(),
+      earliestSpecimenDate: new Date(Date.UTC(2026, 0, 1)),
+    }),
+    1,
+  );
+});
+
+test("the count agrees with what the batch actually carries", () => {
+  // The property that matters: the cheap count and the expensive build must
+  // not disagree, or the tray says two are waiting and the upload sends three.
+  const sources = [
+    source(),
+    source({ patientIdentifier: "HOSP-2" }),
+    source({ patientIdentifier: "HOSP-3" }),
+  ];
+  const first = buildBatch("TEST-001", [sources[0]!], options);
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+  const sent = new Set(first.records.map((entry) => entry.hash));
+
+  const counted = countWaiting(sources, { known, sent });
+  const built = buildBatch("TEST-001", sources, { ...options, alreadySent: sent });
+
+  assert.equal(counted, built.summary.isolateCount);
 });

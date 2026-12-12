@@ -11,6 +11,7 @@ import { gzipSync } from "node:zlib";
 
 import {
   assertNoDirectIdentifiers,
+  computeSourceRecordHash,
   type DeidentifiedIsolate,
   deidentify,
   type DeidentificationOptions,
@@ -95,6 +96,62 @@ export function batchIdentifiers(
     if (normalised !== "") identifiers.add(normalised);
   }
   return identifiers;
+}
+
+/**
+ * How many isolates are waiting to be transmitted, without paying to find out.
+ *
+ * The popup and the tray both need this number on every file change, and
+ * `buildBatch` cannot supply it: the hash that marks a record as already sent
+ * is derived from the patient's linkage key, and deriving one costs tens of
+ * milliseconds of memory-hard work. Doing that for a whole laboratory every
+ * time WHONET writes a row would make the uploader the slowest thing on the
+ * workstation.
+ *
+ * The shortcut is sound rather than clever. A patient whose identifier is not
+ * in the keyring has never had a key derived, so no record of theirs can ever
+ * have been transmitted — they are waiting, and nothing need be computed. A
+ * patient who is in the keyring has their key already, so the hash is free.
+ * The answer is therefore exact, not an estimate, and costs no derivations at
+ * all.
+ *
+ * It counts; it does not decide. What is actually sent is still whatever
+ * `buildBatch` assembles under the same rules, which are applied here in the
+ * same order: the history floor first, then the sent ledger.
+ */
+export function countWaiting(
+  sources: SourceIsolate[],
+  options: {
+    /** Linkage keys already derived, by normalised identifier. */
+    known: ReadonlyMap<string, string>;
+    /** Hashes of records this facility has already transmitted. */
+    sent: ReadonlySet<string>;
+    earliestSpecimenDate?: Date;
+  },
+): number {
+  const floor = options.earliestSpecimenDate ? toIsoDate(options.earliestSpecimenDate) : null;
+  let waiting = 0;
+
+  for (const source of sources) {
+    if (floor && toIsoDate(source.specimenDate) < floor) continue;
+
+    const key = options.known.get(normaliseIdentifier(source.patientIdentifier));
+    if (key === undefined) {
+      // No key was ever derived for this patient, so no record of theirs was
+      // ever sent.
+      waiting += 1;
+      continue;
+    }
+    const hash = computeSourceRecordHash(
+      key,
+      source.specimenNumber,
+      source.specimenDate,
+      source.organismCode.trim().toLowerCase(),
+    );
+    if (!options.sent.has(hash)) waiting += 1;
+  }
+
+  return waiting;
 }
 
 export function buildBatch(

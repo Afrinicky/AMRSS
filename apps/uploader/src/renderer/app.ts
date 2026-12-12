@@ -386,6 +386,11 @@ api.onSchedule((event) => {
   void refresh();
 });
 
+// The tray asking for a screen — "manage outstanding uploads" and the like.
+api.onNavigate(({ route }) => {
+  if (status) navigate(route);
+});
+
 // Help → Connection settings, from anywhere in the application.
 api.onOpenConnectionSettings(() => {
   void openConnectionSettings(() => void refresh());

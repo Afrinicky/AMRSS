@@ -194,6 +194,16 @@ export interface Status {
   };
   schedule: ScheduleStatus;
   realtime: { enabled: boolean; pollSeconds: number };
+  /** Running in the notification area, and starting with the computer.
+   * `supported` is false where the platform has no login item Electron can
+   * write — Linux — and `openAtLogin` is what the system reports, not what was
+   * asked for. */
+  background: {
+    runInTray: boolean;
+    startAtLogin: boolean;
+    supported: boolean;
+    openAtLogin: boolean;
+  };
   connectivitySettings: {
     pollSeconds: number;
     audibleAlert: boolean;
@@ -228,6 +238,7 @@ export interface Settings {
   testingMethod: "disk" | "mic" | "both";
   schedule: Schedule;
   realtime: { enabled: boolean; pollSeconds: number };
+  background: { runInTray: boolean; startAtLogin: boolean };
   connectivity: { pollSeconds: number; audibleAlert: boolean; alertIntervalSeconds: number };
   analysis: { firstIsolateOnly: boolean; minimumIsolates: number };
   offlineGraceDays: number;
@@ -1047,6 +1058,8 @@ export interface Bridge {
    * keys are already known and the count goes straight to nothing. */
   onPrepareProgress(listener: (payload: { done: number; total: number } | null) => void): () => void;
   onOpenConnectionSettings(listener: () => void): () => void;
+  /** The tray asking for a screen. */
+  onNavigate(listener: (payload: { route: string }) => void): () => void;
 }
 
 declare global {

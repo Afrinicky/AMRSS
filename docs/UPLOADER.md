@@ -548,6 +548,33 @@ off; it is on by default.
 
 ---
 
+## Running in the background
+
+The uploader's purpose is that a result entered at the bench reaches the
+programme without anybody remembering to open anything, which it cannot do
+while it is closed. So by default it keeps running when its window is closed,
+and starts with the computer, hidden.
+
+- **Closing the window hides it.** The icon stays in the notification area,
+  where a laboratory can open the uploader, jump to whatever is waiting to be
+  uploaded, open the AMRSS website, or quit. The first time a window is closed
+  this way the uploader says where it went, once per run.
+- **Quitting is deliberate.** Only the tray menu's *Quit AMRSS Uploader* stops
+  it. A close does not, which is the point.
+- **One per computer.** A second launch hands over to the one already running
+  and exits, so there are never two watchers, two schedules, or two copies of
+  the same batch.
+- **Starting with the computer** is written as a login item on Windows and
+  macOS. Linux desktops each keep their start-up entries somewhere different,
+  so there the setting is recorded and the screen says it must be added to the
+  desktop's own start-up applications.
+
+Both settings are under Settings → Alerts & analysis → *Running in the
+background*. Turning the tray off makes the window the application again: the
+window comes back, the icon goes, and closing the window quits.
+
+---
+
 ## Development
 
 ```bash
