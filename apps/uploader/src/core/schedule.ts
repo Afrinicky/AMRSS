@@ -232,6 +232,7 @@ export interface UploadGate {
     | "not_signed_in"
     | "offline"
     | "setup_incomplete"
+    | "mapping_incomplete"
     | "blocking_findings"
     | "not_approved"
     | "nothing_to_send";
@@ -243,6 +244,11 @@ export function evaluateUploadGate(input: {
   signedIn: boolean;
   online: boolean;
   setupComplete: boolean;
+  /** Every header the programme marks compulsory carries one of this
+   * facility's columns. A programme that makes a header compulsory after a
+   * laboratory is already running stops its uploads until it answers, which
+   * is the point of marking one. */
+  mappingComplete?: boolean;
   blockingFindings: number;
   recordsReady: number;
   requireValidation: boolean;
@@ -254,6 +260,14 @@ export function evaluateUploadGate(input: {
       allowed: false,
       code: "setup_incomplete",
       reason: "Finish setup — facility code, server address and WHONET file — before uploading.",
+    };
+  }
+  if (input.mappingComplete === false) {
+    return {
+      allowed: false,
+      code: "mapping_incomplete",
+      reason:
+        "A data header the programme requires is not mapped to a column in your file. Open Settings and complete the mapping.",
     };
   }
   if (!input.signedIn) {

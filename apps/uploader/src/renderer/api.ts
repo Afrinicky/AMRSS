@@ -185,6 +185,13 @@ export interface Status {
   webUrl: string;
   connection: ConnectionStatus;
   setupComplete: boolean;
+  /** Whether this facility's columns still answer every compulsory header. */
+  mapping: {
+    complete: boolean;
+    problems: MappingProblem[];
+    source: "platform" | "shipped";
+    readAt: string | null;
+  };
   schedule: ScheduleStatus;
   realtime: { enabled: boolean; pollSeconds: number };
   connectivitySettings: {
@@ -537,6 +544,32 @@ export interface Outcome {
   [key: string]: unknown;
 }
 
+/** One of the platform's data headers, as the mapping screen needs it. */
+export interface DataHeader {
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  groupLabel: string;
+  dataType: string;
+  dataTypeLabel: string;
+  isRequired: boolean;
+  isBuiltin: boolean;
+  isEssential: boolean;
+  transmission: "local" | "surveillance";
+  aliases: string[];
+  displayOrder: number;
+  isActive: boolean;
+}
+
+/** What is wrong with a proposed mapping, in the order a person would fix it. */
+export interface MappingProblem {
+  key: string;
+  label: string;
+  reason: "unmapped" | "absent" | "duplicate";
+  detail: string;
+}
+
 export interface DetectionResult {
   profile: Record<string, unknown> | null;
   table: string | null;
@@ -546,6 +579,10 @@ export interface DetectionResult {
   identifyingColumnsPresent: string[];
   agentColumns: Array<{ column: string; code: string; canonicalCode: string; method: string }>;
   recordCount: number;
+  /** The mapping detection proposes, for the facility to confirm or correct. */
+  mapping: Record<string, string | null>;
+  /** The headers it was proposed against. */
+  headers: DataHeader[];
 }
 
 /* --- The platform, for the administrator consoles ------------------------- */
@@ -743,13 +780,41 @@ export interface Bridge {
     detection: DetectionResult | null;
     error?: string;
   } | null>;
+  /** What is wrong with a mapping as it stands. The same check that decides
+   * when the file is confirmed. */
+  checkMapping(input: {
+    mapping: Record<string, string | null>;
+    availableColumns: string[];
+  }): Promise<MappingProblem[]>;
+  /** Re-open the mapping for the file already in use, without choosing it
+   * again. */
+  reviewMapping(): Promise<{
+    detection: DetectionResult | null;
+    path: string | null;
+    error?: string;
+  }>;
+  dataHeaders(input?: { refresh?: boolean }): Promise<{
+    headers: DataHeader[];
+    /** "platform" once the programme's list has been read, "shipped" until. */
+    source: "platform" | "shipped";
+    readAt: string | null;
+  }>;
   confirmWhonetFile(input: {
     path: string;
     paths?: string[];
-    profile: unknown;
+    /** The facility's confirmed mapping: platform header → its own column. */
+    mapping?: Record<string, string | null>;
+    table?: string;
+    availableColumns?: string[];
+    profile?: unknown;
     /** Keep the files already chosen and add these to them. */
     add?: boolean;
-  }): Promise<Status>;
+  }): Promise<{
+    ok: boolean;
+    problems: MappingProblem[];
+    message: string;
+    status: Status;
+  }>;
   removeWhonetFile(input: { path: string }): Promise<{
     ok: boolean;
     message?: string;

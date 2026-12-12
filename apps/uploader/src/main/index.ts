@@ -100,7 +100,20 @@ import { PlatformClient } from "../core/platform";
 import type { PlatformResult } from "../core/session";
 import { daysUntilDue, LocalStore, setupComplete, type UploaderState, verifyLog } from "../core/store";
 import { uploadableRecords } from "../core/validation";
-import { detectProfile, toSourceIsolates } from "../core/whonet";
+import {
+  mappingProblems,
+  shippedHeaders,
+  type ColumnMapping,
+  type DataHeader,
+  type MappingProblem,
+} from "../core/fields";
+import {
+  CANDIDATES,
+  detectProfile,
+  mappingFromProfile,
+  profileFromMapping,
+  toSourceIsolates,
+} from "../core/whonet";
 import {
   analyticsWorkbook,
   antibiogramWorkbook,
@@ -517,6 +530,40 @@ async function runScheduledUpload(): Promise<void> {
  * Status, the payload the whole shell is drawn from.
  * ------------------------------------------------------------------ */
 
+/**
+ * Whether the stored mapping still answers every compulsory header.
+ *
+ * Recomputed rather than stored, because the question changes without the
+ * facility doing anything: a programme marking a header compulsory this
+ * morning has asked every laboratory already running a question it answered
+ * before the header existed.
+ */
+function mappingGaps(state: UploaderState): MappingProblem[] {
+  if (!state.profile) return [];
+  return mappingProblems(activeDataHeaders(), mappingFromProfile(state.profile), [
+    ...columnsOfProfile(state.profile),
+  ]);
+}
+
+/**
+ * The columns a stored profile names.
+ *
+ * Checking the mapping outside the file-chooser can only ask whether every
+ * compulsory header has been answered — whether the answer still exists in
+ * the file is a question for the next read, which reports it against the
+ * file. Passing the profile's own columns as the available set is what makes
+ * that limit explicit rather than accidental.
+ */
+function columnsOfProfile(profile: NonNullable<UploaderState["profile"]>): string[] {
+  return [
+    ...new Set(
+      Object.values(mappingFromProfile(profile)).filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      ),
+    ),
+  ];
+}
+
 function currentGate(state: UploaderState) {
   const snapshot = workspace.snapshot();
   const report = workspace.validation;
@@ -524,6 +571,7 @@ function currentGate(state: UploaderState) {
     signedIn: session.current !== null,
     online: connectivity.online && session.isOnline,
     setupComplete: setupComplete(state),
+    mappingComplete: mappingGaps(state).length === 0,
     blockingFindings: report?.blocking ?? 0,
     recordsReady: report?.recordsReady ?? snapshot.recordCount,
     requireValidation: state.schedule.requireValidation,
@@ -570,6 +618,12 @@ function statusPayload(state: UploaderState) {
       needsEnrollment: !state.apiUrl && Boolean(state.discoveryUrl),
     },
     setupComplete: setupComplete(state),
+    mapping: {
+      complete: mappingGaps(state).length === 0,
+      problems: mappingGaps(state),
+      source: state.dataHeaders?.length ? "platform" : "shipped",
+      readAt: state.dataHeadersReadAt,
+    },
     schedule: {
       ...state.schedule,
       description: describeSchedule(state.schedule),
@@ -649,6 +703,88 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
  * of the files does not belong with the others — which the per-file read
  * reports as a problem against that file rather than hiding.
  */
+/**
+ * Read the platform's data headers and cache them.
+ *
+ * Failure is not an error anybody needs to see. The cached copy, or the
+ * shipped list, is a working answer, and a laboratory signing in on a bad
+ * line should not be told its configuration is broken because one of several
+ * calls did not land.
+ */
+async function refreshDataHeaders(): Promise<DataHeader[]> {
+  const result = await platform.dataHeaders();
+  if (!result.ok || result.data.length === 0) return activeDataHeaders();
+  const state = store.read();
+  store.write({ ...state, dataHeaders: result.data, dataHeadersReadAt: new Date().toISOString() });
+  return result.data;
+}
+
+/** The headers to work from now: the platform's if they have ever been read,
+ * the installer's otherwise. */
+function activeDataHeaders(): DataHeader[] {
+  const cached = store.read().dataHeaders;
+  return cached?.length ? cached : shippedHeaders(CANDIDATES);
+}
+
+/**
+ * The headers, with where they came from.
+ *
+ * The screen says which, because "the programme has not been reached, so this
+ * is the list the installer shipped with" is the difference between a mapping
+ * a facility can rely on and one that may be missing a header the programme
+ * added last month.
+ */
+ipcMain.handle("setup:dataHeaders", async (_event, input?: { refresh?: boolean }) => {
+  if (input?.refresh) await refreshDataHeaders();
+  const state = store.read();
+  return {
+    headers: activeDataHeaders(),
+    source: state.dataHeaders?.length ? "platform" : "shipped",
+    readAt: state.dataHeadersReadAt,
+  };
+});
+
+/**
+ * What is wrong with a mapping as it stands.
+ *
+ * The screen calls this on every change rather than carrying its own copy of
+ * the rules. One implementation, so a screen that says "ready" cannot be
+ * refused a moment later, and a rule the programme changes does not have to
+ * be changed in two places.
+ */
+ipcMain.handle(
+  "setup:checkMapping",
+  (_event, input: { mapping: ColumnMapping; availableColumns: string[] }) =>
+    mappingProblems(activeDataHeaders(), input.mapping ?? {}, input.availableColumns ?? []),
+);
+
+/**
+ * Re-open the mapping for the file already in use.
+ *
+ * Needed because the question can change without the facility touching
+ * anything: a programme that makes a header compulsory has asked every
+ * laboratory already running to answer it, and making them choose their file
+ * again to do so would risk the file list and the corrections attached to it.
+ *
+ * The stored answers are kept over the fresh detection: a facility that
+ * corrected a wrong guess last year must not have the guess put back.
+ */
+ipcMain.handle("setup:reviewMapping", () => {
+  const state = store.read();
+  const path = state.whonetDatabasePaths[0] ?? null;
+  if (!path) return { detection: null, path: null };
+  try {
+    const detection = detectProfile(path, activeDataHeaders());
+    const stored = state.profile ? mappingFromProfile(state.profile) : {};
+    return {
+      detection: { ...detection, mapping: { ...detection.mapping, ...stored } },
+      path,
+    };
+  } catch (error) {
+    return { detection: null, path, error: (error as Error).message };
+  }
+});
+
 ipcMain.handle("setup:chooseWhonetFile", async () => {
   const result = await dialog.showOpenDialog({
     title: "Select your WHONET data file or files",
@@ -663,7 +799,7 @@ ipcMain.handle("setup:chooseWhonetFile", async () => {
   const paths = result.filePaths;
   const path = paths[0] as string;
   try {
-    const detection = detectProfile(path);
+    const detection = detectProfile(path, activeDataHeaders());
     return { path, paths, detection };
   } catch (error) {
     return { path, paths, detection: null, error: (error as Error).message };
@@ -672,23 +808,69 @@ ipcMain.handle("setup:chooseWhonetFile", async () => {
 
 ipcMain.handle(
   "setup:confirmWhonetFile",
-  (_event, input: { path: string; paths?: string[]; profile: unknown; add?: boolean }) => {
+  (
+    _event,
+    input: {
+      path: string;
+      paths?: string[];
+      /** The facility's confirmed mapping: platform header → its own column. */
+      mapping?: ColumnMapping;
+      table?: string;
+      availableColumns?: string[];
+      /** A whole profile, as versions before the mapping screen sent. */
+      profile?: unknown;
+      add?: boolean;
+    },
+  ) => {
     const state = store.read();
     const chosen = (input.paths?.length ? input.paths : [input.path]).filter(Boolean);
     // Adding keeps the existing files, and keeps the existing first one first:
     // its row keys are what every correction already made is attached to.
     const paths = input.add ? [...state.whonetDatabasePaths, ...chosen] : chosen;
 
+    let profile = input.profile as UploaderState["profile"];
+
+    if (input.mapping && input.table) {
+      // The mapping is checked here and not only in the window that sent it.
+      // A compulsory header left unanswered is the one fault that is invisible
+      // afterwards: the upload succeeds, the column is simply never read, and
+      // the gap surfaces months later as a field the facility "never collected".
+      const problems = mappingProblems(
+        activeDataHeaders(),
+        input.mapping,
+        input.availableColumns ?? [],
+      );
+      if (problems.length > 0) {
+        return {
+          ok: false,
+          problems,
+          message: "This mapping is not complete yet.",
+          status: statusPayload(state),
+        };
+      }
+
+      profile = profileFromMapping(input.mapping, { table: input.table });
+      if (!profile) {
+        return {
+          ok: false,
+          problems,
+          message:
+            "A record cannot be read without the patient identifier, specimen date, specimen type and organism.",
+          status: statusPayload(state),
+        };
+      }
+    }
+
     store.write({
       ...state,
       whonetDatabasePaths: [...new Set(paths)],
-      profile: input.profile as UploaderState["profile"],
+      profile,
       setupCompletedAt: state.setupCompletedAt ?? new Date().toISOString(),
       approval: null,
     });
     startFileWatcher();
     reloadAndNotify("setup");
-    return statusPayload(store.read());
+    return { ok: true, problems: [], message: "", status: statusPayload(store.read()) };
   },
 );
 
@@ -781,6 +963,11 @@ ipcMain.handle(
         await syncBreakpoints(current.apiUrl, {
           facilityKeepsItsOwn: outcome.session.profile.breakpoints.source === "facility",
         });
+        // The same moment is the right one for the data headers: a programme
+        // that relabelled one, or made one compulsory, has said so by now and
+        // the mapping screen should be drawn from its answer rather than the
+        // installer's.
+        await refreshDataHeaders();
       }
       adoptFacilityIdentity(outcome.session.profile.facility);
       reloadAndNotify("sign-in");

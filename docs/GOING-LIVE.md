@@ -297,6 +297,17 @@ Then the things that are not the software's to do for you:
       small-cell privacy floor. A change publishes a dated rule set with the
       reason and the publisher's name; it never edits the rule in force, so
       figures already circulated keep citing the rule that produced them.
+- [ ] **Review the data headers.** **Administration → Data headers** lists
+      what the platform collects and which headers a laboratory must map
+      before it may upload. Twenty-two ship, keyed as the uploader's reader
+      names them. Two things are worth doing before the first laboratory is
+      enrolled: add the column names your national WHONET configuration uses,
+      so detection proposes the right mapping at every bench rather than
+      leaving each one to correct it; and decide which optional headers are
+      compulsory for this programme. Marking one compulsory after
+      laboratories are running holds their uploads until they answer it,
+      which is the point of marking one, but it is a decision to take
+      deliberately rather than discover.
 - [ ] Review the remaining provisional methodology values
       (`docs/STANDARDS.md`). Every figure computed under one says
       "provisional" until they are approved.

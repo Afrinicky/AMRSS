@@ -22,6 +22,7 @@
  * `undefined` on a screen somebody is administering accounts from.
  */
 
+import type { DataHeader } from "./fields";
 import type { PlatformResult, SessionManager } from "./session";
 
 /* ------------------------------------------------------------------ *
@@ -549,6 +550,20 @@ export class PlatformClient {
     reason: string,
   ): Promise<PlatformResult<unknown>> {
     return this.send("POST", `/ingestion/batches/${batchId}/transition`, { target, reason });
+  }
+
+  /**
+   * The platform's data headers.
+   *
+   * Every authenticated account may read them, because a laboratory cannot
+   * map its own columns without the list. Retired headers are left out: the
+   * mapping screen must not ask for a header the programme has withdrawn.
+   */
+  async dataHeaders(): Promise<PlatformResult<DataHeader[]>> {
+    const result = await this.get<Record<string, unknown>>("/platform-fields");
+    return result.ok
+      ? { ok: true, status: result.status, data: camelAll<DataHeader>(result.data.fields) }
+      : result;
   }
 
   async mappings(status?: string | null): Promise<PlatformResult<PlatformMapping[]>> {

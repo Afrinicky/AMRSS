@@ -32,6 +32,7 @@ import { type CorrectionBook, emptyCorrections } from "./corrections";
 import { type AnalysisOptions, DEFAULT_ANALYSIS_OPTIONS } from "./analytics";
 import { type BreakpointSet, EMPTY_BREAKPOINTS } from "./interpret";
 import type { TestingMethodPreference } from "./breakpoints";
+import type { DataHeader } from "./fields";
 import { Keyring } from "./keyring";
 import type { SentRecord } from "./payload";
 import { type DeploymentDefaults, NO_DEPLOYMENT } from "./deployment";
@@ -139,6 +140,16 @@ export interface UploaderState {
   offlineGraceDays: number;
   /** Keep isolates that name an organism but carry no susceptibility result. */
   includeUntestedIsolates: boolean;
+  /**
+   * The platform's data headers, as last read.
+   *
+   * Cached so that a laboratory configuring its files on a morning the
+   * network is down still gets the programme's list rather than the
+   * installer's. Null means this installation has never reached the platform,
+   * and the shipped list stands in.
+   */
+  dataHeaders: DataHeader[] | null;
+  dataHeadersReadAt: string | null;
   approval: ValidationApproval | null;
   lastSyncAt: string | null;
   lastAutomaticRunAt: string | null;
@@ -213,6 +224,8 @@ const EMPTY_STATE: UploaderState = {
   analysis: DEFAULT_ANALYSIS_OPTIONS,
   offlineGraceDays: 30,
   includeUntestedIsolates: false,
+  dataHeaders: null,
+  dataHeadersReadAt: null,
   approval: null,
   lastSyncAt: null,
   lastAutomaticRunAt: null,
