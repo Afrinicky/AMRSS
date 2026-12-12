@@ -326,12 +326,8 @@ export const api = {
   }) => send<BreakpointPublished>("/api/v1/breakpoints/draft/publish", "POST", payload),
   settings: () => request<PlatformSettings>("/api/v1/settings"),
   thresholds: () => request<ReportingThresholds>("/api/v1/settings/thresholds"),
-  saveThresholds: (payload: {
-    reporting: number;
-    small_cell: number;
-    reason: string;
-    effective_from?: string;
-  }) => send<ReportingThresholds>("/api/v1/settings/thresholds", "PUT", payload),
+  saveThresholds: (payload: { reporting: number; small_cell: number; reason: string }) =>
+    send<ReportingThresholds>("/api/v1/settings/thresholds", "PUT", payload),
   // The platform's data headers. Read by every authenticated caller, because a
   // laboratory cannot map its own columns without the list; written by national
   // authority only.

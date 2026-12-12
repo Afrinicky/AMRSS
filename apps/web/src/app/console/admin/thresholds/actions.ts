@@ -28,7 +28,6 @@ export async function saveThresholds(_previous: Outcome, form: FormData): Promis
   const reporting = Number(form.get("reporting"));
   const smallCell = Number(form.get("small_cell"));
   const reason = String(form.get("reason") ?? "").trim();
-  const effectiveFrom = String(form.get("effective_from") ?? "").trim();
 
   if (!Number.isInteger(reporting) || !Number.isInteger(smallCell)) {
     return { ...IDLE, message: "Both thresholds must be whole numbers of isolates." };
@@ -48,7 +47,6 @@ export async function saveThresholds(_previous: Outcome, form: FormData): Promis
       reporting,
       small_cell: smallCell,
       reason,
-      ...(effectiveFrom ? { effective_from: effectiveFrom } : {}),
     });
 
     const published = result.published_versions;

@@ -19,7 +19,6 @@ deliberate "not yet" rather than an oversight: relaxing it later is a UI change
 and a permission change, not a migration.
 """
 
-import datetime
 import uuid
 from typing import Any
 
@@ -327,10 +326,9 @@ class ThresholdsUpdate(BaseModel):
     #: Recorded in the published version's description. Required, because the
     #: description is what an epidemiologist reads when a figure moves.
     reason: str
-    #: Defaults to today. A date in the past is accepted: it records the date
-    #: the programme considers the rule to apply from, and the rule governs
-    #: every figure from the moment it is published either way.
-    effective_from: datetime.date | None = None
+    # No effective date is taken. A threshold is not dated to a period of
+    # data: what is published is in force now and governs every figure the
+    # platform holds, whatever period the isolates cover.
 
 
 @router.put("/thresholds", response_model=ThresholdsResponse)
@@ -347,7 +345,6 @@ def write_thresholds(
             small_cell=payload.small_cell,
             reason=payload.reason,
             actor_label=principal.label,
-            effective_from=payload.effective_from,
         )
     except governance.ThresholdValidationError as error:
         raise HTTPException(

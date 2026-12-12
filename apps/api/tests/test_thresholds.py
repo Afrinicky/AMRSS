@@ -9,6 +9,7 @@ leaves behind, and the two numbers it must not be confused with.
 
 from __future__ import annotations
 
+import inspect
 import os
 import uuid
 from datetime import date, timedelta
@@ -272,72 +273,67 @@ class TestEveryScreenObeys:
         # trends, profiles and empiric guidance all read this same number.
         assert resolved.small_cell_threshold == 5
 
-    def test_a_future_dated_change_does_not_take_effect_yet(self, db_session):
-        _publish(db_session, reporting=12, effective_from=date.today() + timedelta(days=7))
-        db_session.flush()
-
-        assert methodology_engine.resolve(db_session).minimum_isolates == 30
-        future = methodology_engine.resolve(db_session, as_of=date.today() + timedelta(days=7))
-        assert future.minimum_isolates == 12
-
-
-class TestBackdating:
-    """A date in the past is a record, not a restriction.
-
-    This is a surveillance platform, not a published antibiogram. One rule set
-    is in force and every figure is recomputed from the isolates under it, so
-    a threshold moved today governs last year's records and this afternoon's
-    alike. The effective date says when the programme considers the rule to
-    apply from; it must never decide whether the rule applies at all.
-    """
-
-    def test_a_threshold_may_be_backdated(self, db_session):
-        change = _publish(
-            db_session,
-            reporting=20,
-            effective_from=date.today() - timedelta(days=30),
+    def test_an_older_scheduled_version_cannot_outrank_today(self, db_session):
+        # Releases before this one let a change be dated ahead. One still
+        # sitting in the table must not keep governing after a superadmin
+        # publishes: the resolver picks the latest start date, so the new rule
+        # would be published, reported as published, and have no effect on any
+        # screen. Publishing closes it along with everything else.
+        db_session.add(
+            MethodologyVersion(
+                component=MethodologyComponent.ANTIBIOGRAM,
+                version="scheduled-by-an-older-release",
+                effective_from=date.today() + timedelta(days=7),
+                description="Dated ahead before effective dates were withdrawn.",
+                parameters={"minimum_isolates": 12, "confidence_level": 0.95},
+                is_provisional=False,
+            )
         )
-
-        assert change.published_versions
-
-    def test_a_backdated_threshold_is_the_one_the_engine_reads(self, db_session):
-        _publish(db_session, reporting=20, effective_from=date.today() - timedelta(days=30))
         db_session.flush()
 
-        assert methodology_engine.resolve(db_session).minimum_isolates == 20
-        assert governance.read_thresholds(db_session).reporting.value == 20
-
-    def test_it_wins_against_a_rule_published_earlier_the_same_day(self, db_session):
-        # The case the ordering alone gets wrong. The morning's rule starts
-        # today; the afternoon's is backdated to last month and would sit
-        # underneath it, leaving a published threshold with no effect on any
-        # screen — and the console reporting success.
-        _publish(db_session, reporting=20)
-        db_session.flush()
-        _publish(db_session, reporting=8, effective_from=date.today() - timedelta(days=30))
+        _publish(db_session, reporting=8)
         db_session.flush()
 
         assert methodology_engine.resolve(db_session).minimum_isolates == 8
+        later = methodology_engine.resolve(db_session, as_of=date.today() + timedelta(days=7))
+        assert later.minimum_isolates == 8
 
-    def test_it_says_that_every_figure_already_obeys_it(self, db_session):
-        change = _publish(
-            db_session,
-            reporting=20,
-            effective_from=date.today() - timedelta(days=30),
-        )
 
-        assert any("already obeys it" in note for note in change.notes)
+class TestItAppliesToEveryDate:
+    """A threshold is not dated to a period of data.
 
-    def test_publishing_for_today_says_nothing_extra(self, db_session):
-        change = _publish(db_session, reporting=20)
+    What is in force governs every figure the platform holds, whatever period
+    the isolates cover and whenever they arrived. The console offered an "in
+    force from" box once, and it invited exactly the reading this platform
+    cannot support: that a threshold applies to isolates collected after some
+    date. No figure here is stored under the rule that was in force when it
+    was computed — every screen resolves the rule in force now and recomputes
+    from the isolates — so there is nothing for such a date to mean.
+    """
 
-        assert change.notes == []
+    def test_publishing_takes_no_effective_date(self):
+        # A guard against the box coming back.
+        taken = inspect.signature(governance.publish_thresholds).parameters
+        assert "effective_from" not in taken
+
+    def test_it_takes_effect_the_day_it_is_published(self, db_session):
+        _publish(db_session, reporting=20)
+        db_session.flush()
+
+        published = db_session.scalars(
+            select(MethodologyVersion).where(
+                MethodologyVersion.component == MethodologyComponent.ANTIBIOGRAM,
+                MethodologyVersion.version != "0.1-provisional",
+            )
+        ).one()
+        assert published.effective_from == date.today()
+        assert published.effective_until is None
 
     def test_what_it_replaces_is_closed_rather_than_rewritten(self, db_session):
         # ADR-0003: a figure computed last week is still explained by the rule
         # in force last week. The superseded version keeps its parameters, its
         # description and its start date, and gains an end.
-        _publish(db_session, reporting=20, effective_from=date.today() - timedelta(days=30))
+        _publish(db_session, reporting=20)
         db_session.flush()
 
         replaced = db_session.scalars(
@@ -350,26 +346,23 @@ class TestBackdating:
         assert replaced.effective_from == date(2020, 1, 1)
         assert replaced.effective_until == date.today() - timedelta(days=1)
 
-    def test_the_dates_it_governed_still_read_true(self, db_session):
-        _publish(db_session, reporting=20, effective_from=date.today() - timedelta(days=30))
+    def test_it_governs_records_older_than_itself(self, db_session):
+        # The rule published today is the one every screen reads, and every
+        # screen reads it for the whole accumulated record. Resolving without
+        # a date is what the application does: nothing outside quality gating
+        # asks the engine what was true on some past day.
+        _publish(db_session, reporting=8, small_cell=8)
         db_session.flush()
 
-        # Before the backdated rule's own start, the rule that really was in
-        # force then is still the one resolved.
-        earlier = methodology_engine.resolve(db_session, as_of=date.today() - timedelta(days=90))
-        assert earlier.minimum_isolates == START_REPORTING
+        resolved = methodology_engine.resolve(db_session)
+        assert resolved.minimum_isolates == 8
+        assert resolved.small_cell_threshold == 8
 
-    def test_a_scheduled_change_is_not_cancelled_by_a_backdated_one(self, db_session):
-        # A future-dated version is a decision the programme made deliberately.
-        # Superseding what is in force must not quietly revoke it.
-        _publish(db_session, reporting=12, effective_from=date.today() + timedelta(days=7))
-        db_session.flush()
-        _publish(db_session, reporting=8, effective_from=date.today() - timedelta(days=30))
-        db_session.flush()
+    def test_publishing_says_nothing_about_dates(self, db_session):
+        change = _publish(db_session, reporting=20)
 
-        assert methodology_engine.resolve(db_session).minimum_isolates == 8
-        later = methodology_engine.resolve(db_session, as_of=date.today() + timedelta(days=7))
-        assert later.minimum_isolates == 12
+        assert change.published_versions
+        assert change.notes == []
 
 
 class TestWhoMayMoveThem:

@@ -301,12 +301,11 @@ Then the things that are not the software's to do for you:
       antibiogram, the breakdowns, the map, the trends and the reports are
       recomputed from the isolates under it, whatever period the data covers
       and whether the results arrived last year or this afternoon. The
-      effective date may be in the past: it records when the programme
-      considers the rule to apply from, and changes nothing about the fact
-      that the rule is in force from the moment it is published. Every
-      installed uploader follows it too, from 0.5.6: its Analysis screens read
-      the published threshold rather than a number set at the bench, and pick
-      up a change within ten minutes of it being published.
+      page asks for no effective date, because a threshold is not dated to a
+      period of data — the one in force governs the whole accumulated record.
+      Every installed uploader follows it too, from 0.5.6: its Analysis
+      screens read the published threshold rather than a number set at the
+      bench, and pick up a change within ten minutes of it being published.
 - [ ] **Review the data headers.** **Administration → Data headers** lists
       what the platform collects and which headers a laboratory must map
       before it may upload. Twenty-two ship, keyed as the uploader's reader

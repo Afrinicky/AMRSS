@@ -105,33 +105,21 @@ export function ThresholdForm({ thresholds }: { thresholds: ReportingThresholds 
         </Notice>
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
-        <div>
-          <label htmlFor="reason" className={LABEL}>
-            Why this is changing
-          </label>
-          <input
-            id="reason"
-            name="reason"
-            maxLength={2000}
-            className={FIELD}
-            placeholder="Recorded against the rule set, with your name"
-          />
-          <p className={HELP}>
-            Written into the published version. It is what an epidemiologist reads when a figure
-            moves between two reports.
-          </p>
-        </div>
-        <div>
-          <label htmlFor="effective_from" className={LABEL}>
-            In force from
-          </label>
-          <input id="effective_from" name="effective_from" type="date" className={FIELD} />
-          <p className={HELP}>
-            Today, unless a date is given. A past date is allowed and records when the programme
-            considers the rule to apply from; either way it governs every figure from now.
-          </p>
-        </div>
+      <div>
+        <label htmlFor="reason" className={LABEL}>
+          Why this is changing
+        </label>
+        <input
+          id="reason"
+          name="reason"
+          maxLength={2000}
+          className={FIELD}
+          placeholder="Recorded against the rule set, with your name"
+        />
+        <p className={HELP}>
+          Written into the published version. It is what an epidemiologist reads when a figure
+          moves between two reports.
+        </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
