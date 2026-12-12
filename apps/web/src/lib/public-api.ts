@@ -2,12 +2,12 @@
  * The public surveillance API client.
  *
  * Everything here is the regional aggregate anyone may read, so there is no
- * cookie, no token, and — this is the point — no reason for a page built on it
- * to be rendered fresh per request. Each call is cached for an hour and the
- * pages that use it are statically generated, so they are served from the edge
- * the instant a visitor arrives and never wait on the surveillance service.
- * A background revalidation once an hour is the only thing that ever touches it,
- * and no visitor waits on that.
+ * cookie and no token. Nothing is cached: a threshold the superadmin publishes
+ * governs every figure on the platform from that moment, and the public pages
+ * have to show it on the next visit rather than at the end of a cache window.
+ * No figure is stored pre-computed anywhere — each request resolves the
+ * methodology in force and recomputes from the isolates — so the only thing that
+ * could make a public page stale is a copy held in front of it.
  *
  * The response shapes are the same the signed-in client uses — the public
  * endpoints return the identical regional aggregate — so the types are shared
@@ -24,13 +24,6 @@ import type {
   Trend,
 } from "@/lib/api";
 
-/** Ten minutes. The figures change only when a laboratory uploads, and every
- *  page states the true data date in its freshness banner, so this much
- *  edge-cache staleness is invisible — and it doubles as a self-heal: if a page
- *  was ever built while the API was unreachable and cached the "being prepared"
- *  fallback, the next visit after this window regenerates it with real data. */
-export const PUBLIC_REVALIDATE_SECONDS = 600;
-
 function publicApiUrl(): string {
   return process.env.AMRSS_API_URL ?? "http://localhost:8000";
 }
@@ -44,13 +37,12 @@ async function publicGet<T>(path: string): Promise<T> {
   // attempt beats several short ones here: the thing that makes a response slow
   // on the free tier is a cold start or a heavy antibiogram computing on a
   // fraction of a CPU, and that is one wait to sit through, not a transient blip
-  // to retry past. The `prebuild` warm-up wakes the API before the build so
-  // build-time fetches land warm; at runtime the heartbeat keeps it warm. If the
-  // fetch still fails, the page catches and renders its unavailable state, and
-  // ISR heals it on the next revalidation once the API answers again.
+  // to retry past. The heartbeat keeps the API warm; if the fetch still fails,
+  // the page catches and renders its unavailable state, and the next visit tries
+  // again from scratch.
   const timeoutMs = 50_000;
   const response = await fetch(url, {
-    next: { revalidate: PUBLIC_REVALIDATE_SECONDS },
+    cache: "no-store",
     headers: { "content-type": "application/json" },
     signal: AbortSignal.timeout(timeoutMs),
   });
