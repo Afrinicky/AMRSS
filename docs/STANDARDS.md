@@ -32,7 +32,7 @@ software supports but does not itself satisfy.
 |---|---|---|
 | Standardised specimen/organism/antibiotic coding | Canonical dictionary + `facility_code_mapping` | Implemented |
 | Care setting (IPD/OPD) captured | `isolate.care_setting` | Implemented |
-| Age and sex stratification | `isolate.age_band`, `isolate.sex` | Implemented |
+| Age and sex stratification | `isolate.age_band` (Ghana Health Service grouping), `isolate.sex` | Implemented |
 | Coverage and representativeness reporting | Surveillance Coverage module | Implemented |
 | GLASS-format national export | Phase 4 | Deferred (SDD §12.4) |
 

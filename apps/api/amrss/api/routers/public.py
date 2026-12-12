@@ -37,6 +37,7 @@ from amrss.api.empiric_sites import (
     resolve_site,
 )
 from amrss.api.routers.surveillance import (
+    AgeBandQuery,
     AntibiogramResponse,
     AntibioticExplorerResponse,
     EmpiricResponse,
@@ -86,6 +87,7 @@ router = APIRouter(prefix="/public", tags=["public"], dependencies=[Depends(_rea
 def public_antibiogram(
     db: DbSession,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     organism_kingdom: OrganismKingdom | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -93,6 +95,7 @@ def public_antibiogram(
     scope = public_regional_scope(
         db,
         care_setting=care_setting,
+        age_bands=age_band,
         organism_kingdom=organism_kingdom,
         date_from=date_from,
         date_to=date_to,
@@ -104,11 +107,16 @@ def public_antibiogram(
 def public_antibiotics(
     db: DbSession,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> AntibioticExplorerResponse:
     scope = public_regional_scope(
-        db, care_setting=care_setting, date_from=date_from, date_to=date_to
+        db,
+        care_setting=care_setting,
+        age_bands=age_band,
+        date_from=date_from,
+        date_to=date_to,
     )
     return antibiotic_explorer_response(db, scope)
 
@@ -117,6 +125,7 @@ def public_antibiotics(
 def public_organisms(
     db: DbSession,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     organism_kingdom: OrganismKingdom | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -124,6 +133,7 @@ def public_organisms(
     scope = public_regional_scope(
         db,
         care_setting=care_setting,
+        age_bands=age_band,
         organism_kingdom=organism_kingdom,
         date_from=date_from,
         date_to=date_to,
@@ -135,11 +145,16 @@ def public_organisms(
 def public_specimens(
     db: DbSession,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> SpecimenExplorerResponse:
     scope = public_regional_scope(
-        db, care_setting=care_setting, date_from=date_from, date_to=date_to
+        db,
+        care_setting=care_setting,
+        age_bands=age_band,
+        date_from=date_from,
+        date_to=date_to,
     )
     return specimen_explorer_response(db, scope)
 
@@ -151,12 +166,14 @@ def public_trend(
     antibiotic_id: uuid.UUID,
     bucket: trends.TimeBucket = trends.TimeBucket.MONTH,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> TrendResponse:
     scope = public_regional_scope(
         db,
         care_setting=care_setting,
+        age_bands=age_band,
         organism_ids=[organism_id],
         date_from=date_from,
         date_to=date_to,
@@ -181,6 +198,7 @@ def public_empiric(
     db: DbSession,
     site: str,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> EmpiricResponse:
@@ -193,6 +211,7 @@ def public_empiric(
         db,
         specimen_type_ids=resolved.specimen_type_ids,
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )

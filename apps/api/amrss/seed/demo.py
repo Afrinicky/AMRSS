@@ -328,6 +328,37 @@ SPECIMEN_WEIGHTS = {
     "pf": 1,
 }
 
+#: Roughly the age distribution of a Ghanaian hospital's microbiology workload:
+#: heavy at both ends, with neonatal sepsis and paediatric admissions on one
+#: side and urinary and wound cultures in older adults on the other. Uniform
+#: weights would put as many isolates in "under 28 days" as in "30-34 years",
+#: which is nobody's laboratory and would make every demonstration of the age
+#: filter misleading. ``<1y`` stands for the facilities that record whole years
+#: and no date of birth, so it is present but uncommon.
+AGE_BAND_WEIGHTS: dict[AgeBand, int] = {
+    AgeBand.UNDER_28_DAYS: 7,
+    AgeBand.FROM_1_TO_11_MONTHS: 8,
+    AgeBand.UNDER_1_UNSPECIFIED: 3,
+    AgeBand.FROM_1_TO_4: 11,
+    AgeBand.FROM_5_TO_9: 5,
+    AgeBand.FROM_10_TO_14: 4,
+    AgeBand.FROM_15_TO_19: 4,
+    AgeBand.FROM_20_TO_24: 6,
+    AgeBand.FROM_25_TO_29: 7,
+    AgeBand.FROM_30_TO_34: 7,
+    AgeBand.FROM_35_TO_39: 6,
+    AgeBand.FROM_40_TO_44: 5,
+    AgeBand.FROM_45_TO_49: 5,
+    AgeBand.FROM_50_TO_54: 5,
+    AgeBand.FROM_55_TO_59: 4,
+    AgeBand.FROM_60_TO_64: 4,
+    AgeBand.FROM_65_TO_69: 3,
+    AgeBand.FROM_70_TO_74: 3,
+    AgeBand.FROM_75_TO_79: 2,
+    AgeBand.FROM_80: 2,
+    AgeBand.UNKNOWN: 2,
+}
+
 #: The deliberate emerging signal: susceptibility of this pairing collapses in the
 #: most recent weeks so signal detection has a true positive to find.
 SIGNAL_ORGANISM = "kpn"
@@ -602,7 +633,9 @@ def _generate_facility_data(
                 specimen_date=specimen_date,
                 specimen_iso_year=iso_year,
                 specimen_iso_week=iso_week,
-                age_band=rng.choice(list(AgeBand)[:-1]),
+                age_band=rng.choices(
+                    list(AGE_BAND_WEIGHTS), weights=list(AGE_BAND_WEIGHTS.values())
+                )[0],
                 sex=rng.choice([Sex.MALE, Sex.FEMALE]),
                 care_setting=rng.choices(
                     [CareSetting.INPATIENT, CareSetting.OUTPATIENT], weights=[45, 55]

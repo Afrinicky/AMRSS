@@ -67,14 +67,76 @@ class SirResult(StrEnum):
 
 
 class AgeBand(StrEnum):
-    """SDD 3.1. Exact age never travels to any cross-facility view."""
+    """SDD 3.1, in the Ghana Health Service grouping. Exact age never travels.
 
-    UNDER_5 = "<5"
-    FROM_5_TO_14 = "5-14"
-    FROM_15_TO_44 = "15-44"
-    FROM_45_TO_64 = "45-64"
-    FROM_65 = "65+"
+    The bands are the national ones, so a figure from this platform can be set
+    beside a figure from any other national report without rebanding either.
+    The paediatric end is where they differ most from a generic surveillance
+    grouping, and the difference is clinical: a neonate's flora, its exposures
+    and the agents it may be given are not an infant's, which are not a
+    toddler's, and a single "under 5" hides all three.
+
+    ``UNDER_1_UNSPECIFIED`` is the honest answer where a file records whole
+    years and nothing finer. An age of 0 in WHONET's ``AGE`` column could be two
+    days or eleven months; without a date of birth the laboratory cannot say
+    which, and the platform must not guess. A facility that maps a date of birth
+    never produces it — see ``bandAge`` in the uploader.
+    """
+
+    UNDER_28_DAYS = "<28d"
+    FROM_1_TO_11_MONTHS = "1-11m"
+    #: Under one year, where only whole years were recorded.
+    UNDER_1_UNSPECIFIED = "<1y"
+    FROM_1_TO_4 = "1-4"
+    FROM_5_TO_9 = "5-9"
+    FROM_10_TO_14 = "10-14"
+    FROM_15_TO_19 = "15-19"
+    FROM_20_TO_24 = "20-24"
+    FROM_25_TO_29 = "25-29"
+    FROM_30_TO_34 = "30-34"
+    FROM_35_TO_39 = "35-39"
+    FROM_40_TO_44 = "40-44"
+    FROM_45_TO_49 = "45-49"
+    FROM_50_TO_54 = "50-54"
+    FROM_55_TO_59 = "55-59"
+    FROM_60_TO_64 = "60-64"
+    FROM_65_TO_69 = "65-69"
+    FROM_70_TO_74 = "70-74"
+    FROM_75_TO_79 = "75-79"
+    FROM_80 = "80+"
     UNKNOWN = "unknown"
+
+    @property
+    def label(self) -> str:
+        """How the band is written on a screen or in a report."""
+        return AGE_BAND_LABELS[self]
+
+
+#: Spelt out rather than derived from the value, because the three youngest
+#: bands and ``unknown`` do not read as age ranges on their own.
+AGE_BAND_LABELS: dict[AgeBand, str] = {
+    AgeBand.UNDER_28_DAYS: "Under 28 days",
+    AgeBand.FROM_1_TO_11_MONTHS: "1-11 months",
+    AgeBand.UNDER_1_UNSPECIFIED: "Under 1 year (age in years only)",
+    AgeBand.FROM_1_TO_4: "1-4 years",
+    AgeBand.FROM_5_TO_9: "5-9 years",
+    AgeBand.FROM_10_TO_14: "10-14 years",
+    AgeBand.FROM_15_TO_19: "15-19 years",
+    AgeBand.FROM_20_TO_24: "20-24 years",
+    AgeBand.FROM_25_TO_29: "25-29 years",
+    AgeBand.FROM_30_TO_34: "30-34 years",
+    AgeBand.FROM_35_TO_39: "35-39 years",
+    AgeBand.FROM_40_TO_44: "40-44 years",
+    AgeBand.FROM_45_TO_49: "45-49 years",
+    AgeBand.FROM_50_TO_54: "50-54 years",
+    AgeBand.FROM_55_TO_59: "55-59 years",
+    AgeBand.FROM_60_TO_64: "60-64 years",
+    AgeBand.FROM_65_TO_69: "65-69 years",
+    AgeBand.FROM_70_TO_74: "70-74 years",
+    AgeBand.FROM_75_TO_79: "75-79 years",
+    AgeBand.FROM_80: "80 years and over",
+    AgeBand.UNKNOWN: "Age not recorded",
+}
 
 
 class Sex(StrEnum):

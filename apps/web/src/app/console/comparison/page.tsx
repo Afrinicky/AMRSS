@@ -43,6 +43,7 @@ export default async function ComparisonPage({
     district_id?: string;
     organism_id?: string;
     care_setting?: string;
+    age_band?: string;
     date_from?: string;
     date_to?: string;
   }>;
@@ -75,6 +76,7 @@ export default async function ComparisonPage({
         district_id: place.district_id,
       }),
       care_setting: params.care_setting,
+      age_band: params.age_band,
       date_from: params.date_from,
       date_to: params.date_to,
     });
@@ -121,6 +123,7 @@ export default async function ComparisonPage({
           districtId={place.district_id}
           showFacility={false}
           careSetting={params.care_setting}
+          ageBand={params.age_band}
           dateFrom={params.date_from}
           dateTo={params.date_to}
           submitLabel="Compare"

@@ -114,6 +114,10 @@ class AntibiogramResponse(BaseModel):
 
 FilterQuery = Annotated[list[uuid.UUID] | None, Query()]
 
+#: Repeatable, so a caller can ask for several groups at once: the paediatric
+#: bands are narrow and a question about children spans three of them.
+AgeBandQuery = Annotated[list[AgeBand] | None, Query()]
+
 
 def _dictionary_maps(
     db: Session,
@@ -137,6 +141,7 @@ def get_antibiogram(
     organism_id: FilterQuery = None,
     specimen_type_id: FilterQuery = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     organism_kingdom: OrganismKingdom | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -150,6 +155,7 @@ def get_antibiogram(
         organism_ids=organism_id,
         specimen_type_ids=specimen_type_id,
         care_setting=care_setting,
+        age_bands=age_band,
         organism_kingdom=organism_kingdom,
         date_from=date_from,
         date_to=date_to,
@@ -350,6 +356,7 @@ def get_empiric(
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> EmpiricResponse:
@@ -364,6 +371,7 @@ def get_empiric(
         facility_id=facility_id,
         specimen_type_ids=resolved.specimen_type_ids,
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )
@@ -430,6 +438,7 @@ def get_trend(
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> TrendResponse:
@@ -444,6 +453,7 @@ def get_trend(
         facility_id=facility_id,
         organism_ids=[organism_id],
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )
@@ -932,6 +942,7 @@ def get_antibiotic_explorer(
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> AntibioticExplorerResponse:
@@ -943,6 +954,7 @@ def get_antibiotic_explorer(
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )
@@ -1023,6 +1035,7 @@ def get_organism_explorer(
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     organism_kingdom: OrganismKingdom | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -1036,6 +1049,7 @@ def get_organism_explorer(
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
+        age_bands=age_band,
         organism_kingdom=organism_kingdom,
         date_from=date_from,
         date_to=date_to,
@@ -1138,6 +1152,7 @@ def get_specimen_explorer(
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> SpecimenExplorerResponse:
@@ -1149,6 +1164,7 @@ def get_specimen_explorer(
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )
@@ -1297,6 +1313,7 @@ def get_organism_detail(
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> OrganismDetailResponse:
@@ -1315,6 +1332,7 @@ def get_organism_detail(
         facility_id=facility_id,
         organism_ids=[organism_id],
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )
@@ -1379,6 +1397,7 @@ def get_antibiotic_detail(
     district_id: uuid.UUID | None = None,
     facility_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> AntibioticDetailResponse:
@@ -1390,6 +1409,7 @@ def get_antibiotic_detail(
         district_id=district_id,
         facility_id=facility_id,
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )
@@ -1506,15 +1526,11 @@ def _build_breakdowns(
         ),
         build(
             "age_band",
-            "Age band at collection, as banded on submission — never an exact age.",
+            "Age group at collection, in the Ghana Health Service grouping, as banded "
+            "on submission — never an exact age.",
             lambda r: r.age_band.value,
-            # The enum values are already the printed labels ("<5", "15-44",
-            # "65+"); the declaration order is age order, so it doubles as the
-            # display order.
-            {
-                band.value: ("Age not recorded" if band is AgeBand.UNKNOWN else band.value)
-                for band in AgeBand
-            },
+            # Declaration order is age order, so it doubles as the display order.
+            {band.value: band.label for band in AgeBand},
             natural_order=[band.value for band in AgeBand],
         ),
         build(
@@ -1589,6 +1605,7 @@ def get_comparison(
     regional_block_id: uuid.UUID | None = None,
     district_id: uuid.UUID | None = None,
     care_setting: CareSetting | None = None,
+    age_band: AgeBandQuery = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> ComparisonResponse:
@@ -1620,6 +1637,7 @@ def get_comparison(
         district_id=district_id,
         organism_ids=[organism_id] if organism_id else None,
         care_setting=care_setting,
+        age_bands=age_band,
         date_from=date_from,
         date_to=date_to,
     )

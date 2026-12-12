@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from amrss.analytics.antibiogram import AggregationLevel
 from amrss.analytics.query import SurveillanceFilter
 from amrss.models import District, Facility, RegionalBlock
-from amrss.models.enums import CareSetting, OrganismKingdom
+from amrss.models.enums import AgeBand, CareSetting, OrganismKingdom
 from amrss.security.permissions import Permission
 from amrss.security.scope import (
     Principal,
@@ -55,6 +55,15 @@ def default_public_block_id(db: Session) -> uuid.UUID | None:
     )
 
 
+def _band_values(bands: list[AgeBand] | None) -> list[str] | None:
+    """The bands as the query layer takes them.
+
+    The endpoints declare the enum, so an unknown band is a 422 at the edge
+    rather than a filter that silently matches nothing.
+    """
+    return [band.value for band in bands] if bands else None
+
+
 def public_regional_scope(
     db: Session,
     *,
@@ -62,6 +71,7 @@ def public_regional_scope(
     organism_kingdom: OrganismKingdom | None = None,
     organism_ids: list[uuid.UUID] | None = None,
     specimen_type_ids: list[uuid.UUID] | None = None,
+    age_bands: list[AgeBand] | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> ResolvedScope:
@@ -92,7 +102,7 @@ def public_regional_scope(
             specimen_type_ids=specimen_type_ids,
             care_setting=care_setting,
             organism_kingdom=organism_kingdom,
-            age_bands=None,
+            age_bands=_band_values(age_bands),
             date_from=date_from,
             date_to=date_to,
         ),
@@ -121,7 +131,7 @@ def resolve(
     specimen_type_ids: list[uuid.UUID] | None = None,
     care_setting: CareSetting | None = None,
     organism_kingdom: OrganismKingdom | None = None,
-    age_bands: list[str] | None = None,
+    age_bands: list[AgeBand] | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> ResolvedScope:
@@ -222,7 +232,7 @@ def resolve(
             specimen_type_ids=specimen_type_ids,
             care_setting=care_setting,
             organism_kingdom=organism_kingdom,
-            age_bands=age_bands,
+            age_bands=_band_values(age_bands),
             date_from=date_from,
             date_to=date_to,
         ),
