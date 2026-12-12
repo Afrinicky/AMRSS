@@ -161,4 +161,12 @@ contextBridge.exposeInMainWorld("amrss", {
   onOpenConnectionSettings: (listener: Listener) =>
     subscribe("amrss:open-connection-settings", listener),
   onNavigate: (listener: Listener) => subscribe("amrss:navigate", listener),
+
+  // The corner prompt. Its window is served from the same origin and uses
+  // this same bridge; these are the only channels it needs of its own.
+  promptState: () => ipcRenderer.invoke("prompt:state"),
+  promptUpload: (input: unknown) => ipcRenderer.invoke("prompt:upload", input),
+  promptDismiss: () => ipcRenderer.invoke("prompt:dismiss"),
+  promptOpen: (input: unknown) => ipcRenderer.invoke("prompt:open", input),
+  onPromptRefresh: (listener: Listener) => subscribe("prompt:refresh", listener),
 });

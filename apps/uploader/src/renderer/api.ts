@@ -204,6 +204,8 @@ export interface Status {
     supported: boolean;
     openAtLogin: boolean;
   };
+  /** When the corner prompt offers to send, and how often it asks again. */
+  prompt: { enabled: boolean; settleMinutes: number; remindMinutes: number };
   connectivitySettings: {
     pollSeconds: number;
     audibleAlert: boolean;
@@ -239,6 +241,7 @@ export interface Settings {
   schedule: Schedule;
   realtime: { enabled: boolean; pollSeconds: number };
   background: { runInTray: boolean; startAtLogin: boolean };
+  prompt: { enabled: boolean; settleMinutes: number; remindMinutes: number };
   connectivity: { pollSeconds: number; audibleAlert: boolean; alertIntervalSeconds: number };
   analysis: { firstIsolateOnly: boolean; minimumIsolates: number };
   offlineGraceDays: number;
@@ -1060,6 +1063,31 @@ export interface Bridge {
   onOpenConnectionSettings(listener: () => void): () => void;
   /** The tray asking for a screen. */
   onNavigate(listener: (payload: { route: string }) => void): () => void;
+
+  /* --- The corner prompt ------------------------------------------------ */
+  promptState(): Promise<PromptState>;
+  promptUpload(input: { approve?: boolean }): Promise<{
+    ok: boolean;
+    message: string;
+    openUploader?: boolean;
+    route?: string;
+  }>;
+  promptDismiss(): Promise<{ ok: boolean }>;
+  promptOpen(input: { route?: string }): Promise<{ ok: boolean }>;
+  onPromptRefresh(listener: (state: PromptState) => void): () => void;
+}
+
+/** What the corner prompt draws itself from. */
+export interface PromptState {
+  waiting: number;
+  facility: string | null;
+  gate: { allowed: boolean; reason: string | null; code: string };
+  /** The sign-off is the one obstacle the prompt can clear itself. */
+  canApproveHere: boolean;
+  recordsReady: number;
+  blocking: number;
+  advisory: number;
+  lastSyncAt: string | null;
 }
 
 declare global {

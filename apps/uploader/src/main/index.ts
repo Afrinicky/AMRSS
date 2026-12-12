@@ -23,6 +23,7 @@ import {
   nativeImage,
   net,
   Notification,
+  screen,
   protocol,
   shell,
   Tray,
@@ -192,6 +193,15 @@ const FUNGAL_CODES = new Set(
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let promptWindow: BrowserWindow | null = null;
+/** Armed when the watcher sees new results, reset by every further write, and
+ * fired when the file has been quiet for the settle period. */
+let settleTimer: NodeJS.Timeout | null = null;
+/** Comes back about results still waiting. */
+let reminderTimer: NodeJS.Timeout | null = null;
+/** What was waiting the last time this was looked at, so growth can be told
+ * from a reload that changed nothing. */
+let lastWaiting = 0;
 /** Set once the user has actually asked to quit, so the close handler knows the
  * difference between "put it away" and "stop". */
 let quitting = false;
@@ -359,16 +369,19 @@ function waitingCount(): number | null {
   const state = store.read();
   const dataset = workspace.appliedDataset;
   const report = workspace.validation;
-  if (!state.profile || !dataset || !report || !state.saltFingerprint) return null;
+  if (!state.profile || !dataset || !report) return null;
   try {
     const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
-    const salt = store.loadOrCreateSalt();
-    const keyring = store.openKeyring(salt);
-    const identifiers = batchIdentifiers(sources, historyFloor(state));
+    const floor = historyFloor(state);
+    // Counting must not mint a salt. A facility that has never transmitted has
+    // none, and no keyring either, so every record it holds is waiting.
+    const known = store.hasSalt()
+      ? store.openKeyring(store.loadOrCreateSalt()).known(batchIdentifiers(sources, floor))
+      : new Map<string, string>();
     return countWaiting(sources, {
-      known: keyring.known(identifiers),
+      known,
       sent: store.readSentRecords(),
-      earliestSpecimenDate: historyFloor(state),
+      earliestSpecimenDate: floor,
     });
   } catch {
     return null;
@@ -470,6 +483,214 @@ function loginItemState(): { supported: boolean; openAtLogin: boolean } {
   }
 }
 
+
+/* ------------------------------------------------------------------ *
+ * The prompt.
+ *
+ * A small window at the corner of the screen, not a native toast. Two reasons,
+ * and the second is the deciding one: a toast carries buttons on macOS and
+ * nowhere else, and what this has to offer is not a message but a decision —
+ * how many results are waiting, whether anything stands in the way, and a
+ * button that sends them. A laboratory should not have to open the whole
+ * application to answer "yes, send that".
+ *
+ * It is deliberately narrow in what it can do. It can send, and it can take
+ * the sign-off that a send needs, with the figures it is signing off in front
+ * of it. Anything else — a record that must be fixed, a session that has
+ * expired, a mapping that is incomplete — is beyond a corner of the screen,
+ * and it says so and opens the uploader at the screen that can resolve it.
+ * ------------------------------------------------------------------ */
+
+/** What the prompt draws itself from. */
+function promptState(): {
+  waiting: number;
+  facility: string | null;
+  gate: { allowed: boolean; reason: string | null; code: string };
+  /** The sign-off is the one obstacle the prompt can clear itself. */
+  canApproveHere: boolean;
+  recordsReady: number;
+  blocking: number;
+  advisory: number;
+  lastSyncAt: string | null;
+} {
+  const state = store.read();
+  const report = workspace.validation;
+  const gate = currentGate(state);
+  return {
+    waiting: waitingCount() ?? 0,
+    facility: state.facilityName ?? state.facilityCode,
+    gate,
+    canApproveHere: gate.code === "not_approved" && (report?.blocking ?? 0) === 0,
+    recordsReady: report?.recordsReady ?? 0,
+    blocking: report?.blocking ?? 0,
+    advisory: report?.advisory ?? 0,
+    lastSyncAt: state.lastSyncAt,
+  };
+}
+
+function openPrompt(): void {
+  const waiting = waitingCount() ?? 0;
+  if (waiting === 0) return;
+
+  // Somebody already working in the uploader is being told this by the Upload
+  // screen. The reminder keeps running, so the prompt appears as soon as they
+  // are doing something else.
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
+    return;
+  }
+
+  if (promptWindow && !promptWindow.isDestroyed()) {
+    promptWindow.webContents.send("prompt:refresh", promptState());
+    promptWindow.showInactive();
+    return;
+  }
+
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = 380;
+  const height = 240;
+  promptWindow = new BrowserWindow({
+    width,
+    height,
+    // The corner announcements come from, allowing for a taskbar wherever this
+    // desktop keeps one: workArea already excludes it.
+    x: area.x + area.width - width - 16,
+    y: area.y + area.height - height - 16,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: "#ffffff",
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  // Shown without taking focus: somebody typing a result into WHONET must not
+  // have the next keystroke land in this window.
+  promptWindow.once("ready-to-show", () => promptWindow?.showInactive());
+  promptWindow.on("closed", () => {
+    promptWindow = null;
+  });
+  void promptWindow.loadURL("amrss://app/prompt.html");
+}
+
+function closePrompt(): void {
+  if (promptWindow && !promptWindow.isDestroyed()) promptWindow.close();
+  promptWindow = null;
+}
+
+function refreshPrompt(): void {
+  if (promptWindow && !promptWindow.isDestroyed()) {
+    promptWindow.webContents.send("prompt:refresh", promptState());
+  }
+}
+
+/**
+ * Arm the quiet period.
+ *
+ * Called on every reload the watcher caused. Each write resets the clock, so
+ * a bench entering twenty results gets one prompt after the last of them
+ * rather than twenty.
+ */
+function armSettleTimer(): void {
+  const state = store.read();
+  if (!state.prompt.enabled) return;
+  if (settleTimer) clearTimeout(settleTimer);
+  const minutes = Math.max(1, state.prompt.settleMinutes);
+  settleTimer = setTimeout(() => {
+    settleTimer = null;
+    openPrompt();
+    startReminder();
+  }, minutes * 60_000);
+}
+
+function startReminder(): void {
+  const state = store.read();
+  if (reminderTimer) clearInterval(reminderTimer);
+  reminderTimer = null;
+  const minutes = state.prompt.remindMinutes;
+  if (!state.prompt.enabled || minutes <= 0) return;
+  reminderTimer = setInterval(() => {
+    // Nothing waiting means the reminder has done its job and stops; it is
+    // armed again by the next thing the laboratory enters.
+    if ((waitingCount() ?? 0) === 0) {
+      stopReminder();
+      return;
+    }
+    openPrompt();
+  }, Math.max(1, minutes) * 60_000);
+}
+
+function stopReminder(): void {
+  if (reminderTimer) clearInterval(reminderTimer);
+  reminderTimer = null;
+}
+
+ipcMain.handle("prompt:state", () => promptState());
+
+ipcMain.handle("prompt:dismiss", () => {
+  closePrompt();
+  // Not a refusal to send, only "not now". The reminder keeps running, so the
+  // results are raised again rather than forgotten.
+  startReminder();
+  return { ok: true };
+});
+
+ipcMain.handle("prompt:open", (_event, input: { route?: string } = {}) => {
+  closePrompt();
+  showWindow(input.route ?? "upload");
+  return { ok: true };
+});
+
+/**
+ * Send, from the corner of the screen.
+ *
+ * `approve` is the sign-off, taken here only where the prompt showed the
+ * figures it covers and nothing is blocking. Everything else about the send is
+ * the same code the Upload screen runs: the same gate, the same batch, the
+ * same log entry. A second path to transmission that checked less would be a
+ * way around the first.
+ */
+ipcMain.handle("prompt:upload", async (_event, input: { approve?: boolean } = {}) => {
+  if (input.approve) {
+    const approval = approveCurrentData();
+    if (!approval.ok) {
+      return { ...approval, openUploader: true, route: "validation" };
+    }
+  }
+
+  const gate = currentGate(store.read());
+  if (!gate.allowed) {
+    return {
+      ok: false,
+      message: gate.reason ?? "This batch cannot be sent yet.",
+      // Everything the prompt cannot resolve sends the laboratory to the
+      // screen that can.
+      openUploader: gate.code !== "nothing_to_send" && gate.code !== "offline",
+      route: gate.code === "blocking_findings" || gate.code === "not_approved"
+        ? "validation"
+        : gate.code === "not_signed_in"
+          ? "settings"
+          : "upload",
+    };
+  }
+
+  const result = await sendPrepared("manual");
+  if (result.ok) {
+    stopReminder();
+    refreshPrompt();
+  }
+  return { ...result, openUploader: !result.ok };
+});
+
 /** Serve the compiled renderer, and nothing outside it. */
 function registerRendererProtocol(): void {
   const root = join(__dirname, "..", "renderer");
@@ -524,6 +745,14 @@ app.whenReady().then(() => {
   applyLoginItem();
   createWindow();
   workspace.reload();
+
+  // What a closed application missed. Nothing here needs to settle — it was
+  // entered before this run began — but a laboratory that opened the uploader
+  // itself is already looking at the figure and does not need the corner too,
+  // so only a run the login item started raises it.
+  lastWaiting = waitingCount() ?? 0;
+  if (lastWaiting > 0 && startedHidden()) armSettleTimer();
+
   startConnectivityMonitor();
   startFileWatcher();
   startScheduler();
@@ -738,6 +967,14 @@ function reloadAndNotify(trigger: string): void {
   send("amrss:data", { snapshot, trigger });
   send("amrss:status", statusPayload(store.read()));
   refreshTray();
+
+  // Only a change the watcher saw arms the prompt. A reload somebody asked
+  // for is a person already sitting in front of the application, who does not
+  // need a window in the corner telling them what they just did.
+  const waiting = waitingCount() ?? 0;
+  if (trigger === "watcher" && waiting > lastWaiting) armSettleTimer();
+  lastWaiting = waiting;
+  refreshPrompt();
 }
 
 function startScheduler(): void {
@@ -900,6 +1137,7 @@ function statusPayload(state: UploaderState) {
     },
     realtime: state.realtime,
     background: { ...state.background, ...loginItemState() },
+    prompt: state.prompt,
     connectivitySettings: state.connectivity,
     analysis: state.analysis,
     approval: state.approval,
@@ -937,6 +1175,7 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     schedule: { ...previous.schedule, ...(patch.schedule ?? {}) },
     realtime: { ...previous.realtime, ...(patch.realtime ?? {}) },
     background: { ...previous.background, ...(patch.background ?? {}) },
+    prompt: { ...previous.prompt, ...(patch.prompt ?? {}) },
     connectivity: { ...previous.connectivity, ...(patch.connectivity ?? {}) },
     analysis: { ...previous.analysis, ...(patch.analysis ?? {}) },
   };
@@ -956,6 +1195,19 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     reloadAndNotify("settings");
   }
   if (patch.connectivity !== undefined || patch.apiUrl !== undefined) startConnectivityMonitor();
+
+  if (patch.prompt !== undefined) {
+    // A prompt turned off should go away now, not at the end of its own
+    // reminder interval.
+    if (!next.prompt.enabled) {
+      stopReminder();
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = null;
+      closePrompt();
+    } else {
+      startReminder();
+    }
+  }
 
   if (patch.background !== undefined) {
     // Turning the tray off while the window is hidden would leave the
@@ -1666,7 +1918,14 @@ ipcMain.handle("mapping:import", async () => {
  * writes another result. An automatic upload will not send without a current
  * sign-off unless the facility has turned that requirement off.
  */
-ipcMain.handle("validation:approve", () => {
+/**
+ * Record the sign-off against the data as it stands.
+ *
+ * One implementation, because there are two places it can be given — the
+ * Validation screen and the prompt — and an approval recorded two ways is an
+ * approval that means two different things.
+ */
+function approveCurrentData(): { ok: boolean; message: string } {
   const state = store.read();
   const snapshot = workspace.snapshot();
   const report = workspace.validation;
@@ -1690,7 +1949,9 @@ ipcMain.handle("validation:approve", () => {
   });
   send("amrss:status", statusPayload(store.read()));
   return { ok: true, message: "Data approved for upload." };
-});
+}
+
+ipcMain.handle("validation:approve", () => approveCurrentData());
 
 ipcMain.handle("breakpoints:status", () => workspace.snapshot().breakpoints);
 

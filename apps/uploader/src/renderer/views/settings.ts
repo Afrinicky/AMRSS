@@ -847,10 +847,43 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
     );
   }
 
+  const promptEnabled = checkbox(
+    "Offer to send when new results have been entered",
+    settings.prompt.enabled,
+    () => undefined,
+  );
+  const settleMinutes = textInput(String(settings.prompt.settleMinutes), { type: "number" });
+  const remindMinutes = textInput(String(settings.prompt.remindMinutes), { type: "number" });
+
   return card(
     "Running in the background",
-    "Closing the window puts the uploader in the notification area, where it keeps watching for new WHONET results. Open it, see what is waiting, or quit it from the icon there.",
+    "Closing the window puts the uploader in the notification area, where it keeps watching for new WHONET results and offers to send them once entry has stopped. Open it, see what is waiting, or quit it from the icon there.",
     el("div", { children }),
+    el("div", { children: [promptEnabled] }),
+    el("div", {
+      className: "inline-fields",
+      children: [
+        el("div", {
+          className: "field",
+          children: [
+            el("label", { text: "Wait until entry has stopped for (minutes)" }),
+            settleMinutes,
+            el("div", {
+              className: "help",
+              text: "The prompt appears once the WHONET file has been quiet for this long, so a bench entering twenty results is asked once rather than twenty times.",
+            }),
+          ],
+        }),
+        el("div", {
+          className: "field",
+          children: [
+            el("label", { text: "Remind about waiting results every (minutes)" }),
+            remindMinutes,
+            el("div", { className: "help", text: "Zero asks once and does not come back." }),
+          ],
+        }),
+      ],
+    }),
     button(
       "Save",
       async () => {
@@ -858,6 +891,11 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
           background: {
             runInTray: (runInTray.querySelector("input") as HTMLInputElement).checked,
             startAtLogin: (startAtLogin.querySelector("input") as HTMLInputElement).checked,
+          },
+          prompt: {
+            enabled: (promptEnabled.querySelector("input") as HTMLInputElement).checked,
+            settleMinutes: Math.max(1, Number(settleMinutes.value) || 5),
+            remindMinutes: Math.max(0, Number(remindMinutes.value) || 0),
           },
         });
         await context.refresh();

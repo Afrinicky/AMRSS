@@ -89,6 +89,30 @@ export interface BackgroundSettings {
   startAtLogin: boolean;
 }
 
+/**
+ * When the uploader offers to send, and how often it asks again.
+ *
+ * WHONET is typed into all day, and a prompt that appeared on every keystroke
+ * would be closed unread within a week — at which point the laboratory is
+ * worse off than with no prompt at all. So the uploader waits for entry to
+ * settle: a quiet period after the last write to the file, and only then one
+ * prompt naming how many results are waiting.
+ *
+ * Five minutes is the default because it is longer than the gap between two
+ * results of the same batch being typed, and shorter than the gap between one
+ * bench session and the next. A laboratory that enters results in a different
+ * rhythm can change it.
+ */
+export interface PromptSettings {
+  /** Offer to send when new results settle. */
+  enabled: boolean;
+  /** Quiet period after the last write to the WHONET file, in minutes. */
+  settleMinutes: number;
+  /** How often to come back about results still waiting, in minutes. Zero
+   * never comes back: the first offer is the only one. */
+  remindMinutes: number;
+}
+
 /** Which layer of `deployment.ts`'s ladder supplied the address in force. */
 export type ConnectionSource =
   | "unset"
@@ -154,6 +178,7 @@ export interface UploaderState {
   schedule: SyncSchedule;
   realtime: RealtimeSettings;
   background: BackgroundSettings;
+  prompt: PromptSettings;
   connectivity: ConnectivitySettings;
   analysis: AnalysisOptions;
   /** Days a laboratory may keep working offline before it must reach the
@@ -242,6 +267,7 @@ const EMPTY_STATE: UploaderState = {
   schedule: DEFAULT_SCHEDULE,
   realtime: { enabled: true, pollSeconds: 30 },
   background: { runInTray: true, startAtLogin: true },
+  prompt: { enabled: true, settleMinutes: 5, remindMinutes: 60 },
   connectivity: { pollSeconds: 30, audibleAlert: true, alertIntervalSeconds: 60 },
   analysis: DEFAULT_ANALYSIS_OPTIONS,
   offlineGraceDays: 30,
@@ -317,6 +343,7 @@ export class LocalStore {
       schedule: { ...DEFAULT_SCHEDULE, ...(stored.schedule ?? {}) },
       realtime: { ...EMPTY_STATE.realtime, ...(stored.realtime ?? {}) },
       background: { ...EMPTY_STATE.background, ...(stored.background ?? {}) },
+      prompt: { ...EMPTY_STATE.prompt, ...(stored.prompt ?? {}) },
       connectivity: { ...EMPTY_STATE.connectivity, ...(stored.connectivity ?? {}) },
       analysis: { ...DEFAULT_ANALYSIS_OPTIONS, ...(stored.analysis ?? {}) },
     });

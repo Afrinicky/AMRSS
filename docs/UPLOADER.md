@@ -575,6 +575,45 @@ window comes back, the icon goes, and closing the window quits.
 
 ---
 
+## The prompt in the corner
+
+Running in the background is only half of it. The other half is that nobody
+should have to go looking: when results have been entered and are waiting, the
+uploader says so, where a desktop says everything else.
+
+**When it appears.** The file watcher sees every WHONET write. Each one restarts
+a quiet period — five minutes by default — and the prompt appears once that
+period passes without another write. A bench entering twenty results therefore
+gets one prompt after the last of them, not twenty. A reload somebody asked for
+never raises it: a person already in front of the application does not need a
+window telling them what they just did, and for the same reason the prompt
+stays away while the uploader itself is the window in front. The exception is
+start-up: a run the login item started raises whatever was entered while the
+computer was off.
+
+**What it offers.** The number waiting, the facility it would send as, and one
+button:
+
+- Nothing in the way — *Send now*. The same gate, the same batch, the same log
+  entry as the Upload screen; there is no second, laxer path to transmission.
+- Waiting only on the sign-off, with no must-fix finding outstanding — *Approve
+  and send*. The figures being signed off are on the prompt, which is the point
+  of taking the sign-off there at all.
+- Anything else — a record to correct, an expired session, an incomplete
+  mapping — the prompt says so and opens the uploader at the screen that can
+  resolve it. A corner of the screen is not where a mapping gets fixed.
+
+**If it is dismissed.** *Not now* is not a refusal. The results stay waiting and
+the prompt returns on the reminder interval — hourly by default — until they
+are sent or there is nothing left to send. It never takes focus, so a keystroke
+meant for WHONET lands in WHONET.
+
+Settings → Alerts & analysis → *Running in the background* carries all three:
+whether to offer at all, the quiet period, and the reminder interval. A reminder
+interval of zero reminds once and then waits for the next entry.
+
+---
+
 ## Development
 
 ```bash

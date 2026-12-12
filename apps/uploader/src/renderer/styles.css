@@ -2774,3 +2774,133 @@ td.insufficient {
     gap: 6px;
   }
 }
+
+/* --- The corner prompt ---------------------------------------------------
+ *
+ * Its own window, 380px wide, at the corner of the screen. It borrows the
+ * palette and nothing else: the application's cards, tables and navigation
+ * have no meaning in a window that holds one sentence and two buttons, and
+ * loading them here would make a notification look like a page.
+ */
+
+.prompt-body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  /* The window is frameless, so the border is the window's edge. */
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+#prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 18px;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.prompt-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  /* The whole strip drags the window, so a prompt that lands over the field
+   * somebody is typing into can be moved rather than endured. */
+  -webkit-app-region: drag;
+}
+
+.prompt-mark {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--brand-700);
+}
+
+.prompt-facility {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.prompt-close {
+  -webkit-app-region: no-drag;
+  appearance: none;
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-muted);
+  transition: color 140ms ease;
+}
+
+.prompt-close:hover {
+  color: var(--ink);
+}
+
+.prompt-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.prompt-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.prompt-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.prompt-button {
+  appearance: none;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 9px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.prompt-button.primary {
+  flex: 1;
+  border: 1px solid var(--brand-700);
+  background: var(--brand-700);
+  color: #ffffff;
+}
+
+.prompt-button.primary:hover:not(:disabled) {
+  background: var(--brand-800);
+}
+
+.prompt-button.ghost {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.prompt-button.ghost:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.prompt-button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
