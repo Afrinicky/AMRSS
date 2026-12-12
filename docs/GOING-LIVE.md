@@ -295,8 +295,15 @@ Then the things that are not the software's to do for you:
       the reporting threshold" and look broken. **Administration → Reporting
       thresholds** is where a superadmin chooses it, together with the n<5
       small-cell privacy floor. A change publishes a dated rule set with the
-      reason and the publisher's name; it never edits the rule in force, so
-      figures already circulated keep citing the rule that produced them.
+      reason and the publisher's name and supersedes the one in force; it
+      never edits it, so figures already circulated keep citing the rule that
+      produced them. What is published governs every figure at once — the
+      antibiogram, the breakdowns, the map, the trends and the reports are
+      recomputed from the isolates under it, whatever period the data covers
+      and whether the results arrived last year or this afternoon. The
+      effective date may be in the past: it records when the programme
+      considers the rule to apply from, and changes nothing about the fact
+      that the rule is in force from the moment it is published.
 - [ ] **Review the data headers.** **Administration → Data headers** lists
       what the platform collects and which headers a laboratory must map
       before it may upload. Twenty-two ship, keyed as the uploader's reader

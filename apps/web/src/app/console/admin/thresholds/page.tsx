@@ -98,9 +98,11 @@ export default async function ThresholdsPage() {
           <div className="border-b border-line px-4 py-3">
             <h2 className="text-sm font-semibold text-ink">Publish new thresholds</h2>
             <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-              A change publishes a new rule set with an effective date; it never edits the one in
-              force. Every figure already published cites the rule that produced it, and editing
-              that rule would restate what those figures meant.
+              A change publishes a new rule set and supersedes the one in force; it never edits
+              it, because every figure already published cites the rule that produced it. What is
+              published takes effect at once across the platform — the antibiogram, the
+              breakdowns, the map, the trends and the reports are recomputed from the isolates
+              under it, whatever period the data covers.
             </p>
           </div>
 

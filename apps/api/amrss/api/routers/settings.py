@@ -327,7 +327,9 @@ class ThresholdsUpdate(BaseModel):
     #: Recorded in the published version's description. Required, because the
     #: description is what an epidemiologist reads when a figure moves.
     reason: str
-    #: Defaults to today. Never in the past.
+    #: Defaults to today. A date in the past is accepted: it records the date
+    #: the programme considers the rule to apply from, and the rule governs
+    #: every figure from the moment it is published either way.
     effective_from: datetime.date | None = None
 
 

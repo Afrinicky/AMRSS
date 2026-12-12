@@ -25,15 +25,30 @@ published figure carries the id of the rule set that produced it (ADR-0003),
 so a threshold edited in place would silently rewrite the meaning of numbers
 already circulating in reports and ministerial briefings. Publishing instead
 leaves the old version intact and effective for the dates it governed.
+
+**What is published governs every figure, whatever period the data covers.**
+This is a surveillance platform, not a published antibiogram: the engine
+resolves one rule set — the one in force now — and recomputes from the isolates
+each time it is asked, so a threshold moved this morning is applied to last
+year's records and to results that arrive this afternoon alike. Nothing is
+stored pre-computed under an older rule, and nothing has to be rebuilt.
+
+That is also why an effective date in the past is accepted. It records the date
+the programme considers the rule to apply from — for a figure being prepared
+against a period already closed, say — and changes nothing about the fact that
+the rule is in force from the moment it is published. Publishing closes the
+version it replaces at the day before the new one takes effect, so the record
+of which rule governed which dates stays true and the engine cannot read a
+superseded one.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from amrss import platform_settings
@@ -106,6 +121,13 @@ def _effective(db: Session, component: MethodologyComponent) -> MethodologyVersi
             MethodologyVersion.component == component,
             MethodologyVersion.regional_block_id.is_(None),
             MethodologyVersion.effective_from <= today,
+            # A version closed by a later publication is no longer the rule,
+            # even though its start date has passed. Without this the page
+            # would report a threshold the engine has stopped reading.
+            or_(
+                MethodologyVersion.effective_until.is_(None),
+                MethodologyVersion.effective_until >= today,
+            ),
         )
         .order_by(
             # Matches ``amrss.analytics.methodology.resolve``, which this must
@@ -198,6 +220,8 @@ def _publish(
     effective_from: date,
     actor_label: str,
 ) -> MethodologyVersion:
+    _close_what_this_replaces(db, component=component, effective_from=effective_from)
+
     version = MethodologyVersion(
         component=component,
         version=_next_version(db, component, effective_from),
@@ -215,6 +239,60 @@ def _publish(
     db.add(version)
     db.flush()
     return version
+
+
+def _close_what_this_replaces(
+    db: Session,
+    *,
+    component: MethodologyComponent,
+    effective_from: date,
+) -> date:
+    """End every unscoped version this one supersedes, and say when.
+
+    The resolver picks the in-force version with the latest start date, which
+    is right until a rule is published with a date in the past: without this,
+    a threshold backdated to last June would sit underneath the one it was
+    meant to replace and change nothing on any screen — the worst possible
+    outcome, because the console would report it as published.
+
+    Closing is the honest way to express it. The superseded rule did govern
+    until now, so it is ended the day before the new one takes effect, or
+    yesterday where the new one is backdated. Nothing is deleted or rewritten;
+    a figure computed last week is still explained by the version that was in
+    force last week, which is what ADR-0003 asks for.
+
+    A rule replaced on the day it took effect is recorded as ending the day
+    before it began. The table's grain is a day and it governed for part of
+    one, so there is no range that states it; "it never governed a day of
+    reporting" is the truest thing a date column can say about it.
+
+    A version whose start date has not arrived is left alone. It is a decision
+    the programme scheduled, the console shows it as such, and cancelling it
+    silently from an unrelated publication would be the same quiet failure in
+    the other direction.
+    """
+    today = date.today()
+    cutoff = max(effective_from, today)
+    ends_on = cutoff - timedelta(days=1)
+
+    superseded = db.scalars(
+        select(MethodologyVersion).where(
+            MethodologyVersion.component == component,
+            MethodologyVersion.regional_block_id.is_(None),
+            # Everything that is in force, or will be before the new rule
+            # starts. The second half matters on its own: a rule published
+            # this morning starts today, and a rule backdated this afternoon
+            # has to supersede it even though their start dates are equal.
+            MethodologyVersion.effective_from <= max(ends_on, today),
+            or_(
+                MethodologyVersion.effective_until.is_(None),
+                MethodologyVersion.effective_until > ends_on,
+            ),
+        )
+    ).all()
+    for row in superseded:
+        row.effective_until = ends_on
+    return ends_on
 
 
 def publish_thresholds(
@@ -261,11 +339,6 @@ def publish_thresholds(
         )
 
     effective_from = effective_from or date.today()
-    if effective_from < date.today():
-        raise ThresholdValidationError(
-            "A threshold cannot be backdated. Figures already published were computed under "
-            "the rule in force at the time, and backdating would make them unexplainable."
-        )
 
     current = read_thresholds(db)
     published: list[str] = []
@@ -317,6 +390,13 @@ def publish_thresholds(
     # owns, and a second form writing the same setting row would mean whichever
     # was saved last silently reverted the other. This page reports it so all
     # three can be read together, and links to the one place that sets it.
+
+    if published and effective_from < date.today():
+        notes.append(
+            f"Recorded as in force from {effective_from.isoformat()}. Every figure on the "
+            "platform already obeys it: the engine recomputes from the isolates under the rule "
+            "in force now, whatever period the data covers."
+        )
 
     if not published and not changed:
         notes.append("Nothing changed, so no new rule set was published.")
