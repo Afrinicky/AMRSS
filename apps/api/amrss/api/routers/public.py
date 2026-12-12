@@ -5,8 +5,8 @@ national AMR report publishes anyway — percent-susceptible by organism and
 agent, with small numbers suppressed. It covers the whole accumulated record
 unless a period is asked for, and every contributing laboratory counts towards it
 (QC/EQA status is compliance, not eligibility — SDD 6.6). It exists so the public
-dashboard can be served from the edge without waiting on a signed-in request,
-which is what lets that dashboard be fast.
+dashboard can be read without a login, and it is served uncached: the figures
+here follow the methodology in force at the moment of the request.
 
 Two things make it safe to leave open, and both are structural rather than
 promised:
@@ -56,29 +56,30 @@ from amrss.api.scope_resolution import public_regional_scope
 from amrss.models.enums import CareSetting, OrganismKingdom
 
 
-def _cacheable(response: Response) -> None:
-    """Let anything between here and the reader hold on to a public response.
+def _realtime(response: Response) -> None:
+    """Forbid every cache between here and the reader from holding this answer.
 
-    Safe on this router and only on this router: every endpoint below is the
-    regional aggregate served to an anonymous caller, identical for everyone, with
-    no cookie and no token in the request. The signed-in console must never get
-    these headers — its answers are scoped to the caller — which is why this is
-    attached to the public router rather than applied globally.
+    This is a surveillance platform, not a published report. A superadmin who
+    raises the reporting threshold, or a laboratory whose upload is accepted,
+    changes every figure below at once, and the public pages have to show that
+    change on the next visit rather than at the end of a cache window. Nothing
+    here is pre-computed — each request resolves the methodology in force now and
+    recomputes from the isolates — so the only thing that could make a public
+    figure stale is a copy held somewhere in front of it. These directives say
+    there is to be no such copy: ``no-store`` for the browser and any proxy,
+    ``no-cache`` and ``must-revalidate`` for anything that stores regardless, and
+    ``s-maxage=0`` for the CDN that reads only the shared directive.
 
-    The three directives do different jobs. ``max-age`` is for a browser or the
-    dashboard's own fetch cache. ``s-maxage`` is for a shared cache and is longer,
-    matching the ten-minute window the public pages already revalidate on.
-    ``stale-while-revalidate`` is the one that matters most on a free tier: it
-    lets a cache serve the previous answer instantly and refresh behind the
-    reader, so a visitor arriving while the API is waking gets last hour's figures
-    at once rather than watching a cold start.
+    The cost is accepted deliberately. A public visitor arriving while a free-tier
+    instance is asleep now waits out the cold start instead of being served the
+    previous answer from the edge, and the page's unavailable state covers the
+    case where that wait runs out. A figure that contradicts the threshold shown
+    beside it is the worse failure.
     """
-    response.headers["Cache-Control"] = (
-        "public, max-age=60, s-maxage=600, stale-while-revalidate=3600"
-    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, s-maxage=0"
 
 
-router = APIRouter(prefix="/public", tags=["public"], dependencies=[Depends(_cacheable)])
+router = APIRouter(prefix="/public", tags=["public"], dependencies=[Depends(_realtime)])
 
 
 @router.get("/antibiogram", response_model=AntibiogramResponse)

@@ -1,17 +1,17 @@
-// Wake the surveillance API before the static build reads from it.
+// Wake the surveillance API around a deployment.
 //
-// The public pages are prerendered at build time, and each one fetches from the
-// regional API. On the free tier that API sleeps after inactivity and takes the
-// better part of a minute to cold-start — longer than the per-page build budget,
-// so a build that started against a sleeping API would time out prerendering the
-// first page and fail. Waking it once here, before `next build` runs, means all
-// of the pages that follow prerender against a warm API and capture real data
-// rather than the "being prepared" fallback.
+// The public pages are rendered on every request, so nothing is captured at
+// build time — but the first visitor after a deployment is served by whatever
+// state the API is in. On the free tier it sleeps after inactivity and takes the
+// better part of a minute to cold-start, and because no cached copy stands in
+// front of the pages any more, that wait is theirs. Waking it once here, before
+// `next build` runs, means the instance is up by the time the new deployment
+// goes live; the runtime heartbeat keeps it so afterwards.
 //
 // This never fails the build. If the API cannot be woken — it is genuinely down,
-// or the URL is unset for a local build — we exit cleanly and let each page fall
-// back on its own; ISR then heals those pages within a revalidation window once
-// the API is reachable again. Warming is an optimisation, not a dependency.
+// or the URL is unset for a local build — we exit cleanly; each page still
+// guards its own fetch and renders its unavailable state, and the next visit
+// tries again. Warming is an optimisation, not a dependency.
 
 const apiUrl = process.env.AMRSS_API_URL;
 
@@ -21,8 +21,8 @@ if (!apiUrl) {
 }
 
 // A real endpoint, not just liveness: a 200 here proves the app is up AND its
-// database is reachable, which is what the prerender actually needs. It is also
-// small and cache-friendly, so warming with it is cheap.
+// database is reachable, which is what the first visitor actually needs. It is
+// also the smallest of the public answers, so warming with it is cheap.
 const probe = `${apiUrl.replace(/\/$/, "")}/api/v1/public/reference`;
 
 // Budget generously: a cold start can take most of a minute, and this runs once

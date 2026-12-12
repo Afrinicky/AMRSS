@@ -212,6 +212,13 @@ export interface PlatformMapping {
   observedCount: number;
 }
 
+/** The reporting threshold in force, with the version that set it. */
+export interface PlatformReportingThreshold {
+  minimumIsolates: number;
+  version: string;
+  effectiveFrom: string | null;
+}
+
 export interface AuditEntry {
   id: string;
   recordedAt: string;
@@ -564,6 +571,40 @@ export class PlatformClient {
     return result.ok
       ? { ok: true, status: result.status, data: camelAll<DataHeader>(result.data.fields) }
       : result;
+  }
+
+  /**
+   * The programme's reporting threshold, as the platform states it now.
+   *
+   * Every authenticated account may read the thresholds, because a cell marked
+   * "below the reporting threshold" cannot be read without knowing what the
+   * threshold is. Only the reporting number is taken here: the small-cell floor
+   * governs what the platform publishes, not what a laboratory may see of its
+   * own data, and the map bands are the map's.
+   */
+  async reportingThreshold(): Promise<PlatformResult<PlatformReportingThreshold>> {
+    const result = await this.get<Record<string, unknown>>("/settings/thresholds");
+    if (!result.ok) return result;
+    const reading = camel<{ value?: unknown; source?: unknown; effectiveFrom?: unknown }>(
+      (result.data.reporting ?? {}) as Record<string, unknown>,
+    );
+    const minimum = Math.round(Number(reading.value));
+    if (!Number.isFinite(minimum) || minimum < 1) {
+      return {
+        ok: false,
+        status: result.status,
+        error: "The platform did not state a reporting threshold.",
+      };
+    }
+    return {
+      ok: true,
+      status: result.status,
+      data: {
+        minimumIsolates: minimum,
+        version: typeof reading.source === "string" ? reading.source : "",
+        effectiveFrom: typeof reading.effectiveFrom === "string" ? reading.effectiveFrom : null,
+      },
+    };
   }
 
   async mappings(status?: string | null): Promise<PlatformResult<PlatformMapping[]>> {

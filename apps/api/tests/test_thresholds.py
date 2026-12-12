@@ -247,14 +247,6 @@ class TestTheGuards:
         with pytest.raises(governance.ThresholdValidationError, match="cannot sit above"):
             _publish(db_session, reporting=10, small_cell=20)
 
-    def test_a_threshold_cannot_be_backdated(self, db_session):
-        with pytest.raises(governance.ThresholdValidationError, match="backdated"):
-            _publish(
-                db_session,
-                reporting=20,
-                effective_from=date.today() - timedelta(days=1),
-            )
-
     def test_lowering_the_privacy_floor_is_allowed_and_says_what_it_costs(self, db_session):
         # Allowed because the programme owns the judgement, and reported
         # because the person making it is moving a patient-safety control, not
@@ -287,6 +279,97 @@ class TestEveryScreenObeys:
         assert methodology_engine.resolve(db_session).minimum_isolates == 30
         future = methodology_engine.resolve(db_session, as_of=date.today() + timedelta(days=7))
         assert future.minimum_isolates == 12
+
+
+class TestBackdating:
+    """A date in the past is a record, not a restriction.
+
+    This is a surveillance platform, not a published antibiogram. One rule set
+    is in force and every figure is recomputed from the isolates under it, so
+    a threshold moved today governs last year's records and this afternoon's
+    alike. The effective date says when the programme considers the rule to
+    apply from; it must never decide whether the rule applies at all.
+    """
+
+    def test_a_threshold_may_be_backdated(self, db_session):
+        change = _publish(
+            db_session,
+            reporting=20,
+            effective_from=date.today() - timedelta(days=30),
+        )
+
+        assert change.published_versions
+
+    def test_a_backdated_threshold_is_the_one_the_engine_reads(self, db_session):
+        _publish(db_session, reporting=20, effective_from=date.today() - timedelta(days=30))
+        db_session.flush()
+
+        assert methodology_engine.resolve(db_session).minimum_isolates == 20
+        assert governance.read_thresholds(db_session).reporting.value == 20
+
+    def test_it_wins_against_a_rule_published_earlier_the_same_day(self, db_session):
+        # The case the ordering alone gets wrong. The morning's rule starts
+        # today; the afternoon's is backdated to last month and would sit
+        # underneath it, leaving a published threshold with no effect on any
+        # screen — and the console reporting success.
+        _publish(db_session, reporting=20)
+        db_session.flush()
+        _publish(db_session, reporting=8, effective_from=date.today() - timedelta(days=30))
+        db_session.flush()
+
+        assert methodology_engine.resolve(db_session).minimum_isolates == 8
+
+    def test_it_says_that_every_figure_already_obeys_it(self, db_session):
+        change = _publish(
+            db_session,
+            reporting=20,
+            effective_from=date.today() - timedelta(days=30),
+        )
+
+        assert any("already obeys it" in note for note in change.notes)
+
+    def test_publishing_for_today_says_nothing_extra(self, db_session):
+        change = _publish(db_session, reporting=20)
+
+        assert change.notes == []
+
+    def test_what_it_replaces_is_closed_rather_than_rewritten(self, db_session):
+        # ADR-0003: a figure computed last week is still explained by the rule
+        # in force last week. The superseded version keeps its parameters, its
+        # description and its start date, and gains an end.
+        _publish(db_session, reporting=20, effective_from=date.today() - timedelta(days=30))
+        db_session.flush()
+
+        replaced = db_session.scalars(
+            select(MethodologyVersion).where(
+                MethodologyVersion.component == MethodologyComponent.ANTIBIOGRAM,
+                MethodologyVersion.version == "0.1-provisional",
+            )
+        ).one()
+        assert replaced.parameters["minimum_isolates"] == START_REPORTING
+        assert replaced.effective_from == date(2020, 1, 1)
+        assert replaced.effective_until == date.today() - timedelta(days=1)
+
+    def test_the_dates_it_governed_still_read_true(self, db_session):
+        _publish(db_session, reporting=20, effective_from=date.today() - timedelta(days=30))
+        db_session.flush()
+
+        # Before the backdated rule's own start, the rule that really was in
+        # force then is still the one resolved.
+        earlier = methodology_engine.resolve(db_session, as_of=date.today() - timedelta(days=90))
+        assert earlier.minimum_isolates == START_REPORTING
+
+    def test_a_scheduled_change_is_not_cancelled_by_a_backdated_one(self, db_session):
+        # A future-dated version is a decision the programme made deliberately.
+        # Superseding what is in force must not quietly revoke it.
+        _publish(db_session, reporting=12, effective_from=date.today() + timedelta(days=7))
+        db_session.flush()
+        _publish(db_session, reporting=8, effective_from=date.today() - timedelta(days=30))
+        db_session.flush()
+
+        assert methodology_engine.resolve(db_session).minimum_isolates == 8
+        later = methodology_engine.resolve(db_session, as_of=date.today() + timedelta(days=7))
+        assert later.minimum_isolates == 12
 
 
 class TestWhoMayMoveThem:

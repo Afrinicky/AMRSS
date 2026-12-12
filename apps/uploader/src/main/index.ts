@@ -113,7 +113,14 @@ import {
 } from "../core/session";
 import { PlatformClient } from "../core/platform";
 import type { PlatformResult } from "../core/session";
-import { daysUntilDue, LocalStore, setupComplete, type UploaderState, verifyLog } from "../core/store";
+import {
+  analysisOptions,
+  daysUntilDue,
+  LocalStore,
+  setupComplete,
+  type UploaderState,
+  verifyLog,
+} from "../core/store";
 import { uploadableRecords } from "../core/validation";
 import {
   mappingProblems,
@@ -910,10 +917,22 @@ function startConnectivityMonitor(): void {
       await session.upgradeIfPossible(state.apiUrl);
     }
 
+    // A threshold the programme publishes governs every figure from the moment
+    // it is published, including the ones on this machine. Asked for again once
+    // the cached copy is stale rather than on every tick, and only while there
+    // is a signed-in session to ask with.
+    const cachedAt = state.reportingThreshold?.readAt;
+    const stale = !cachedAt || Date.now() - Date.parse(cachedAt) > THRESHOLD_STALE_MS;
+    if (result.online && session.isOnline && stale && (await refreshReportingThreshold())) {
+      // Every percentage on screen was computed against the old number.
+      reloadAndNotify("thresholds");
+      return;
+    }
+
     // Sent on every tick rather than only on change: the payload also carries
     // the workspace, the schedule and the upload gate, and the shell redraws
     // its header from it.
-    send("amrss:status", statusPayload(state));
+    send("amrss:status", statusPayload(store.read()));
   };
 
   void run();
@@ -1167,6 +1186,16 @@ function statusPayload(state: UploaderState) {
     prompt: state.prompt,
     connectivitySettings: state.connectivity,
     analysis: state.analysis,
+    // The programme's number, not a setting. Carried with its provenance
+    // because a laboratory looking at a cell marked "withheld" is entitled to
+    // know on whose authority, and whether this machine has heard recently.
+    reportingThreshold: {
+      minimumIsolates: analysisOptions(state).minimumIsolates,
+      source: state.reportingThreshold ? "platform" : "shipped",
+      version: state.reportingThreshold?.version ?? null,
+      effectiveFrom: state.reportingThreshold?.effectiveFrom ?? null,
+      readAt: state.reportingThreshold?.readAt ?? null,
+    },
     approval: state.approval,
     approvalCurrent: approvalIsCurrent(state.approval, snapshot.fingerprint),
     gate: currentGate(state),
@@ -1280,6 +1309,36 @@ async function refreshDataHeaders(): Promise<DataHeader[]> {
   store.write({ ...state, dataHeaders: result.data, dataHeadersReadAt: new Date().toISOString() });
   return result.data;
 }
+
+/**
+ * Read the programme's reporting threshold and cache it.
+ *
+ * Returns whether the number changed, because that is the only case worth
+ * redrawing for: every percentage on the Analysis screen is computed against
+ * it, and a laboratory looking at a figure should not have to reopen the
+ * application to see it obey a decision the programme published this morning.
+ *
+ * Failure is silent for the same reason it is for the data headers. The cached
+ * threshold, or the shipped one, is a working answer, and a laboratory on a bad
+ * line should not be told its analysis is broken.
+ */
+async function refreshReportingThreshold(): Promise<boolean> {
+  const result = await platform.reportingThreshold();
+  if (!result.ok) return false;
+  const state = store.read();
+  const before = state.reportingThreshold?.minimumIsolates;
+  store.write({
+    ...state,
+    reportingThreshold: { ...result.data, readAt: new Date().toISOString() },
+  });
+  return before !== result.data.minimumIsolates;
+}
+
+/** How long a cached reporting threshold is taken on trust before the
+ *  connectivity tick asks the platform again. Long enough that a laboratory
+ *  costs the API one small request an hour, short enough that a threshold
+ *  published in the morning is in force at the bench the same morning. */
+const THRESHOLD_STALE_MS = 10 * 60 * 1000;
 
 /** The headers to work from now: the platform's if they have ever been read,
  * the installer's otherwise. */
@@ -1561,8 +1620,10 @@ ipcMain.handle(
         // The same moment is the right one for the data headers: a programme
         // that relabelled one, or made one compulsory, has said so by now and
         // the mapping screen should be drawn from its answer rather than the
-        // installer's.
+        // installer's. And for the reporting threshold, which decides every
+        // percentage the laboratory is about to look at.
         await refreshDataHeaders();
+        await refreshReportingThreshold();
       }
       adoptFacilityIdentity(outcome.session.profile.facility);
       reloadAndNotify("sign-in");
@@ -2937,7 +2998,7 @@ ipcMain.handle("export:antibiogram", async (_event, filters) => {
   return saveWorkbook(`amrss-antibiogram-${stamp()}.xlsx`, () =>
     antibiogramWorkbook(
       workspace.filtered(filters ?? {}),
-      state.analysis,
+      analysisOptions(state),
       filters ?? {},
       workspace.breakpointIndex,
     ),
@@ -2947,7 +3008,7 @@ ipcMain.handle("export:antibiogram", async (_event, filters) => {
 ipcMain.handle("export:analytics", async (_event, filters) => {
   const state = store.read();
   return saveWorkbook(`amrss-analysis-${stamp()}.xlsx`, () =>
-    analyticsWorkbook(workspace.filtered(filters ?? {}), state.analysis, filters ?? {}),
+    analyticsWorkbook(workspace.filtered(filters ?? {}), analysisOptions(state), filters ?? {}),
   );
 });
 
@@ -2961,7 +3022,7 @@ ipcMain.handle(
     return saveWorkbook(`amrss-trend-${input.antibioticCode}-${stamp()}.xlsx`, () =>
       trendWorkbook(
         workspace.filtered((input.filters ?? {}) as never),
-        state.analysis,
+        analysisOptions(state),
         (input.filters ?? {}) as never,
         input.antibioticCode,
         input.bucket ?? "month",

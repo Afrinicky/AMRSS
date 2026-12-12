@@ -55,20 +55,38 @@ export interface AnalysisFilters {
   ageBand?: AgeBand | null;
 }
 
-export interface AnalysisOptions {
+/** The counting rules a facility decides for itself. */
+export interface FacilityAnalysisSettings {
   /** Count one isolate per patient per organism, the surveillance convention.
    * Repeat isolates from the same patient describe one infection being treated,
    * not two infections, and counting them all overstates resistance wherever
    * treatment failures are re-cultured. */
   firstIsolateOnly: boolean;
+}
+
+export interface AnalysisOptions extends FacilityAnalysisSettings {
   /** Below this many interpretable results, a percentage is withheld rather
-   * than published. A 100% resistance rate over two isolates is not a finding. */
+   * than published. A 100% resistance rate over two isolates is not a finding.
+   *
+   * Not a local decision. This is the programme's reporting threshold, read
+   * from the platform and cached — see `reportingThreshold` in `core/store`.
+   * A laboratory working to its own number would read its own data differently
+   * from the way the programme reads the same data, which is the one thing a
+   * surveillance client must never do. */
   minimumIsolates: number;
 }
 
-export const DEFAULT_ANALYSIS_OPTIONS: AnalysisOptions = {
+export const DEFAULT_FACILITY_ANALYSIS: FacilityAnalysisSettings = {
   firstIsolateOnly: true,
-  minimumIsolates: 30,
+};
+
+/** The threshold the installer ships with, in force only until this
+ *  installation has read the platform's once. */
+export const SHIPPED_REPORTING_THRESHOLD = 30;
+
+export const DEFAULT_ANALYSIS_OPTIONS: AnalysisOptions = {
+  ...DEFAULT_FACILITY_ANALYSIS,
+  minimumIsolates: SHIPPED_REPORTING_THRESHOLD,
 };
 
 /** One isolate, reduced to what analysis needs, with its results interpreted. */

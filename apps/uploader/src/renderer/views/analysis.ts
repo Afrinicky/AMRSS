@@ -219,7 +219,9 @@ function filterBar(
         overview.options.firstIsolateOnly
           ? "first-isolate deduplication"
           : "including repeat isolates"
-      } · percentages withheld below ${overview.options.minimumIsolates} interpretable results` +
+      } · percentages withheld below the national reporting threshold of ${
+        overview.options.minimumIsolates
+      } interpretable results` +
       (context.status.workspace.breakpoints.loaded
         ? ""
         : " · no breakpoint table loaded, so most results are still pending"),

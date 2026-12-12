@@ -5,11 +5,18 @@ asking. Their safety is entirely that the scope they build carries no facility
 and no district and always suppresses — a property of ``public_regional_scope``,
 checked here so a later edit that loosens it fails loudly rather than quietly
 publishing a single laboratory's numbers.
+
+The other public guarantee is at the bottom: these answers may not be cached.
+A threshold the superadmin publishes governs every figure at once, and a copy
+held in front of the API would keep showing the old one.
 """
 
 import uuid
 
+from fastapi import Response
+
 from amrss.analytics.antibiogram import AggregationLevel
+from amrss.api.routers.public import _realtime
 from amrss.api.scope_resolution import public_regional_scope
 
 
@@ -62,3 +69,17 @@ def test_the_public_scope_survives_an_empty_deployment():
     scope = public_regional_scope(_StubDb(None))  # type: ignore[arg-type]
     assert scope.regional_block_id is None
     assert scope.level is AggregationLevel.REGIONAL
+
+
+def test_a_public_answer_may_not_be_stored_anywhere():
+    """Every figure is recomputed per request under the methodology in force, so
+    the only way a public page can show a superseded threshold is a cache in
+    front of it. ``no-store`` covers browsers and proxies; ``s-maxage=0`` covers
+    a CDN reading only the shared directive."""
+    response = Response()
+    _realtime(response)
+
+    directives = {part.strip() for part in response.headers["cache-control"].split(",")}
+    assert "no-store" in directives
+    assert "s-maxage=0" in directives
+    assert not any(d.startswith("stale-while-revalidate") for d in directives)

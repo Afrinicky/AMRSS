@@ -274,10 +274,12 @@ What was changed, all in the API:
   activating or deactivating a facility all clear it immediately.
 - Responses are **gzipped**, taking the regional antibiogram from ~36 KB to
   ~7 KB on the wire.
-- Public endpoints send `Cache-Control` with `stale-while-revalidate`, so a
-  shared cache can serve the last good answer instantly while refreshing behind
-  the reader — which is what turns a cold start into stale figures rather than a
-  wait.
+- Public endpoints send `Cache-Control: no-store`, and the public pages are
+  rendered on every request. This is deliberate: a threshold the superadmin
+  publishes governs every figure on the platform from that moment, and a copy
+  held in front of the API would keep showing the superseded one. The cost is
+  that a visitor arriving while a free-tier instance is asleep waits out the
+  cold start; the ten-minute heartbeat is what keeps that rare.
 
 Measured on the same machine and dataset, before and after:
 
@@ -609,9 +611,11 @@ Stated plainly, because a deployment plan that hides them is worse than no plan.
   a second instance, or the limit multiplies by the instance count.
 - **Sleeping still costs the first visitor outside the heartbeat window** a
   cold start of roughly a minute, and the container runs migrations on the way
-  up. §2.1 keeps the API awake through the day and the dashboard handles a wake
-  gracefully when one happens anyway, but neither makes it free: a paid instance
-  type is what removes the sleep entirely.
+  up. The public pages hold no cached copy to serve in the meantime — the
+  figures have to follow the thresholds in force now — so the visitor waits, and
+  sees the dashboard's unavailable state if the wait runs out. §2.1 keeps the API
+  awake through the day, but a paid instance type is what removes the sleep
+  entirely.
 - **The repository root still carries a second `Dockerfile` and
   `docker-compose.yml`** which build the laboratory service under `src/`, not
   this platform. Use `infra/render/`, `infra/docker/` or `infra/fly/` for the

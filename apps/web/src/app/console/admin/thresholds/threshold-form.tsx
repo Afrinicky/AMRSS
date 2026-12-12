@@ -127,7 +127,10 @@ export function ThresholdForm({ thresholds }: { thresholds: ReportingThresholds 
             In force from
           </label>
           <input id="effective_from" name="effective_from" type="date" className={FIELD} />
-          <p className={HELP}>Today, unless a date is given. Never in the past.</p>
+          <p className={HELP}>
+            Today, unless a date is given. A past date is allowed and records when the programme
+            considers the rule to apply from; either way it governs every figure from now.
+          </p>
         </div>
       </div>
 

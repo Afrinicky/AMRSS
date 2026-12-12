@@ -7,10 +7,13 @@ import { PublicShell } from "@/components/public-shell";
 import { PublicUnavailable } from "@/components/public-unavailable";
 import { publicApi } from "@/lib/public-api";
 
-export const revalidate = 600; // 10 min; see PUBLIC_REVALIDATE_SECONDS
-// Raise the per-invocation limit from the Hobby default (10s) so a runtime
-// ISR revalidation has room to wait out a cold start or a heavy antibiogram
-// computing on the free tier, rather than timing out and baking the fallback.
+// Rendered on every request. A threshold the superadmin publishes governs every
+// figure at once, so a cached copy of this page would contradict the methodology
+// stated on it.
+export const dynamic = "force-dynamic";
+// Raise the per-invocation limit from the Hobby default (10s) so a render has
+// room to wait out a cold start or a heavy antibiogram computing on the free
+// tier, rather than timing out into the unavailable state.
 export const maxDuration = 60;
 
 export const metadata = {
@@ -22,11 +25,10 @@ export const metadata = {
 /**
  * The public front door.
  *
- * Statically generated and served from the edge, so it opens instantly for
- * anyone, whatever state the surveillance service is in — the whole reason the
- * public dashboard is split from the signed-in console. It shows the regional
- * aggregate and nothing finer, and points the people who do more than read
- * towards a login.
+ * Open to anyone, with no login — the whole reason the public dashboard is
+ * split from the signed-in console. It is rendered per request, so it shows the
+ * regional aggregate as the methodology in force right now computes it, and
+ * nothing finer; the people who do more than read are pointed towards a login.
  */
 export default async function PublicOverviewPage() {
   let antibiogram, antibiotics;

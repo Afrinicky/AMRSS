@@ -211,7 +211,20 @@ export interface Status {
     audibleAlert: boolean;
     alertIntervalSeconds: number;
   };
-  analysis: { firstIsolateOnly: boolean; minimumIsolates: number };
+  /** The counting rules this facility sets for itself. */
+  analysis: { firstIsolateOnly: boolean };
+  /**
+   * The reporting threshold every percentage is computed against, and where it
+   * came from. `shipped` means this installation has never reached the
+   * platform, so the installer's number is standing in.
+   */
+  reportingThreshold: {
+    minimumIsolates: number;
+    source: "platform" | "shipped";
+    version: string | null;
+    effectiveFrom: string | null;
+    readAt: string | null;
+  };
   approval: {
     approvedAt: string;
     approvedBy: string | null;
@@ -243,7 +256,7 @@ export interface Settings {
   background: { runInTray: boolean; startAtLogin: boolean };
   prompt: { enabled: boolean; settleMinutes: number; remindMinutes: number };
   connectivity: { pollSeconds: number; audibleAlert: boolean; alertIntervalSeconds: number };
-  analysis: { firstIsolateOnly: boolean; minimumIsolates: number };
+  analysis: { firstIsolateOnly: boolean };
   offlineGraceDays: number;
   includeUntestedIsolates: boolean;
   log: UploadLogEntry[];

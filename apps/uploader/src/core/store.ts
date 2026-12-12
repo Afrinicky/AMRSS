@@ -29,7 +29,12 @@ import {
 import { dirname, join } from "node:path";
 
 import { type CorrectionBook, emptyCorrections } from "./corrections";
-import { type AnalysisOptions, DEFAULT_ANALYSIS_OPTIONS } from "./analytics";
+import {
+  type AnalysisOptions,
+  DEFAULT_FACILITY_ANALYSIS,
+  type FacilityAnalysisSettings,
+  SHIPPED_REPORTING_THRESHOLD,
+} from "./analytics";
 import { type BreakpointSet, EMPTY_BREAKPOINTS } from "./interpret";
 import type { TestingMethodPreference } from "./breakpoints";
 import type { DataHeader } from "./fields";
@@ -180,7 +185,18 @@ export interface UploaderState {
   background: BackgroundSettings;
   prompt: PromptSettings;
   connectivity: ConnectivitySettings;
-  analysis: AnalysisOptions;
+  /** The counting rules this facility sets for itself. The reporting threshold
+   * is not among them — it is the programme's, cached below. */
+  analysis: FacilityAnalysisSettings;
+  /**
+   * The programme's reporting threshold, as last read.
+   *
+   * Cached for the reason the data headers are: a laboratory analysing its own
+   * data on a morning the line is down must still read it the way the platform
+   * reads it. Null means this installation has never reached the platform, and
+   * the shipped threshold stands in until it has.
+   */
+  reportingThreshold: ReportingThreshold | null;
   /** Days a laboratory may keep working offline before it must reach the
    * server again. */
   offlineGraceDays: number;
@@ -238,6 +254,39 @@ export interface HistoryWindow {
 
 export const DEFAULT_HISTORY: HistoryWindow = { mode: "all", from: null };
 
+/**
+ * The programme's reporting threshold, as this installation last read it.
+ *
+ * The number itself is the whole of it; the rest is provenance, so the Settings
+ * screen can say which methodology version set it and when this machine last
+ * heard from the platform. A laboratory that sees a figure withheld is entitled
+ * to know on whose authority.
+ */
+export interface ReportingThreshold {
+  /** Interpretable results below which a percentage is withheld. */
+  minimumIsolates: number;
+  /** The methodology version that set it, as the platform names it. */
+  version: string;
+  /** The date the programme considers it to apply from. */
+  effectiveFrom: string | null;
+  /** When this installation read it. */
+  readAt: string;
+}
+
+/**
+ * The counting rules every analysis on this machine runs under.
+ *
+ * The one place the two halves meet: the facility's own first-isolate decision,
+ * and the programme's reporting threshold. Built here rather than read off the
+ * state so that no screen can accidentally analyse to a local number.
+ */
+export function analysisOptions(state: UploaderState): AnalysisOptions {
+  return {
+    firstIsolateOnly: state.analysis.firstIsolateOnly,
+    minimumIsolates: state.reportingThreshold?.minimumIsolates ?? SHIPPED_REPORTING_THRESHOLD,
+  };
+}
+
 /** The file the profile was detected against, and the one corrections key on. */
 export function primaryWhonetPath(state: UploaderState): string | null {
   return state.whonetDatabasePaths[0] ?? null;
@@ -269,7 +318,8 @@ const EMPTY_STATE: UploaderState = {
   background: { runInTray: true, startAtLogin: true },
   prompt: { enabled: true, settleMinutes: 5, remindMinutes: 60 },
   connectivity: { pollSeconds: 30, audibleAlert: true, alertIntervalSeconds: 60 },
-  analysis: DEFAULT_ANALYSIS_OPTIONS,
+  analysis: DEFAULT_FACILITY_ANALYSIS,
+  reportingThreshold: null,
   offlineGraceDays: 30,
   includeUntestedIsolates: false,
   dataHeaders: null,
@@ -345,7 +395,12 @@ export class LocalStore {
       background: { ...EMPTY_STATE.background, ...(stored.background ?? {}) },
       prompt: { ...EMPTY_STATE.prompt, ...(stored.prompt ?? {}) },
       connectivity: { ...EMPTY_STATE.connectivity, ...(stored.connectivity ?? {}) },
-      analysis: { ...DEFAULT_ANALYSIS_OPTIONS, ...(stored.analysis ?? {}) },
+      // Named rather than spread: files written before 0.5.6 kept a local
+      // reporting threshold in here, and it is not a setting any more.
+      analysis: {
+        firstIsolateOnly:
+          stored.analysis?.firstIsolateOnly ?? DEFAULT_FACILITY_ANALYSIS.firstIsolateOnly,
+      },
     });
   }
 

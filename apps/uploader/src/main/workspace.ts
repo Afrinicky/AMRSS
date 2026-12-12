@@ -39,7 +39,7 @@ import {
 import { applyCorrections, type AppliedDataset, type CorrectionBook } from "../core/corrections";
 import { BreakpointIndex, coverageReport, type CoverageReport } from "../core/interpret";
 import type { LocalStore, UploaderState } from "../core/store";
-import { setupComplete } from "../core/store";
+import { analysisOptions, setupComplete } from "../core/store";
 import { type ValidationReport, validate } from "../core/validation";
 import { readDatasets, type WhonetDataset, type WhonetSource } from "../core/whonet";
 
@@ -224,30 +224,31 @@ export class Workspace {
 
   analytics(state: UploaderState, filters: AnalysisFilters) {
     const scoped = this.filtered(filters);
+    const options = analysisOptions(state);
     return {
-      options: state.analysis,
+      options,
       filters,
       available: filterOptions(this.isolates),
-      summary: dashboard(scoped, state.analysis),
+      summary: dashboard(scoped, options),
       demographics: demographicBreakdown(scoped),
       specimens: specimenFrequency(scoped),
       sites: siteFrequency(scoped),
       wards: wardFrequency(scoped).slice(0, 15),
       departments: departmentFrequency(scoped).slice(0, 15),
-      organisms: organismFrequency(scoped, state.analysis),
+      organisms: organismFrequency(scoped, options),
       volume: volumeTrend(scoped),
-      phenotypes: phenotypes(scoped, state.analysis),
+      phenotypes: phenotypes(scoped, options),
       isolatesInScope: scoped.length,
-      isolatesAnalysed: forAnalysis(scoped, state.analysis).length,
+      isolatesAnalysed: forAnalysis(scoped, options).length,
     };
   }
 
   antibiogram(state: UploaderState, filters: AnalysisFilters) {
-    return antibiogram(this.filtered(filters), state.analysis);
+    return antibiogram(this.filtered(filters), analysisOptions(state));
   }
 
   antibiotics(state: UploaderState, filters: AnalysisFilters) {
-    return antibioticProfiles(this.filtered(filters), state.analysis);
+    return antibioticProfiles(this.filtered(filters), analysisOptions(state));
   }
 
   trend(
@@ -257,7 +258,12 @@ export class Workspace {
     bucket: "month" | "quarter",
   ) {
     return {
-      resistance: resistanceTrend(this.filtered(filters), antibioticCode, state.analysis, bucket),
+      resistance: resistanceTrend(
+        this.filtered(filters),
+        antibioticCode,
+        analysisOptions(state),
+        bucket,
+      ),
       volume: volumeTrend(this.filtered(filters), bucket),
     };
   }

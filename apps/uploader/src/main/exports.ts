@@ -48,7 +48,8 @@ function describeFilters(filters: AnalysisFilters): string {
 function countingRules(options: AnalysisOptions): string {
   return (
     `${options.firstIsolateOnly ? "First isolate per patient per organism" : "Every isolate"}; ` +
-    `percentages withheld below ${options.minimumIsolates} interpretable results; ` +
+    `percentages withheld below the national reporting threshold of ${options.minimumIsolates} ` +
+    `interpretable results; ` +
     `S and SDD counted as susceptible, NS counted with resistant; ` +
     `pending and not-interpretable results excluded from percentages.`
   );

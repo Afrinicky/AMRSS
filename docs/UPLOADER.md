@@ -537,6 +537,41 @@ would fail silently on every row that used it.
 
 ---
 
+## The reporting threshold
+
+Every percentage the uploader shows is withheld below a minimum number of
+interpretable results, and that minimum is **the programme's, not the
+facility's**. Settings states it; nothing there can change it.
+
+This is deliberate. A laboratory withholding at twenty while the platform
+withholds at thirty would read its own data differently from the way the
+platform reads the same data — the same isolates, two different answers, with
+nothing on either screen to explain the gap. The threshold is a surveillance
+decision, taken once at national level and published as a methodology version,
+and it governs every figure on the platform at the moment it is published,
+whatever period the data covers.
+
+How this machine learns it:
+
+- Read from `GET /settings/thresholds` at **sign-in**, with the breakpoint table
+  and the data headers — the one moment the software knows it has both a network
+  and an authenticated account.
+- Asked for again while the application is open, on the connectivity tick, once
+  the cached copy is more than ten minutes old. A threshold published this
+  morning is in force at the bench the same morning, without a restart. When the
+  number has changed, every open screen recomputes.
+- **Cached**, so a laboratory analysing its own data on a morning the line is
+  down still reads it the way the platform does. Settings names the methodology
+  version that set it and when this machine last heard.
+- Until this installation has read it once, the installer's figure of 30 stands
+  in, and Settings says so.
+
+The facility still decides whether repeat isolates from the same patient are
+counted — that is a reading of its own data, not a reporting rule — and the
+checkbox for it remains in Settings.
+
+---
+
 ## Working offline
 
 Connectivity is intermittent in the settings this software is built for, so the

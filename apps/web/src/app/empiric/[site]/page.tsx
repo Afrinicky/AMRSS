@@ -9,23 +9,14 @@ import type { InfectionSite } from "@/lib/public-api";
 import { publicApi } from "@/lib/public-api";
 import { siteSlug } from "@/lib/sites";
 
-export const revalidate = 600; // 10 min; see PUBLIC_REVALIDATE_SECONDS
-// Raise the per-invocation limit from the Hobby default (10s) so a runtime
-// ISR revalidation has room to wait out a cold start or a heavy antibiogram
-// computing on the free tier, rather than timing out and baking the fallback.
+// Rendered on every request. A threshold the superadmin publishes governs every
+// figure at once, so a cached copy of this page would contradict the methodology
+// stated on it.
+export const dynamic = "force-dynamic";
+// Raise the per-invocation limit from the Hobby default (10s) so a render has
+// room to wait out a cold start or a heavy antibiogram computing on the free
+// tier, rather than timing out into the unavailable state.
 export const maxDuration = 60;
-
-// Pre-build one page per infection site, so each opens instantly from the edge.
-export async function generateStaticParams() {
-  try {
-    const { sites } = await publicApi.empiricSites();
-    return sites.map((entry) => ({ site: siteSlug(entry.site) }));
-  } catch {
-    // The API being unreachable at build must not fail the build; the pages are
-    // generated on demand instead, and the fetch below still guards itself.
-    return [];
-  }
-}
 
 export async function generateMetadata({ params }: { params: Promise<{ site: string }> }) {
   const { site } = await params;

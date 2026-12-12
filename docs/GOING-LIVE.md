@@ -295,8 +295,18 @@ Then the things that are not the software's to do for you:
       the reporting threshold" and look broken. **Administration → Reporting
       thresholds** is where a superadmin chooses it, together with the n<5
       small-cell privacy floor. A change publishes a dated rule set with the
-      reason and the publisher's name; it never edits the rule in force, so
-      figures already circulated keep citing the rule that produced them.
+      reason and the publisher's name and supersedes the one in force; it
+      never edits it, so figures already circulated keep citing the rule that
+      produced them. What is published governs every figure at once — the
+      antibiogram, the breakdowns, the map, the trends and the reports are
+      recomputed from the isolates under it, whatever period the data covers
+      and whether the results arrived last year or this afternoon. The
+      effective date may be in the past: it records when the programme
+      considers the rule to apply from, and changes nothing about the fact
+      that the rule is in force from the moment it is published. Every
+      installed uploader follows it too, from 0.5.6: its Analysis screens read
+      the published threshold rather than a number set at the bench, and pick
+      up a change within ten minutes of it being published.
 - [ ] **Review the data headers.** **Administration → Data headers** lists
       what the platform collects and which headers a laboratory must map
       before it may upload. Twenty-two ship, keyed as the uploader's reader
@@ -348,6 +358,7 @@ confirm who is asking, which needs an administrator to be reachable.
 | Uploader freezes for minutes on Prepare or Confirm and send; pointer spins; Windows says "Not Responding" | Fixed in 0.5.3. Before it, preparing a batch re-derived a linkage key for every patient in the laboratory's whole history, every time, on the thread that draws the window — so the wait grew with every month of use and the application stopped responding while it ran. 0.5.3 derives off that thread and keeps the keys, so the first prepare counts its way through the back history once and every later one is immediate. The automatic schedule did the same thing unprompted, which is why it could also freeze when nobody had clicked anything |
 | First prepare after upgrading to 0.5.3 still takes a few minutes | Expected once. The keyring starts empty, so the whole back history is derived that one time, with a count on screen. It is written to `linkage-keys.json` and not repeated |
 | Every antibiogram cell says "below the reporting threshold" | Too few isolates for the threshold in force, which ships at n≥30. It is a programme decision, not a fixed rule: **Administration → Reporting thresholds** shows what it is and lets a superadmin publish a different one. The page says what each threshold withholds before it is moved |
+| A laboratory's own Analysis screen withholds at a different number from the platform | Only on an uploader before 0.5.6, where the threshold was a local setting. From 0.5.6 it is read from the platform and the Settings field states it instead of offering it. An installation that has never signed in shows the installer's 30 and says so |
 | A district breakdown withholds a cell the antibiogram published | The small-cell privacy floor (n<5) and the reporting threshold are different numbers doing different jobs — the floor guards against identifying a patient, the threshold against publishing arithmetic as evidence. Both are on the same page, and the floor may not be set above the threshold |
 | A batch is held for regional review and no admin can find a screen for it | The web console has **Administration → Submissions** (`/console/admin/submissions`), and the uploader has its own **Submissions**. Both need the `batch:review` permission, which the district, regional and super administrators hold. If neither screen is there, the deployment predates them: redeploy the API and the web app |
 | Submissions says a batch is waiting, then shows an empty page | Fixed in 0.5.4. The platform did not send the list of decisions a batch may move to, and the screen threw while drawing the row — heading and count, then nothing. It needs both halves redeployed: an older API with a 0.5.4 uploader shows the rows and offers no decision |
