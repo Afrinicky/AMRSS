@@ -22,6 +22,7 @@
  * `undefined` on a screen somebody is administering accounts from.
  */
 
+import type { DataHeader } from "./fields";
 import type { PlatformResult, SessionManager } from "./session";
 
 /* ------------------------------------------------------------------ *
@@ -551,6 +552,20 @@ export class PlatformClient {
     return this.send("POST", `/ingestion/batches/${batchId}/transition`, { target, reason });
   }
 
+  /**
+   * The platform's data headers.
+   *
+   * Every authenticated account may read them, because a laboratory cannot
+   * map its own columns without the list. Retired headers are left out: the
+   * mapping screen must not ask for a header the programme has withdrawn.
+   */
+  async dataHeaders(): Promise<PlatformResult<DataHeader[]>> {
+    const result = await this.get<Record<string, unknown>>("/platform-fields");
+    return result.ok
+      ? { ok: true, status: result.status, data: camelAll<DataHeader>(result.data.fields) }
+      : result;
+  }
+
   async mappings(status?: string | null): Promise<PlatformResult<PlatformMapping[]>> {
     const result = await this.get<unknown>(`/admin/mappings${query({ mapping_status: status })}`);
     return result.ok
@@ -600,6 +615,19 @@ export class PlatformClient {
     return this.get<T>(
       `/surveillance/${path}${query(params as Record<string, string | number | null>)}`,
     );
+  }
+
+  /**
+   * The map, with every colour and threshold already applied.
+   *
+   * Its own endpoint rather than one of the surveillance paths above, and
+   * passed through unshaped for the same reason they are: the bands, the
+   * suppression and the scope the caller may read are the platform's
+   * decisions, and a renderer that recomputed any of them would be a second
+   * place for a district's colour to go wrong.
+   */
+  map<T>(): Promise<PlatformResult<T>> {
+    return this.get<T>("/map");
   }
 
   /** What this account may do to breakpoints, for the facility in question. */

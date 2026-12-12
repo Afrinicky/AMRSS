@@ -41,8 +41,20 @@ contextBridge.exposeInMainWorld("amrss", {
   openWebConsole: () => ipcRenderer.invoke("auth:openWebConsole"),
 
   chooseWhonetFile: () => ipcRenderer.invoke("setup:chooseWhonetFile"),
-  confirmWhonetFile: (input: { path: string; paths?: string[]; profile: unknown; add?: boolean }) =>
-    ipcRenderer.invoke("setup:confirmWhonetFile", input),
+  checkMapping: (input: { mapping: Record<string, string | null>; availableColumns: string[] }) =>
+    ipcRenderer.invoke("setup:checkMapping", input),
+  reviewMapping: () => ipcRenderer.invoke("setup:reviewMapping"),
+  dataHeaders: (input?: { refresh?: boolean }) =>
+    ipcRenderer.invoke("setup:dataHeaders", input ?? {}),
+  confirmWhonetFile: (input: {
+    path: string;
+    paths?: string[];
+    mapping?: Record<string, string | null>;
+    table?: string;
+    availableColumns?: string[];
+    profile?: unknown;
+    add?: boolean;
+  }) => ipcRenderer.invoke("setup:confirmWhonetFile", input),
   removeWhonetFile: (input: { path: string }) =>
     ipcRenderer.invoke("setup:removeWhonetFile", input),
 
@@ -141,6 +153,8 @@ contextBridge.exposeInMainWorld("amrss", {
   platformSurveillance: (input: unknown) => ipcRenderer.invoke("platform:surveillance", input),
   platformBreakpointAuthority: (input: unknown) =>
     ipcRenderer.invoke("platform:breakpointAuthority", input),
+  platformMap: () => ipcRenderer.invoke("platform:map"),
+  geography: (input: unknown) => ipcRenderer.invoke("map:geography", input),
 
   onStatus: (listener: Listener) => subscribe("amrss:status", listener),
   onData: (listener: Listener) => subscribe("amrss:data", listener),
@@ -148,4 +162,13 @@ contextBridge.exposeInMainWorld("amrss", {
   onPrepareProgress: (listener: Listener) => subscribe("amrss:prepare", listener),
   onOpenConnectionSettings: (listener: Listener) =>
     subscribe("amrss:open-connection-settings", listener),
+  onNavigate: (listener: Listener) => subscribe("amrss:navigate", listener),
+
+  // The corner prompt. Its window is served from the same origin and uses
+  // this same bridge; these are the only channels it needs of its own.
+  promptState: () => ipcRenderer.invoke("prompt:state"),
+  promptUpload: (input: unknown) => ipcRenderer.invoke("prompt:upload", input),
+  promptDismiss: () => ipcRenderer.invoke("prompt:dismiss"),
+  promptOpen: (input: unknown) => ipcRenderer.invoke("prompt:open", input),
+  onPromptRefresh: (listener: Listener) => subscribe("prompt:refresh", listener),
 });

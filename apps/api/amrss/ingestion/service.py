@@ -40,6 +40,8 @@ from amrss.models import (
     Facility,
     FacilityCodeMapping,
     Isolate,
+    IsolateFieldValue,
+    PlatformField,
     QcAttestation,
     RegionalBlock,
     UploadBatch,
@@ -48,6 +50,7 @@ from amrss.models import (
 from amrss.models.enums import (
     BatchStatus,
     DictionaryEntityType,
+    FieldTransmission,
     MappingStatus,
     MethodologyComponent,
     QcFindingSeverity,
@@ -112,6 +115,66 @@ def decode_envelope(body: bytes, declared_checksum: str, max_bytes: int) -> Uplo
         return UploadPayload.model_validate(document)
     except ValueError as exc:
         raise IngestionError(f"Payload does not match the expected schema: {exc}") from exc
+
+
+def transmissible_fields(db: Session) -> dict[str, PlatformField]:
+    """The programme-defined headers a payload may carry a value for.
+
+    Three conditions, and each one is a decision somebody made deliberately:
+    the header exists in the registry, it has not been retired, and a superadmin
+    marked it for transmission. A header left at its default stays inside the
+    laboratory, so the absence of a decision is a refusal.
+
+    Built-in reader fields are excluded outright. They have their own payload
+    members, and ``governance.fields`` gives every programme-added key the
+    ``custom_`` prefix a built-in can never hold, so this filter is a second
+    lock on a door the payload schema has already bolted.
+    """
+    return {
+        field.key: field
+        for field in db.scalars(
+            select(PlatformField).where(
+                PlatformField.is_builtin.is_(False),
+                PlatformField.is_active.is_(True),
+                PlatformField.transmission == FieldTransmission.SURVEILLANCE,
+            )
+        )
+    }
+
+
+def check_custom_fields(db: Session, payload: UploadPayload) -> None:
+    """Refuse a payload that carries a value the registry does not sanction.
+
+    Refuse, not drop. A client that transmitted a value, was told "accepted" and
+    had the value discarded would have no way to learn it went nowhere — the
+    laboratory would believe it was reporting a field the platform never stored.
+    The payload schema already rejects an unexpected key for the same reason;
+    this is that rule applied to the one member whose keys it cannot know.
+    """
+    allowed = transmissible_fields(db)
+    for entry in payload.isolates:
+        for key in entry.custom_fields:
+            field = allowed.get(key)
+            if field is not None:
+                continue
+            existing = db.scalars(
+                select(PlatformField).where(PlatformField.key == key)
+            ).one_or_none()
+            if existing is None:
+                raise IngestionError(
+                    f"'{key}' is not a data header on this platform. Review the data "
+                    "headers in the uploader and map again."
+                )
+            if not existing.is_active:
+                raise IngestionError(
+                    f"The data header '{existing.label}' has been retired and no longer "
+                    "accepts values. Review the mapping in the uploader."
+                )
+            raise IngestionError(
+                f"The data header '{existing.label}' is held at the laboratory and is not "
+                "transmitted. Remove it from the mapping, or ask the programme to mark it "
+                "for transmission."
+            )
 
 
 def _version_tuple(version: str) -> tuple[int, ...]:
@@ -187,10 +250,16 @@ def _build_qc_context(db: Session, facility: Facility, payload: UploadPayload) -
     specimens |= aliased_codes(DictionaryEntityType.SPECIMEN_TYPE)
     antibiotics |= aliased_codes(DictionaryEntityType.ANTIBIOTIC)
 
+    # Current revisions only. A superseded row shares its successor's hash, so
+    # counting it would say nothing new, and the set is what decides whether an
+    # arriving record is already held.
     existing_hashes = {
         record_hash
         for (record_hash,) in db.execute(
-            select(Isolate.source_record_hash).where(Isolate.facility_id == facility.id)
+            select(Isolate.source_record_hash).where(
+                Isolate.facility_id == facility.id,
+                Isolate.superseded_at.is_(None),
+            )
         )
     }
 
@@ -284,6 +353,10 @@ def ingest(
     source_ip: str | None = None,
 ) -> IngestionResult:
     """Stage a batch, run Tier-3 QC, and either accept it or hold it."""
+    # Before a batch record exists: a payload naming a header the registry does
+    # not sanction is refused outright, like a malformed envelope.
+    check_custom_fields(db, payload)
+
     replayed = _already_received(db, facility=facility, checksum=checksum)
     if replayed is not None:
         return replayed
@@ -403,10 +476,20 @@ def _persist_isolates(
     as a QC finding and the surviving records are still accepted. Attempting the
     insert would abort the whole batch on a unique-constraint violation and lose
     the genuinely new records alongside the repeats.
+
+    An amendment is the exception, and the one case where a record already held
+    is written again. A laboratory that corrects a susceptibility reading in
+    WHONET is saying the figure the platform published is wrong; refusing it as
+    a duplicate would leave the national aggregate disagreeing with the bench
+    book that produced it. So the row held is superseded — kept, marked, and
+    dropped from every aggregate at once — and the correction is inserted beside
+    it as the next revision. Nothing is updated in place: a figure that changed
+    has to be traceable to the correction that changed it.
     """
     organisms = {o.code: o for o in db.scalars(select(CanonicalOrganism))}
     antibiotics = {a.code: a for a in db.scalars(select(CanonicalAntibiotic))}
     specimens = {s.code: s for s in db.scalars(select(CanonicalSpecimenType))}
+    custom_headers = transmissible_fields(db)
 
     mappings: dict[tuple[DictionaryEntityType, str], str] = {}
     for mapping in db.scalars(
@@ -431,8 +514,24 @@ def _persist_isolates(
     accepted = 0
 
     for entry in payload.isolates:
+        superseded: Isolate | None = None
         if entry.source_record_hash in seen:
-            continue
+            if not entry.amends_previous:
+                continue
+            superseded = db.scalar(
+                select(Isolate).where(
+                    Isolate.facility_id == facility.id,
+                    Isolate.source_record_hash == entry.source_record_hash,
+                    Isolate.superseded_at.is_(None),
+                )
+            )
+            # Declared as an amendment but there is nothing current to amend:
+            # the record was retracted with its batch, or purged. Treated as
+            # the new record it now is, rather than refused.
+            if superseded is not None and superseded.content_hash == entry.content_hash:
+                # The same content arriving again is a resend, not a
+                # correction, whatever the client called it.
+                continue
         seen.add(entry.source_record_hash)
 
         organism = organisms.get(canonical(DictionaryEntityType.ORGANISM, entry.organism_code))
@@ -461,9 +560,35 @@ def _persist_isolates(
             organism_kingdom=organism.kingdom,
             patient_linkage_key=bytes.fromhex(entry.patient_linkage_key),
             source_record_hash=entry.source_record_hash,
+            content_hash=entry.content_hash,
+            revision=(superseded.revision + 1) if superseded is not None else 1,
         )
+        if superseded is not None:
+            # Marked before the successor is flushed, not after: only one
+            # revision of a record may be current, and the index that says so
+            # would refuse the insert while both still were.
+            superseded.superseded_at = datetime.now(UTC)
+            db.flush()
+
         db.add(isolate)
         db.flush()
+
+        if superseded is not None:
+            superseded.superseded_by_id = isolate.id
+
+        for key, value in entry.custom_fields.items():
+            header = custom_headers.get(key)
+            # ingest() already refused a payload naming a header the registry
+            # does not sanction, so this guard only covers a direct caller.
+            if header is None or not value.strip():
+                continue
+            db.add(
+                IsolateFieldValue(
+                    isolate_id=isolate.id,
+                    platform_field_id=header.id,
+                    value=value.strip()[:512],
+                )
+            )
 
         for result in entry.ast_results:
             antibiotic = antibiotics.get(

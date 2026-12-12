@@ -67,9 +67,17 @@ export function gridWorkbook(
   dataset: AppliedDataset,
   index: BreakpointIndex,
   mode: GridMode,
-  options: { facility: string | null; includeIdentifiers: boolean },
+  options: {
+    facility: string | null;
+    includeIdentifiers: boolean;
+    /** Programme-defined headers this facility mapped, in the order the
+     * registry gives them. A column the laboratory was asked to map belongs in
+     * the workbook it takes away, whether or not the value is transmitted. */
+    customHeaders?: Array<{ label: string; column: string; transmitted: boolean }>;
+  },
 ): Buffer {
   const agents = dataset.agentColumns;
+  const custom = options.customHeaders ?? [];
 
   const header = [
     "Row",
@@ -91,6 +99,7 @@ export function gridWorkbook(
     "Beta-lactamase",
     "ESBL",
     "Comment",
+    ...custom.map((header) => header.label),
     ...agents.map((agent) => agent.column),
   ];
 
@@ -123,6 +132,7 @@ export function gridWorkbook(
       record.betaLactamase,
       record.esbl,
       record.comment,
+      ...custom.map((header) => record.raw[header.column] ?? null),
       ...agents.map((agent) => {
         const reading = byColumn.get(agent.column);
         if (!reading) return null;
@@ -145,13 +155,28 @@ export function gridWorkbook(
     ]),
   };
 
-  return buildWorkbook([
+  const sheets: Sheet[] = [
     {
       name: mode === "values" ? "Results as recorded" : "Interpretations",
       header,
       rows,
     },
     legend,
+  ];
+
+  // Only where the facility mapped some: an empty sheet headed "Additional
+  // headers" tells a laboratory nothing except that it mapped nothing.
+  if (custom.length > 0) {
+    sheets.push({
+      name: "Additional headers",
+      header: ["Header", "WHONET column", "Transmitted to AMRSS"],
+      rows: custom.map((header) => [header.label, header.column, header.transmitted ? "Yes" : "No"]),
+      columnWidths: [34, 28, 22],
+    });
+  }
+
+  return buildWorkbook([
+    ...sheets,
     provenanceSheet([
       ["Facility", options.facility],
       ["Source file", dataset.path],

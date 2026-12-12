@@ -26,6 +26,12 @@ import Database from "better-sqlite3";
 
 import type { SourceIsolate } from "./deidentify";
 import {
+  detectMapping,
+  shippedHeaders,
+  type ColumnMapping,
+  type DataHeader,
+} from "./fields";
+import {
   canonicalAntibioticCode,
   canonicalOrganismCode,
   canonicalSpecimenCode,
@@ -85,10 +91,28 @@ export interface ColumnProfile {
   betaLactamase?: string | null;
   esbl?: string | null;
   comment?: string | null;
+
+  /**
+   * Programme-defined headers, keyed by their registry key.
+   *
+   * Separate from the fields above because those are the reader's own and
+   * these are a programme's: the reader knows what to do with a specimen
+   * date, and about one of these it knows only that the facility pointed it
+   * at a column.
+   */
+  customColumns?: Record<string, string>;
 }
 
-/** Candidate column names, most specific first. Used only for detection. */
-const CANDIDATES = {
+/**
+ * Candidate column names, most specific first.
+ *
+ * The shipped fallback only. Where the platform's header registry has been
+ * reached, its own alias lists replace these — that is the whole point of the
+ * registry: a programme whose national WHONET configuration names the
+ * specimen date something else teaches the platform once instead of waiting
+ * for an installer.
+ */
+export const CANDIDATES = {
   patientIdentifier: ["PATIENT_ID", "PATIENT", "PATID", "PAT_ID", "HOSPITAL_NUMBER"],
   specimenDate: ["SPEC_DATE", "SPECDATE", "DATE_SPEC", "SPECIMEN_DATE", "DATE_ADMIS"],
   specimenDateFallback: ["DATE_DATA", "DATE_TEST", "DATE_ENTRY", "DATE_RECEIVE", "DATE_RESULT"],
@@ -131,6 +155,12 @@ export interface DetectionResult {
    * antimicrobials this configuration tests. */
   agentColumns: AgentColumn[];
   recordCount: number;
+  /** The mapping automatic detection proposes, for the facility to confirm or
+   * correct. Keyed by platform header, valued with this file's own column. */
+  mapping: ColumnMapping;
+  /** The headers that mapping was proposed against, so the screen draws the
+   * programme's list rather than the installer's. */
+  headers: DataHeader[];
 }
 
 const IDENTIFYING_HINTS = [
@@ -148,7 +178,8 @@ const IDENTIFYING_HINTS = [
   "nhis",
 ];
 
-function pick(columns: string[], candidates: readonly string[]): string | null {
+function pick(columns: string[], candidates: readonly string[] | undefined): string | null {
+  if (!candidates) return null;
   const upper = new Map(columns.map((column) => [column.toUpperCase(), column]));
   for (const candidate of candidates) {
     const match = upper.get(candidate);
@@ -157,7 +188,22 @@ function pick(columns: string[], candidates: readonly string[]): string | null {
   return null;
 }
 
-export function detectProfile(databasePath: string): DetectionResult {
+/**
+ * Read a WHONET file and propose a mapping for the facility to confirm.
+ *
+ * `headers` is the platform's registry where it has been reached; without it
+ * the shipped list stands in, so a laboratory configuring its files before it
+ * has ever had a connection still gets a screen it can work with.
+ *
+ * What comes back is a proposal and not a decision. Detection is right most of
+ * the time and wrong silently when it is wrong, which is the failure that
+ * misfiles a year of data, so the facility confirms every row of it.
+ */
+export function detectProfile(databasePath: string, headers?: DataHeader[]): DetectionResult {
+  const registry = headers?.length ? headers : shippedHeaders(CANDIDATES);
+  const candidates: Record<string, readonly string[]> = Object.fromEntries(
+    registry.map((header) => [header.key, header.aliases]),
+  );
   const db = new Database(databasePath, { readonly: true, fileMustExist: true });
   try {
     const tables = db
@@ -181,6 +227,8 @@ export function detectProfile(databasePath: string): DetectionResult {
         identifyingColumnsPresent: [],
         agentColumns: [],
         recordCount: 0,
+        mapping: {},
+        headers: registry,
       };
     }
 
@@ -189,11 +237,13 @@ export function detectProfile(databasePath: string): DetectionResult {
       .all(table)
       .map((row) => row.name);
 
+    const mapping = detectMapping(registry, columns);
+
     const mapped = {
-      patientIdentifier: pick(columns, CANDIDATES.patientIdentifier),
-      specimenDate: pick(columns, CANDIDATES.specimenDate),
-      organism: pick(columns, CANDIDATES.organism),
-      specimenType: pick(columns, CANDIDATES.specimenType),
+      patientIdentifier: pick(columns, candidates.patientIdentifier),
+      specimenDate: pick(columns, candidates.specimenDate),
+      organism: pick(columns, candidates.organism),
+      specimenType: pick(columns, candidates.specimenType),
     };
 
     const unmappedRequired = Object.entries(mapped)
@@ -219,6 +269,8 @@ export function detectProfile(databasePath: string): DetectionResult {
         identifyingColumnsPresent,
         agentColumns,
         recordCount,
+        mapping,
+        headers: registry,
       };
     }
 
@@ -227,30 +279,30 @@ export function detectProfile(databasePath: string): DetectionResult {
         table,
         patientIdentifier: mapped.patientIdentifier!,
         specimenDate: mapped.specimenDate!,
-        specimenDateFallback: pick(columns, CANDIDATES.specimenDateFallback),
-        specimenNumber: pick(columns, CANDIDATES.specimenNumber),
-        sex: pick(columns, CANDIDATES.sex),
-        ageYears: pick(columns, CANDIDATES.ageYears),
-        dateOfBirth: pick(columns, CANDIDATES.dateOfBirth),
-        careSetting: pick(columns, CANDIDATES.careSetting),
+        specimenDateFallback: pick(columns, candidates.specimenDateFallback),
+        specimenNumber: pick(columns, candidates.specimenNumber),
+        sex: pick(columns, candidates.sex),
+        ageYears: pick(columns, candidates.ageYears),
+        dateOfBirth: pick(columns, candidates.dateOfBirth),
+        careSetting: pick(columns, candidates.careSetting),
         organism: mapped.organism!,
         specimenType: mapped.specimenType!,
         resultLayout: "wide",
         // WHONET encodes agent, method and potency in the column name, e.g.
         // AMP_ND10 (ampicillin, disk, 10µg) or CIP_NM (ciprofloxacin, MIC).
         antibioticColumnPattern: DEFAULT_AGENT_PATTERN,
-        rowKey: pick(columns, CANDIDATES.rowKey),
-        patientType: pick(columns, CANDIDATES.patientType),
-        ward: pick(columns, CANDIDATES.ward),
-        department: pick(columns, CANDIDATES.department),
-        institution: pick(columns, CANDIDATES.institution),
-        laboratory: pick(columns, CANDIDATES.laboratory),
-        organismType: pick(columns, CANDIDATES.organismType),
-        specimenNumericCode: pick(columns, CANDIDATES.specimenNumericCode),
-        specimenReason: pick(columns, CANDIDATES.specimenReason),
-        betaLactamase: pick(columns, CANDIDATES.betaLactamase),
-        esbl: pick(columns, CANDIDATES.esbl),
-        comment: pick(columns, CANDIDATES.comment),
+        rowKey: pick(columns, candidates.rowKey),
+        patientType: pick(columns, candidates.patientType),
+        ward: pick(columns, candidates.ward),
+        department: pick(columns, candidates.department),
+        institution: pick(columns, candidates.institution),
+        laboratory: pick(columns, candidates.laboratory),
+        organismType: pick(columns, candidates.organismType),
+        specimenNumericCode: pick(columns, candidates.specimenNumericCode),
+        specimenReason: pick(columns, candidates.specimenReason),
+        betaLactamase: pick(columns, candidates.betaLactamase),
+        esbl: pick(columns, candidates.esbl),
+        comment: pick(columns, candidates.comment),
       },
       table,
       availableTables: tables,
@@ -259,10 +311,113 @@ export function detectProfile(databasePath: string): DetectionResult {
       identifyingColumnsPresent,
       agentColumns,
       recordCount,
+      mapping,
+      headers: registry,
     };
   } finally {
     db.close();
   }
+}
+
+/**
+ * Turn a facility's confirmed mapping into the profile the reader uses.
+ *
+ * The reader's own fields are read off by name; anything else the registry
+ * carries — a header a programme added — is kept in `customColumns`, because
+ * the reader knows nothing about it beyond which column it sits in.
+ *
+ * Returns null when one of the four the reader cannot work without is still
+ * unanswered. That is not a validation message: there is no profile to build.
+ */
+export function profileFromMapping(
+  mapping: ColumnMapping,
+  options: {
+    table: string;
+    resultLayout?: "wide" | "long";
+    antibioticColumnPattern?: string;
+    headers?: DataHeader[];
+  },
+): ColumnProfile | null {
+  const at = (key: string): string | null => mapping[key] ?? null;
+  const patientIdentifier = at("patientIdentifier");
+  const specimenDate = at("specimenDate");
+  const organism = at("organism");
+  const specimenType = at("specimenType");
+  if (!patientIdentifier || !specimenDate || !organism || !specimenType) return null;
+
+  const reader = new Set<string>([
+    "patientIdentifier",
+    "specimenDate",
+    "specimenDateFallback",
+    "specimenNumber",
+    "sex",
+    "ageYears",
+    "dateOfBirth",
+    "careSetting",
+    "organism",
+    "specimenType",
+    "rowKey",
+    "patientType",
+    "ward",
+    "department",
+    "institution",
+    "laboratory",
+    "organismType",
+    "specimenNumericCode",
+    "specimenReason",
+    "betaLactamase",
+    "esbl",
+    "comment",
+  ]);
+
+  const customColumns: Record<string, string> = {};
+  for (const [key, column] of Object.entries(mapping)) {
+    if (reader.has(key) || !column) continue;
+    customColumns[key] = column;
+  }
+
+  return {
+    table: options.table,
+    patientIdentifier,
+    specimenDate,
+    specimenDateFallback: at("specimenDateFallback"),
+    specimenNumber: at("specimenNumber"),
+    sex: at("sex"),
+    ageYears: at("ageYears"),
+    dateOfBirth: at("dateOfBirth"),
+    careSetting: at("careSetting"),
+    organism,
+    specimenType,
+    resultLayout: options.resultLayout ?? "wide",
+    antibioticColumnPattern: options.antibioticColumnPattern ?? DEFAULT_AGENT_PATTERN,
+    rowKey: at("rowKey"),
+    patientType: at("patientType"),
+    ward: at("ward"),
+    department: at("department"),
+    institution: at("institution"),
+    laboratory: at("laboratory"),
+    organismType: at("organismType"),
+    specimenNumericCode: at("specimenNumericCode"),
+    specimenReason: at("specimenReason"),
+    betaLactamase: at("betaLactamase"),
+    esbl: at("esbl"),
+    comment: at("comment"),
+    ...(Object.keys(customColumns).length ? { customColumns } : {}),
+  };
+}
+
+/** The mapping a stored profile represents, for re-opening the screen. */
+export function mappingFromProfile(profile: ColumnProfile): ColumnMapping {
+  const { table, resultLayout, antibioticColumnPattern, customColumns, ...rest } = profile;
+  void table;
+  void resultLayout;
+  void antibioticColumnPattern;
+  const mapping: ColumnMapping = {};
+  for (const [key, value] of Object.entries(rest)) {
+    if (typeof value === "string" || value === null) mapping[key] = value;
+  }
+  for (const [key, value] of Object.entries(customColumns ?? {})) mapping[key] = value;
+  return mapping;
 }
 
 export const DEFAULT_AGENT_PATTERN = "^([A-Z]{3})_(N[DME])([0-9._]*)$";
@@ -866,10 +1021,20 @@ export function readIsolates(
   profile: ColumnProfile,
   options: ReadOptions = {},
 ): SourceIsolate[] {
-  return toSourceIsolates(readDataset(databasePath, profile, options).records);
+  return toSourceIsolates(readDataset(databasePath, profile, options).records, profile);
 }
 
-export function toSourceIsolates(records: WhonetRecord[]): SourceIsolate[] {
+/**
+ * `profile` is read only for the columns the facility mapped onto
+ * programme-defined headers; the rest of the shape comes from the record. It is
+ * optional so a caller that has no custom mapping — every caller before the
+ * registry existed — behaves exactly as it did.
+ */
+export function toSourceIsolates(
+  records: WhonetRecord[],
+  profile?: Pick<ColumnProfile, "customColumns">,
+): SourceIsolate[] {
+  const customColumns = Object.entries(profile?.customColumns ?? {});
   const isolates: SourceIsolate[] = [];
   for (const record of records) {
     // A row missing any of these cannot be deduplicated, dated, or attributed.
@@ -885,6 +1050,12 @@ export function toSourceIsolates(records: WhonetRecord[]): SourceIsolate[] {
     }
     if (isNoOrganism(record.organismCode)) continue;
 
+    const customValues: Record<string, string> = {};
+    for (const [key, column] of customColumns) {
+      const value = record.raw[column]?.trim();
+      if (value) customValues[key] = value;
+    }
+
     isolates.push({
       patientIdentifier: record.patientIdentifier,
       specimenDate: record.specimenDate,
@@ -895,6 +1066,7 @@ export function toSourceIsolates(records: WhonetRecord[]): SourceIsolate[] {
       careSetting: record.careSettingRaw,
       organismCode: canonicalOrganismCode(record.organismCode),
       specimenTypeCode: canonicalSpecimenCode(record.specimenTypeCode),
+      ...(Object.keys(customValues).length > 0 ? { customValues } : {}),
       results: record.readings.map((reading) => ({
         antibioticCode: reading.canonicalCode,
         // A measurement with no category travels as PI — pending

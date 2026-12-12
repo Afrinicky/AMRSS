@@ -230,6 +230,18 @@ def resolve(
             # Block-specific before global, then most recently effective.
             MethodologyVersion.regional_block_id.is_(None),
             MethodologyVersion.effective_from.desc(),
+            # Two versions can share an effective date: a threshold published
+            # this morning and corrected this afternoon both take effect today.
+            # Without a tiebreak the winner is whichever the planner happened
+            # to return, so the same query could answer differently twice.
+            #
+            # The tiebreak is the version string and not ``created_at``,
+            # because in PostgreSQL ``now()`` is the *transaction's* clock:
+            # rows written in one transaction all carry the same timestamp and
+            # would tie again. Versions published here are dated and
+            # zero-padded (``2026-12-11``, ``2026-12-11.02``), so descending
+            # string order is descending publication order.
+            MethodologyVersion.version.desc(),
         )
     ).all()
 

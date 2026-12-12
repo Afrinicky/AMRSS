@@ -185,8 +185,27 @@ export interface Status {
   webUrl: string;
   connection: ConnectionStatus;
   setupComplete: boolean;
+  /** Whether this facility's columns still answer every compulsory header. */
+  mapping: {
+    complete: boolean;
+    problems: MappingProblem[];
+    source: "platform" | "shipped";
+    readAt: string | null;
+  };
   schedule: ScheduleStatus;
   realtime: { enabled: boolean; pollSeconds: number };
+  /** Running in the notification area, and starting with the computer.
+   * `supported` is false where the platform has no login item Electron can
+   * write — Linux — and `openAtLogin` is what the system reports, not what was
+   * asked for. */
+  background: {
+    runInTray: boolean;
+    startAtLogin: boolean;
+    supported: boolean;
+    openAtLogin: boolean;
+  };
+  /** When the corner prompt offers to send, and how often it asks again. */
+  prompt: { enabled: boolean; settleMinutes: number; remindMinutes: number };
   connectivitySettings: {
     pollSeconds: number;
     audibleAlert: boolean;
@@ -221,6 +240,8 @@ export interface Settings {
   testingMethod: "disk" | "mic" | "both";
   schedule: Schedule;
   realtime: { enabled: boolean; pollSeconds: number };
+  background: { runInTray: boolean; startAtLogin: boolean };
+  prompt: { enabled: boolean; settleMinutes: number; remindMinutes: number };
   connectivity: { pollSeconds: number; audibleAlert: boolean; alertIntervalSeconds: number };
   analysis: { firstIsolateOnly: boolean; minimumIsolates: number };
   offlineGraceDays: number;
@@ -307,6 +328,8 @@ export interface RecordDetail {
     values: Record<string, string | null>;
     /** Which WHONET file holds this row, where more than one is open. */
     sourceLabel: string | null;
+    /** Values for the programme-defined headers this facility mapped. */
+    custom: Array<{ key: string; label: string; value: string; transmitted: boolean }>;
     readings: RecordReading[];
   };
   issues: ValidationIssue[];
@@ -537,6 +560,32 @@ export interface Outcome {
   [key: string]: unknown;
 }
 
+/** One of the platform's data headers, as the mapping screen needs it. */
+export interface DataHeader {
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  groupLabel: string;
+  dataType: string;
+  dataTypeLabel: string;
+  isRequired: boolean;
+  isBuiltin: boolean;
+  isEssential: boolean;
+  transmission: "local" | "surveillance";
+  aliases: string[];
+  displayOrder: number;
+  isActive: boolean;
+}
+
+/** What is wrong with a proposed mapping, in the order a person would fix it. */
+export interface MappingProblem {
+  key: string;
+  label: string;
+  reason: "unmapped" | "absent" | "duplicate";
+  detail: string;
+}
+
 export interface DetectionResult {
   profile: Record<string, unknown> | null;
   table: string | null;
@@ -546,6 +595,10 @@ export interface DetectionResult {
   identifyingColumnsPresent: string[];
   agentColumns: Array<{ column: string; code: string; canonicalCode: string; method: string }>;
   recordCount: number;
+  /** The mapping detection proposes, for the facility to confirm or correct. */
+  mapping: Record<string, string | null>;
+  /** The headers it was proposed against. */
+  headers: DataHeader[];
 }
 
 /* --- The platform, for the administrator consoles ------------------------- */
@@ -556,6 +609,100 @@ export interface PlatformReply<T> {
   ok: boolean;
   message: string;
   data?: T;
+}
+
+/* --- The map ------------------------------------------------------------ */
+//
+// The platform's own shapes, named as it names them. Snake case here, unlike
+// the rest of this file, because the map endpoint is passed through unshaped:
+// the bands, the tones and the suppression are the platform's decisions, and
+// renaming the fields on the way in would invite a renderer to recompute one.
+
+export interface MapBands {
+  amber_at: number;
+  red_at: number;
+  minimum_isolates: number;
+}
+
+export interface MapAlert {
+  code: string;
+  label: string;
+  count: number;
+  organisms: string[];
+}
+
+/** A region or a district, as one shape on the map. */
+export interface MapArea {
+  id: string;
+  name: string;
+  /** Key into the bundled geometry. Null where nobody has linked this row to a
+   * boundary yet, in which case there are figures with nowhere to draw them. */
+  boundary_code: string | null;
+  region_boundary_code?: string | null;
+  isolate_count: number;
+  interpretable: number;
+  resistant_percent: number | null;
+  tone: string;
+  facilities: number;
+  reporting_facilities: number;
+  alerts: MapAlert[];
+  is_syncing: boolean;
+}
+
+export interface MapOrganismShare {
+  name: string;
+  interpretable: number;
+  resistant_percent: number;
+}
+
+export interface MapTrendPoint {
+  month: string;
+  interpretable: number;
+  /** Null where the month is too thin to report. Drawn as a gap, never a zero. */
+  resistant_percent: number | null;
+}
+
+export interface MapPatterns {
+  susceptible: number;
+  intermediate: number;
+  resistant: number;
+  organisms: MapOrganismShare[];
+  trend: MapTrendPoint[];
+}
+
+export interface MapFacility {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  district_id: string;
+  district_boundary_code: string | null;
+  region_boundary_code: string | null;
+  /** Null where nobody has recorded where this laboratory is. It is drawn at
+   * its district's centre and said to be approximate, not dropped. */
+  latitude: number | null;
+  longitude: number | null;
+  isolate_count: number;
+  interpretable: number;
+  resistant_percent: number | null;
+  tone: string;
+  alerts: MapAlert[];
+  is_syncing: boolean;
+  last_upload_at: string | null;
+  patterns: MapPatterns;
+}
+
+export interface MapPayload {
+  /** The widest level this account may view. The map opens here and refuses to
+   * zoom out past it. */
+  ceiling: string;
+  home_region_boundary_code: string | null;
+  home_district_boundary_code: string | null;
+  home_facility_id: string | null;
+  bands: MapBands;
+  regions: MapArea[];
+  districts: MapArea[];
+  facilities: MapFacility[];
 }
 
 export interface PlatformUser {
@@ -743,13 +890,41 @@ export interface Bridge {
     detection: DetectionResult | null;
     error?: string;
   } | null>;
+  /** What is wrong with a mapping as it stands. The same check that decides
+   * when the file is confirmed. */
+  checkMapping(input: {
+    mapping: Record<string, string | null>;
+    availableColumns: string[];
+  }): Promise<MappingProblem[]>;
+  /** Re-open the mapping for the file already in use, without choosing it
+   * again. */
+  reviewMapping(): Promise<{
+    detection: DetectionResult | null;
+    path: string | null;
+    error?: string;
+  }>;
+  dataHeaders(input?: { refresh?: boolean }): Promise<{
+    headers: DataHeader[];
+    /** "platform" once the programme's list has been read, "shipped" until. */
+    source: "platform" | "shipped";
+    readAt: string | null;
+  }>;
   confirmWhonetFile(input: {
     path: string;
     paths?: string[];
-    profile: unknown;
+    /** The facility's confirmed mapping: platform header → its own column. */
+    mapping?: Record<string, string | null>;
+    table?: string;
+    availableColumns?: string[];
+    profile?: unknown;
     /** Keep the files already chosen and add these to them. */
     add?: boolean;
-  }): Promise<Status>;
+  }): Promise<{
+    ok: boolean;
+    problems: MappingProblem[];
+    message: string;
+    status: Status;
+  }>;
   removeWhonetFile(input: { path: string }): Promise<{
     ok: boolean;
     message?: string;
@@ -834,6 +1009,7 @@ export interface Bridge {
     message?: string;
     summary?: {
       isolateCount: number;
+      amendedCount: number;
       skippedAsAlreadySent: number;
       skippedBeforeHistoryStart: number;
       coverageStart: string;
@@ -969,6 +1145,11 @@ export interface Bridge {
     refusal: string;
     source: string;
   }>>;
+  platformMap(): Promise<PlatformReply<MapPayload>>;
+  /** The bundled boundaries, read from this installation by the main process.
+   * `unknown` because the renderer's geography module owns the shape of the
+   * file, and nothing else has any business reading it. */
+  geography(input: { level: "regions" | "districts" }): Promise<PlatformReply<unknown>>;
 
   onStatus(listener: (payload: Status) => void): () => void;
   onData(listener: (payload: { snapshot: WorkspaceSnapshot; trigger: string }) => void): () => void;
@@ -980,6 +1161,33 @@ export interface Bridge {
    * keys are already known and the count goes straight to nothing. */
   onPrepareProgress(listener: (payload: { done: number; total: number } | null) => void): () => void;
   onOpenConnectionSettings(listener: () => void): () => void;
+  /** The tray asking for a screen. */
+  onNavigate(listener: (payload: { route: string }) => void): () => void;
+
+  /* --- The corner prompt ------------------------------------------------ */
+  promptState(): Promise<PromptState>;
+  promptUpload(input: { approve?: boolean }): Promise<{
+    ok: boolean;
+    message: string;
+    openUploader?: boolean;
+    route?: string;
+  }>;
+  promptDismiss(): Promise<{ ok: boolean }>;
+  promptOpen(input: { route?: string }): Promise<{ ok: boolean }>;
+  onPromptRefresh(listener: (state: PromptState) => void): () => void;
+}
+
+/** What the corner prompt draws itself from. */
+export interface PromptState {
+  waiting: number;
+  facility: string | null;
+  gate: { allowed: boolean; reason: string | null; code: string };
+  /** The sign-off is the one obstacle the prompt can clear itself. */
+  canApproveHere: boolean;
+  recordsReady: number;
+  blocking: number;
+  advisory: number;
+  lastSyncAt: string | null;
 }
 
 declare global {

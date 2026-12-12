@@ -12,6 +12,7 @@
 
 import { api, type BreakpointTableRow, type Settings, type WhonetSource } from "../api.js";
 import type { ViewContext } from "../app.js";
+import { mappingScreen } from "./mapping.js";
 import {
   badge,
   button,
@@ -99,7 +100,10 @@ export async function renderSettings(host: HTMLElement, context: ViewContext): P
         children: [whonetPanel(settings, context), historyPanel(settings, context)],
       }),
     schedule: () => schedulePanel(settings, context),
-    behaviour: () => behaviourPanel(settings, context),
+    behaviour: () =>
+      el("div", {
+        children: [behaviourPanel(settings, context), backgroundPanel(settings, context)],
+      }),
     breakpoints: () => breakpointsPanel(settings, context),
     mapping: () => mappingPanel(context),
     connection: () => connectionPanel(settings, context),
@@ -349,6 +353,17 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
   return card(
     "WHONET data",
     "Point this at your WHONET data once. It stays pointed there: every time WHONET records a result, this software sees it. WHONET usually keeps a data file for each year — add every year this laboratory should contribute, and they are read together as one body of data.",
+    // A header the programme has made compulsory since this laboratory last
+    // mapped its columns stops uploads, so it is said here rather than left
+    // to be discovered as a refusal.
+    status.mapping.complete
+      ? null
+      : notice(
+          "bad",
+          `Uploads are held until the mapping is completed: ${status.mapping.problems
+            .map((problem) => problem.label)
+            .join(", ")}. Review the mapping below.`,
+        ),
     whonetFileTable(status.workspace.sources, context),
     definitionList([
       ["Last read", relativeTime(status.workspace.readAt)],
@@ -368,76 +383,148 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
             const chosen = await api.chooseWhonetFile();
             if (!chosen) return;
 
-            if (!chosen.detection?.profile) {
+            if (!chosen.detection || !chosen.detection.table) {
               detection.replaceChildren(
                 notice(
                   "bad",
                   chosen.error
                     ? `That file could not be opened: ${chosen.error}`
-                    : `This file could not be read as a WHONET database. Missing: ${
-                        chosen.detection?.unmappedRequired.join(", ") ?? "required columns"
-                      }. Contact your Regional AMR administrator rather than proceeding with a partial mapping.`,
+                    : "No table of isolates could be found in this file. Contact your Regional AMR administrator rather than proceeding with a partial mapping.",
                 ),
               );
               return;
             }
 
-            const profile = chosen.detection.profile as Record<string, string | null>;
+            const found = chosen.detection;
+            const registry = await api.dataHeaders({ refresh: true });
+            // The headers may have moved since the file was opened; the
+            // programme's list is the one the screen is drawn from.
+            if (registry.headers.length > 0) found.headers = registry.headers;
+
+            const confirm = button(
+              chosen.paths.length > 1
+                ? `Use these ${chosen.paths.length} files`
+                : chosenAlready
+                  ? "Add this file"
+                  : "Use this file",
+              async () => {
+                const result = await api.confirmWhonetFile({
+                  path: chosen.path,
+                  paths: chosen.paths,
+                  mapping: screen.mapping(),
+                  table: found.table!,
+                  availableColumns: found.availableColumns,
+                  // Adding rather than replacing keeps the file already in
+                  // use first, and the corrections attached to its rows.
+                  add: chosenAlready,
+                });
+                if (!result.ok) {
+                  toast(result.message, "bad");
+                  return;
+                }
+                detection.replaceChildren();
+                await context.refresh();
+                toast(
+                  chosen.paths.length > 1
+                    ? `${chosen.paths.length} WHONET files confirmed. The uploader now reads them together.`
+                    : "WHONET file confirmed. The uploader now follows it.",
+                );
+              },
+              "primary",
+            );
+
+            const screen = mappingScreen(found, {
+              source: registry.source,
+              onValidity: (problems) => {
+                const blocking = problems.filter((problem) => problem.reason !== "duplicate");
+                confirm.disabled = blocking.length > 0;
+              },
+            });
+
             const parts: Array<Node | null> = [
               notice(
                 "ok",
-                `Read ${tally(chosen.detection.recordCount, "row")} and ${tally(
-                  chosen.detection.agentColumns.length,
+                `Read ${tally(found.recordCount, "row")} and ${tally(
+                  found.agentColumns.length,
                   "antimicrobial column",
-                )} from table "${chosen.detection.table}".`,
+                )} from table "${found.table}".`,
               ),
               definitionList([
-                [
-                  chosen.paths.length > 1 ? "Files" : "File",
-                  chosen.paths.join("\n"),
-                ],
-                ["Patient identifier column", profile.patientIdentifier ?? "—"],
-                ["Specimen date column", profile.specimenDate ?? "—"],
-                ["Fallback date column", profile.specimenDateFallback ?? "not present"],
-                ["Organism column", profile.organism ?? "—"],
-                ["Specimen type column", profile.specimenType ?? "—"],
-                ["Ward type column", profile.careSetting ?? "not present"],
+                [chosen.paths.length > 1 ? "Files" : "File", chosen.paths.join("\n")],
+                ["Columns in this file", String(found.availableColumns.length)],
               ]),
-              chosen.detection.identifyingColumnsPresent.length > 0
+              el("p", {
+                className: "small muted",
+                text: "Check each row. A compulsory header must carry one of your columns before this file can be used.",
+              }),
+              screen.node,
+              found.identifyingColumnsPresent.length > 0
                 ? notice(
                     "info",
-                    `This file contains identifying columns (${chosen.detection.identifyingColumnsPresent.join(", ")}). They are read on this computer to compute the patient linkage key and to show you your own grid. They are never transmitted.`,
+                    `This file contains identifying columns (${found.identifyingColumnsPresent.join(", ")}). They are read on this computer to compute the patient linkage key and to show you your own grid. They are never transmitted.`,
                   )
                 : null,
-              button(
-                chosen.paths.length > 1
-                  ? `Use these ${chosen.paths.length} files`
-                  : chosenAlready
-                    ? "Add this file"
-                    : "Use this file",
-                async () => {
-                  await api.confirmWhonetFile({
-                    path: chosen.path,
-                    paths: chosen.paths,
-                    profile: chosen.detection!.profile,
-                    // Adding rather than replacing keeps the file already in
-                    // use first, and the corrections attached to its rows.
-                    add: chosenAlready,
-                  });
-                  detection.replaceChildren();
-                  await context.refresh();
-                  toast(
-                    chosen.paths.length > 1
-                      ? `${chosen.paths.length} WHONET files confirmed. The uploader now reads them together.`
-                      : "WHONET file confirmed. The uploader now follows it.",
-                  );
-                },
-                "primary",
-              ),
+              confirm,
             ];
             detection.replaceChildren(...parts.filter((part): part is Node => part !== null));
           },
         ),
+        chosenAlready
+          ? button("Review mapping", async () => {
+              const review = await api.reviewMapping();
+              if (!review.detection?.table) {
+                detection.replaceChildren(
+                  notice(
+                    "bad",
+                    review.error
+                      ? `That file could not be opened: ${review.error}`
+                      : "The file in use could not be read.",
+                  ),
+                );
+                return;
+              }
+              const found = review.detection;
+              const registry = await api.dataHeaders({ refresh: true });
+              if (registry.headers.length > 0) found.headers = registry.headers;
+
+              const save = button(
+                "Save mapping",
+                async () => {
+                  const result = await api.confirmWhonetFile({
+                    path: review.path!,
+                    paths: status.workspace.sources.map((source) => source.path),
+                    mapping: screen.mapping(),
+                    table: found.table!,
+                    availableColumns: found.availableColumns,
+                  });
+                  if (!result.ok) {
+                    toast(result.message, "bad");
+                    return;
+                  }
+                  detection.replaceChildren();
+                  await context.refresh();
+                  toast("Mapping saved.");
+                },
+                "primary",
+              );
+
+              const screen = mappingScreen(found, {
+                source: registry.source,
+                onValidity: (problems) => {
+                  save.disabled = problems.some((problem) => problem.reason !== "duplicate");
+                },
+              });
+
+              detection.replaceChildren(
+                el("p", {
+                  className: "small muted",
+                  text: `Mapping ${found.availableColumns.length} columns in "${found.table}" onto the platform's headers.`,
+                }),
+                screen.node,
+                save,
+              );
+            })
+          : null,
         button("Reload now", async () => {
           await api.reload();
           await context.refresh();
@@ -717,6 +804,98 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
           analysis: {
             firstIsolateOnly: (firstIsolate.querySelector("input") as HTMLInputElement).checked,
             minimumIsolates: Math.max(1, Number(minimumIsolates.value) || 30),
+          },
+        });
+        await context.refresh();
+        toast("Saved.");
+      },
+      "primary",
+    ),
+  );
+}
+
+/**
+ * Running when nobody is looking.
+ *
+ * The uploader's whole purpose is that a result entered at the bench reaches
+ * the programme without anybody remembering to open anything, which it cannot
+ * do while it is closed. So it stays in the notification area and starts with
+ * the computer, and both can be turned off by a laboratory that would rather
+ * open it by hand.
+ */
+function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement {
+  const background = context.status.background;
+
+  const runInTray = checkbox(
+    "Keep running in the notification area when the window is closed",
+    settings.background.runInTray,
+    () => undefined,
+  );
+  const startAtLogin = checkbox(
+    "Start with this computer, hidden",
+    settings.background.startAtLogin,
+    () => undefined,
+  );
+
+  const children: HTMLElement[] = [runInTray, startAtLogin];
+  if (!background.supported) {
+    children.push(
+      el("p", {
+        className: "small muted",
+        text: "This desktop manages start-up entries itself, so the second setting is recorded but not applied. Add the uploader to your desktop's start-up applications to have it start with the computer.",
+      }),
+    );
+  }
+
+  const promptEnabled = checkbox(
+    "Offer to send when new results have been entered",
+    settings.prompt.enabled,
+    () => undefined,
+  );
+  const settleMinutes = textInput(String(settings.prompt.settleMinutes), { type: "number" });
+  const remindMinutes = textInput(String(settings.prompt.remindMinutes), { type: "number" });
+
+  return card(
+    "Running in the background",
+    "Closing the window puts the uploader in the notification area, where it keeps watching for new WHONET results and offers to send them once entry has stopped. Open it, see what is waiting, or quit it from the icon there.",
+    el("div", { children }),
+    el("div", { children: [promptEnabled] }),
+    el("div", {
+      className: "inline-fields",
+      children: [
+        el("div", {
+          className: "field",
+          children: [
+            el("label", { text: "Wait until entry has stopped for (minutes)" }),
+            settleMinutes,
+            el("div", {
+              className: "help",
+              text: "The prompt appears once the WHONET file has been quiet for this long, so a bench entering twenty results is asked once rather than twenty times.",
+            }),
+          ],
+        }),
+        el("div", {
+          className: "field",
+          children: [
+            el("label", { text: "Remind about waiting results every (minutes)" }),
+            remindMinutes,
+            el("div", { className: "help", text: "Zero asks once and does not come back." }),
+          ],
+        }),
+      ],
+    }),
+    button(
+      "Save",
+      async () => {
+        await api.saveSettings({
+          background: {
+            runInTray: (runInTray.querySelector("input") as HTMLInputElement).checked,
+            startAtLogin: (startAtLogin.querySelector("input") as HTMLInputElement).checked,
+          },
+          prompt: {
+            enabled: (promptEnabled.querySelector("input") as HTMLInputElement).checked,
+            settleMinutes: Math.max(1, Number(settleMinutes.value) || 5),
+            remindMinutes: Math.max(0, Number(remindMinutes.value) || 0),
           },
         });
         await context.refresh();

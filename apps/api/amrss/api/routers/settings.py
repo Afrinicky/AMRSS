@@ -19,6 +19,7 @@ deliberate "not yet" rather than an oversight: relaxing it later is a UI change
 and a permission change, not a migration.
 """
 
+import datetime
 import uuid
 from typing import Any
 
@@ -26,7 +27,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from amrss import audit, platform_settings
+from amrss import audit, governance, platform_settings
 from amrss.api.deps import CurrentPrincipal, DbSession, NationalPrincipal, client_context
 from amrss.audit import AuditAction
 from amrss.models import CanonicalOrganism
@@ -233,6 +234,150 @@ def write_watch_list(
 # and the failure is quiet: the watch-list PUT would arrive here as a setting
 # named "watch-list" and come back 422 "there is no setting called that",
 # which reads like a client bug rather than a routing one.
+
+
+# ---------------------------------------------------------------------------
+# Thresholds
+# ---------------------------------------------------------------------------
+#
+# The three numbers that decide what a figure may say, on one page because a
+# programme tuning one almost always needs to see the other two. Why they are
+# three, and why a change publishes a methodology version rather than editing
+# one, is in ``amrss.governance.thresholds``.
+
+
+class ThresholdReading(BaseModel):
+    value: float
+    #: The methodology version or setting that supplied it.
+    source: str
+    #: Still the value the platform shipped with.
+    is_default: bool
+    effective_from: str | None
+    approved_by: str | None
+
+
+class ThresholdsResponse(BaseModel):
+    reporting: ThresholdReading
+    small_cell: ThresholdReading
+    map_minimum: ThresholdReading
+    map_amber_at: ThresholdReading
+    map_red_at: ThresholdReading
+    can_edit: bool
+    #: What was published by the call that returned this, if it was a write.
+    published_versions: list[str] = Field(default_factory=list)
+    changed_settings: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    #: The bounds the console should enforce before posting, so a value the
+    #: server will refuse is refused in the form instead.
+    reporting_range: tuple[int, int] = (
+        governance.MINIMUM_REPORTING_THRESHOLD,
+        governance.MAXIMUM_REPORTING_THRESHOLD,
+    )
+    small_cell_range: tuple[int, int] = (
+        governance.MINIMUM_SMALL_CELL,
+        governance.MAXIMUM_SMALL_CELL,
+    )
+    recommended_small_cell: int = governance.RECOMMENDED_SMALL_CELL
+
+
+def _reading(value: governance.ThresholdValue) -> ThresholdReading:
+    return ThresholdReading(
+        value=float(value.value),
+        source=value.source,
+        is_default=value.is_default,
+        effective_from=value.effective_from,
+        approved_by=value.approved_by,
+    )
+
+
+def _thresholds_response(
+    db: DbSession,
+    *,
+    can_edit: bool,
+    change: governance.ThresholdChange | None = None,
+) -> ThresholdsResponse:
+    current = governance.read_thresholds(db)
+    return ThresholdsResponse(
+        reporting=_reading(current.reporting),
+        small_cell=_reading(current.small_cell),
+        map_minimum=_reading(current.map_minimum),
+        map_amber_at=_reading(current.map_amber_at),
+        map_red_at=_reading(current.map_red_at),
+        can_edit=can_edit,
+        published_versions=change.published_versions if change else [],
+        changed_settings=change.changed_settings if change else [],
+        notes=change.notes if change else [],
+    )
+
+
+@router.get("/thresholds", response_model=ThresholdsResponse)
+def read_thresholds(db: DbSession, principal: CurrentPrincipal) -> ThresholdsResponse:
+    """The thresholds in force.
+
+    Readable by anyone who may read surveillance, for the same reason the
+    colour bands are: a cell that says "below the reporting threshold" is
+    unreadable without knowing what the threshold is.
+    """
+    return _thresholds_response(db, can_edit=principal.is_national)
+
+
+class ThresholdsUpdate(BaseModel):
+    reporting: int
+    small_cell: int
+    #: Recorded in the published version's description. Required, because the
+    #: description is what an epidemiologist reads when a figure moves.
+    reason: str
+    #: Defaults to today. Never in the past.
+    effective_from: datetime.date | None = None
+
+
+@router.put("/thresholds", response_model=ThresholdsResponse)
+def write_thresholds(
+    request: Request,
+    db: DbSession,
+    principal: NationalPrincipal,
+    payload: ThresholdsUpdate,
+) -> ThresholdsResponse:
+    try:
+        change = governance.publish_thresholds(
+            db,
+            reporting=payload.reporting,
+            small_cell=payload.small_cell,
+            reason=payload.reason,
+            actor_label=principal.label,
+            effective_from=payload.effective_from,
+        )
+    except governance.ThresholdValidationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        ) from error
+
+    ip, agent = client_context(request)
+    if change.published_versions:
+        audit.record(
+            db,
+            action=AuditAction.METHODOLOGY_VERSION_CREATED,
+            entity="methodology_version",
+            entity_id=None,
+            principal=principal,
+            before=None,
+            after={"published": change.published_versions, "reason": payload.reason},
+            source_ip=ip,
+            user_agent=agent,
+            note="; ".join(change.published_versions),
+        )
+    db.commit()
+    return _thresholds_response(db, can_edit=True, change=change)
+
+
+# ---------------------------------------------------------------------------
+# The catch-all
+# ---------------------------------------------------------------------------
+#
+# ``/{key}`` must stay the last route declared in this module. FastAPI matches
+# in declaration order, so a literal path declared after it — ``/thresholds``,
+# say — never receives a request: the placeholder captures it first and the
+# handler for the wrong route rejects a body it does not recognise.
 
 
 class SettingUpdate(BaseModel):

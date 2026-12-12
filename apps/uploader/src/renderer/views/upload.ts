@@ -235,6 +235,15 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
     summaryHost.replaceChildren(
       definitionList([
         ["Isolates to send", count(summary.isolateCount)],
+        // Shown only when there are some: an amendment replaces a figure the
+        // platform has already published, which is a different act from
+        // adding one, and a line reading "0" on every upload is a line
+        // nobody reads.
+        ...(summary.amendedCount > 0
+          ? ([
+              ["Of those, corrections to results already sent", count(summary.amendedCount)],
+            ] as Array<[string, string]>)
+          : []),
         ["Already accepted, skipped", count(summary.skippedAsAlreadySent)],
         // Only shown when it held something back. A line reading "0" on every
         // upload trains people to stop reading the list.
@@ -253,6 +262,16 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
         ["Compressed size", bytes(summary.compressedBytes)],
         ["Checksum", prepared.checksum ?? "—"],
       ]),
+      ...(summary.amendedCount > 0
+        ? [
+            notice(
+              "warn",
+              `${summary.amendedCount.toLocaleString()} of these results have changed since this ` +
+                "facility sent them. Sending replaces what the platform holds; the version it " +
+                "replaces is retained there and the correction is recorded against this batch.",
+            ),
+          ]
+        : []),
       notice(
         "info",
         "This batch contains no patient names, hospital numbers, dates of birth, wards or free-text comments. Each isolate carries an irreversible linkage key derived from a salt that never leaves this computer, so repeat isolates from one patient can be recognised without the patient being identifiable. Sending confirms your facility's agreement to contribute this de-identified data.",

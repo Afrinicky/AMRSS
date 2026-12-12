@@ -482,3 +482,42 @@ test("one file behaves exactly as it did before multi-file support", () => {
     assert.ok(!record.key.includes("#"), "a single file's keys are never namespaced");
   }
 });
+
+/* ------------------------------------------------------------------ *
+ * Programme-defined headers
+ * ------------------------------------------------------------------ */
+
+test("a column mapped onto a programme-defined header is read onto the row", () => {
+  const path = makeWhonetFile("custom.sqlite", SAMPLE);
+  const detected = detectProfile(path).profile!;
+  // WARD is a column every WHONET export has and the reader has no use for.
+  // Mapped onto a programme-defined header, its value must reach the row.
+  const profile = { ...detected, customColumns: { custom_wardName: "WARD" } };
+  const isolates = readIsolates(path, profile);
+
+  assert.equal(isolates[0]!.customValues?.["custom_wardName"], "3B");
+});
+
+test("a row whose mapped column is blank carries no value for it", () => {
+  const path = makeWhonetFile("custom-blank.sqlite", [
+    {
+      PATIENT_ID: "H-009",
+      SPEC_DATE: "2026-07-15",
+      SPEC_TYPE: "ur",
+      ORGANISM: "eco",
+      AMP_ND10: "R",
+      WARD: null,
+    },
+  ]);
+  const detected = detectProfile(path).profile!;
+  const profile = { ...detected, customColumns: { custom_wardName: "WARD" } };
+
+  assert.equal(readIsolates(path, profile)[0]!.customValues, undefined);
+});
+
+test("with no custom mapping the rows are exactly what they were", () => {
+  const path = makeWhonetFile("custom-none.sqlite", SAMPLE);
+  const profile = detectProfile(path).profile!;
+
+  assert.equal(readIsolates(path, profile)[0]!.customValues, undefined);
+});

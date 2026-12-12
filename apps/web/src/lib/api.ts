@@ -325,6 +325,42 @@ export const api = {
     description?: string;
   }) => send<BreakpointPublished>("/api/v1/breakpoints/draft/publish", "POST", payload),
   settings: () => request<PlatformSettings>("/api/v1/settings"),
+  thresholds: () => request<ReportingThresholds>("/api/v1/settings/thresholds"),
+  saveThresholds: (payload: {
+    reporting: number;
+    small_cell: number;
+    reason: string;
+    effective_from?: string;
+  }) => send<ReportingThresholds>("/api/v1/settings/thresholds", "PUT", payload),
+  // The platform's data headers. Read by every authenticated caller, because a
+  // laboratory cannot map its own columns without the list; written by national
+  // authority only.
+  platformFields: (includeRetired = false) =>
+    request<PlatformFields>(
+      `/api/v1/platform-fields${includeRetired ? "?include_retired=true" : ""}`,
+    ),
+  createPlatformField: (payload: {
+    label: string;
+    description: string;
+    group: string;
+    data_type: string;
+    aliases: string[];
+    is_required: boolean;
+    transmission: string;
+  }) => send<PlatformFields>("/api/v1/platform-fields", "POST", payload),
+  updatePlatformField: (
+    key: string,
+    payload: {
+      label?: string;
+      description?: string;
+      aliases?: string[];
+      is_required?: boolean;
+      transmission?: string;
+      is_active?: boolean;
+    },
+  ) => send<PlatformFields>(`/api/v1/platform-fields/${encodeURIComponent(key)}`, "PATCH", payload),
+  removePlatformField: (key: string) =>
+    send<PlatformFields>(`/api/v1/platform-fields/${encodeURIComponent(key)}`, "DELETE"),
   saveSetting: (key: string, value: Record<string, unknown>) =>
     send<PlatformSettings>(`/api/v1/settings/${key}`, "PUT", { value }),
   watchList: () => request<WatchList>("/api/v1/settings/watch-list"),
@@ -1156,9 +1192,73 @@ export interface PlatformSetting {
   updated_at: string | null;
 }
 
+/** One threshold in force, with enough provenance to say where it came from. */
+export interface ThresholdReading {
+  value: number;
+  /** The methodology version or setting that supplied it. */
+  source: string;
+  /** Still the value the platform shipped with. */
+  is_default: boolean;
+  effective_from: string | null;
+  approved_by: string | null;
+}
+
+export interface ReportingThresholds {
+  reporting: ThresholdReading;
+  small_cell: ThresholdReading;
+  map_minimum: ThresholdReading;
+  map_amber_at: ThresholdReading;
+  map_red_at: ThresholdReading;
+  can_edit: boolean;
+  published_versions: string[];
+  changed_settings: string[];
+  notes: string[];
+  reporting_range: [number, number];
+  small_cell_range: [number, number];
+  recommended_small_cell: number;
+}
+
 export interface PlatformSettings {
   settings: PlatformSetting[];
   can_edit: boolean;
+}
+
+/** One header the platform knows about, and how a facility is to fill it. */
+export interface PlatformFieldRow {
+  key: string;
+  label: string;
+  description: string;
+  group: string;
+  group_label: string;
+  data_type: string;
+  data_type_label: string;
+  /** Whether a facility must map a column onto it before it may upload. */
+  is_required: boolean;
+  /** Shipped with the platform. Key, section, type and transmission are fixed. */
+  is_builtin: boolean;
+  /** The reader produces no record without it. Cannot be relaxed or retired. */
+  is_essential: boolean;
+  transmission: "local" | "surveillance";
+  aliases: string[];
+  display_order: number;
+  is_active: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface PlatformFieldChoice {
+  value: string;
+  label: string;
+}
+
+export interface PlatformFields {
+  fields: PlatformFieldRow[];
+  can_edit: boolean;
+  groups: PlatformFieldChoice[];
+  data_types: PlatformFieldChoice[];
+  required_count: number;
+  changed: string[];
+  notes: string[];
 }
 
 /** An organism and whether the programme watches it.

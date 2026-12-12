@@ -191,6 +191,8 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
   const readingEdits = new Map<string, string | null>();
   body.append(resultsSection(detail, readingEdits, rowKey, context, () => close()));
 
+  if (record.custom.length > 0) body.append(customSection(record.custom));
+
   body.append(
     el("p", {
       className: "small muted",
@@ -350,6 +352,38 @@ function readingField(
             { small: true },
           )
         : null,
+    ],
+  });
+}
+
+/**
+ * The programme-defined headers, as this row holds them.
+ *
+ * Read-only: these are the facility's own columns, shown so the laboratory can
+ * see what was read and which of it is transmitted. A correction belongs in
+ * WHONET, where the field is configured.
+ */
+function customSection(
+  rows: Array<{ key: string; label: string; value: string; transmitted: boolean }>,
+): HTMLElement {
+  const body = el("tbody", {
+    children: rows.map((row) =>
+      el("tr", {
+        children: [
+          el("td", { text: row.label }),
+          el("td", { text: row.value || "—" }),
+          el("td", {
+            children: [row.transmitted ? badge("ok", "Transmitted") : badge("", "Local")],
+          }),
+        ],
+      }),
+    ),
+  });
+
+  return el("div", {
+    children: [
+      el("h4", { text: "Additional headers" }),
+      el("div", { className: "table-wrap", children: [el("table", { children: [body] })] }),
     ],
   });
 }

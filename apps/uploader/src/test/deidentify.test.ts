@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { test } from "node:test";
 
 import {
@@ -10,13 +11,14 @@ import {
   computeSourceRecordHash,
   deidentify,
   normaliseCareSetting,
+  normaliseIdentifier,
   normaliseResult,
   normaliseSex,
   saltFingerprint,
   saltMatchesFingerprint,
   type SourceIsolate,
 } from "../core/deidentify";
-import { batchIdentifiers, buildBatch } from "../core/payload";
+import { batchIdentifiers, buildBatch, countWaiting } from "../core/payload";
 
 const SALT = Buffer.from("0".repeat(64), "hex");
 const OTHER_SALT = Buffer.from("1".repeat(64), "hex");
@@ -134,6 +136,7 @@ test("the output carries no field outside the permitted set", () => {
     "age_band",
     "ast_results",
     "care_setting",
+    "content_hash",
     "organism_code",
     "organism_kingdom",
     "patient_linkage_key",
@@ -357,4 +360,375 @@ test("batchIdentifiers names each patient once, and only those that would be sen
   // A patient whose only isolates predate the history the facility
   // contributes costs no derivation at all.
   assert.deepEqual([...batchIdentifiers(sources, new Date(Date.UTC(2025, 0, 1)))], ["HOSP-2"]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Programme-defined headers
+ *
+ * The registry lets a superadmin add a header. These are the tests that the
+ * addition cannot quietly widen what leaves the building: a value travels
+ * because its header was marked for transmission, and for no other reason.
+ * ------------------------------------------------------------------ */
+
+test("a mapped value is not transmitted unless its header was marked for it", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "4" } }), options);
+  assert.equal(record.custom_fields, undefined);
+});
+
+test("a header marked for transmission carries its value", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "4" } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_volumeMl"]),
+  });
+  assert.deepEqual(record.custom_fields, { custom_volumeMl: "4" });
+});
+
+test("only the marked headers travel, not every header the facility mapped", () => {
+  const record = deidentify(
+    source({ customValues: { custom_volumeMl: "4", custom_requestingDoctor: "Mensah" } }),
+    { ...options, transmittedCustomFields: new Set(["custom_volumeMl"]) },
+  );
+  assert.deepEqual(record.custom_fields, { custom_volumeMl: "4" });
+});
+
+test("a marked header the facility did not map adds nothing", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "4" } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_volumeMl", "custom_volume"]),
+  });
+  assert.deepEqual(record.custom_fields, { custom_volumeMl: "4" });
+});
+
+test("a blank value is omitted rather than transmitted as an empty string", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "   " } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_volumeMl"]),
+  });
+  assert.equal(record.custom_fields, undefined);
+});
+
+test("a long value is capped at what the platform will store", () => {
+  const record = deidentify(source({ customValues: { custom_note: "x".repeat(900) } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_note"]),
+  });
+  assert.equal(record.custom_fields?.["custom_note"]?.length, 512);
+});
+
+test("a header naming a direct identifier is refused, not transmitted", () => {
+  // The registry cannot stop somebody labelling a field "Patient name" and
+  // marking it transmitted. What it cannot do is make the uploader send it:
+  // SDD 3.1 is not a default a settings screen may override.
+  assert.throws(
+    () =>
+      deidentify(source({ customValues: { custom_patientName: "Ama Mensah" } }), {
+        ...options,
+        transmittedCustomFields: new Set(["custom_patientName"]),
+      }),
+    /names a direct patient identifier/,
+  );
+});
+
+test("the refusal covers the fields SDD 3.1 holds back, not only names", () => {
+  for (const key of ["custom_ward", "custom_bed", "custom_doctor", "custom_dob"]) {
+    assert.throws(
+      () =>
+        deidentify(source({ customValues: { [key]: "x" } }), {
+          ...options,
+          transmittedCustomFields: new Set([key]),
+        }),
+      /names a direct patient identifier/,
+      key,
+    );
+  }
+});
+
+test("the payload assertion still catches such a key if one ever reached it", () => {
+  assert.throws(
+    () => assertNoDirectIdentifiers({ custom_fields: { custom_patientName: "Ama Mensah" } }),
+    /may identify a patient/,
+  );
+});
+
+test("the batch carries the marked headers through to the transmitted body", () => {
+  const batch = buildBatch(
+    "TEST-001",
+    [source({ customValues: { custom_volumeMl: "4", custom_doctorNote: "seen" } })],
+    { ...options, transmittedCustomFields: new Set(["custom_volumeMl"]) },
+  );
+  // Read from the compressed body, which is what actually crosses the network.
+  const sent = JSON.parse(gunzipSync(batch.body).toString("utf8")) as {
+    isolates: Array<{ custom_fields?: Record<string, string> }>;
+  };
+  assert.deepEqual(sent.isolates[0]!.custom_fields, { custom_volumeMl: "4" });
+  assert.ok(!gunzipSync(batch.body).toString("utf8").includes("seen"));
+});
+
+/* ------------------------------------------------------------------ *
+ * Counting what is waiting
+ *
+ * The tray and the popup both ask this on every file change, so it must be
+ * exact without paying for a key derivation. The shortcut is that a patient
+ * with no derived key can have sent nothing.
+ * ------------------------------------------------------------------ */
+
+test("with nothing sent and no keys derived, everything is waiting", () => {
+  const sources = [source(), source({ patientIdentifier: "HOSP-2" })];
+  assert.deepEqual(countWaiting(sources, { known: new Map(), sent: new Set() }), {
+    total: 2,
+    amended: 0,
+  });
+});
+
+test("a record already sent is not counted", () => {
+  const sources = [source()];
+  const batch = buildBatch("TEST-001", sources, options);
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+
+  assert.deepEqual(
+    countWaiting(sources, { known, sent: new Set(batch.records.map((entry) => entry.hash)) }),
+    { total: 0, amended: 0 },
+  );
+});
+
+test("a new record for a patient already known is counted", () => {
+  const sent = source();
+  const fresh = source({ specimenNumber: "LAB-9002" });
+  const batch = buildBatch("TEST-001", [sent], options);
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+
+  assert.deepEqual(
+    countWaiting([sent, fresh], {
+      known,
+      sent: new Set(batch.records.map((entry) => entry.hash)),
+    }),
+    { total: 1, amended: 0 },
+  );
+});
+
+test("the history floor is applied, as it is when the batch is built", () => {
+  const old = source({ specimenDate: new Date(Date.UTC(2024, 0, 5)) });
+  const recent = source({ specimenNumber: "LAB-9003" });
+
+  assert.deepEqual(
+    countWaiting([old, recent], {
+      known: new Map(),
+      sent: new Set(),
+      earliestSpecimenDate: new Date(Date.UTC(2026, 0, 1)),
+    }),
+    { total: 1, amended: 0 },
+  );
+});
+
+test("the count agrees with what the batch actually carries", () => {
+  // The property that matters: the cheap count and the expensive build must
+  // not disagree, or the tray says two are waiting and the upload sends three.
+  const sources = [
+    source(),
+    source({ patientIdentifier: "HOSP-2" }),
+    source({ patientIdentifier: "HOSP-3" }),
+  ];
+  const first = buildBatch("TEST-001", [sources[0]!], options);
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+  const sent = new Set(first.records.map((entry) => entry.hash));
+
+  const counted = countWaiting(sources, { known, sent });
+  const built = buildBatch("TEST-001", sources, { ...options, alreadySent: sent });
+
+  assert.equal(counted.total, built.summary.isolateCount);
+});
+
+/* ------------------------------------------------------------------ *
+ * Corrections made at the bench
+ *
+ * A record is identified by its patient, specimen and organism; none of those
+ * change when a laboratory fixes a susceptibility reading. Without a second
+ * hash over what the record says, a correction is indistinguishable from a
+ * retransmission and the platform keeps the wrong figure for good.
+ * ------------------------------------------------------------------ */
+
+test("the content hash ignores the order readings were read in", () => {
+  const forwards = deidentify(
+    source({
+      results: [
+        { antibioticCode: "CIP", result: "R", micValue: null, micOperator: null, zoneDiameterMm: 12, testMethod: "disk" },
+        { antibioticCode: "AMP", result: "S", micValue: null, micOperator: null, zoneDiameterMm: 20, testMethod: "disk" },
+      ],
+    }),
+    options,
+  );
+  const backwards = deidentify(
+    source({
+      results: [
+        { antibioticCode: "AMP", result: "S", micValue: null, micOperator: null, zoneDiameterMm: 20, testMethod: "disk" },
+        { antibioticCode: "CIP", result: "R", micValue: null, micOperator: null, zoneDiameterMm: 12, testMethod: "disk" },
+      ],
+    }),
+    options,
+  );
+
+  assert.equal(forwards.content_hash, backwards.content_hash);
+});
+
+test("a corrected susceptibility changes the content hash but not the identity", () => {
+  const before = deidentify(source(), options);
+  const after = deidentify(
+    source({
+      results: [
+        { antibioticCode: "CIP", result: "S", micValue: null, micOperator: null, zoneDiameterMm: 26, testMethod: "disk" },
+      ],
+    }),
+    options,
+  );
+
+  assert.equal(before.source_record_hash, after.source_record_hash);
+  assert.notEqual(before.content_hash, after.content_hash);
+});
+
+test("a corrected record is sent again, declared as an amendment", () => {
+  const before = buildBatch("TEST-001", [source()], options);
+  const corrected = source({
+    results: [
+      { antibioticCode: "CIP", result: "S", micValue: null, micOperator: null, zoneDiameterMm: 26, testMethod: "disk" },
+    ],
+  });
+
+  const after = buildBatch("TEST-001", [corrected], {
+    ...options,
+    alreadySent: new Set(before.records.map((entry) => entry.hash)),
+    sentContent: new Map(before.records.map((entry) => [entry.hash, entry.content])),
+  });
+
+  assert.equal(after.summary.isolateCount, 1);
+  assert.equal(after.summary.amendedCount, 1);
+  assert.equal(after.summary.skippedAsAlreadySent, 0);
+
+  const sent = JSON.parse(gunzipSync(after.body).toString("utf8")) as {
+    isolates: Array<{ amends_previous?: boolean; content_hash: string }>;
+  };
+  assert.equal(sent.isolates[0]!.amends_previous, true);
+  assert.equal(sent.isolates[0]!.content_hash, after.records[0]!.content);
+});
+
+test("an untouched record is still skipped, not resent as an amendment", () => {
+  const before = buildBatch("TEST-001", [source()], options);
+
+  assert.throws(
+    () =>
+      buildBatch("TEST-001", [source()], {
+        ...options,
+        alreadySent: new Set(before.records.map((entry) => entry.hash)),
+        sentContent: new Map(before.records.map((entry) => [entry.hash, entry.content])),
+      }),
+    /Nothing new to send/,
+  );
+});
+
+test("a ledger line from before content hashes reads as unknown, not as blank", () => {
+  // The line is `date hash`, which the store reports as an empty content
+  // hash. Comparing that against a real one would mark every record a
+  // laboratory sent before upgrading as corrected.
+  const before = buildBatch("TEST-001", [source()], options);
+
+  assert.throws(
+    () =>
+      buildBatch("TEST-001", [source()], {
+        ...options,
+        alreadySent: new Set(before.records.map((entry) => entry.hash)),
+        sentContent: new Map(before.records.map((entry) => [entry.hash, ""])),
+      }),
+    /Nothing new to send/,
+  );
+});
+
+test("the waiting count treats an unknown previous content the same way", () => {
+  const before = buildBatch("TEST-001", [source()], options);
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+
+  assert.deepEqual(
+    countWaiting([source()], {
+      known,
+      sent: new Set(before.records.map((entry) => entry.hash)),
+      sentContent: new Map(before.records.map((entry) => [entry.hash, ""])),
+      deidentification: options,
+    }),
+    { total: 0, amended: 0 },
+  );
+});
+
+test("a record whose previous content is unknown is left alone", () => {
+  // A ledger line written before content hashes existed. Resending the whole
+  // of a laboratory's history to discover what changed would reach the
+  // platform as a duplicate storm, so an unknown previous content means "not
+  // amended" rather than "compare and find out".
+  const before = buildBatch("TEST-001", [source()], options);
+
+  assert.throws(
+    () =>
+      buildBatch("TEST-001", [source({ organismCode: "ECO", ageYears: 99 })], {
+        ...options,
+        alreadySent: new Set(before.records.map((entry) => entry.hash)),
+        sentContent: new Map(),
+      }),
+    /Nothing new to send/,
+  );
+});
+
+test("the waiting count counts a correction, and says it is one", () => {
+  const before = buildBatch("TEST-001", [source()], options);
+  const corrected = source({
+    results: [
+      { antibioticCode: "CIP", result: "S", micValue: null, micOperator: null, zoneDiameterMm: 26, testMethod: "disk" },
+    ],
+  });
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+  ]);
+
+  const counted = countWaiting([corrected], {
+    known,
+    sent: new Set(before.records.map((entry) => entry.hash)),
+    sentContent: new Map(before.records.map((entry) => [entry.hash, entry.content])),
+    deidentification: options,
+  });
+
+  assert.deepEqual(counted, { total: 1, amended: 1 });
+});
+
+test("the waiting count agrees with the batch when a record was corrected", () => {
+  const before = buildBatch("TEST-001", [source(), source({ patientIdentifier: "HOSP-2" })], options);
+  const sources = [
+    source({
+      results: [
+        { antibioticCode: "CIP", result: "S", micValue: null, micOperator: null, zoneDiameterMm: 26, testMethod: "disk" },
+      ],
+    }),
+    source({ patientIdentifier: "HOSP-2" }),
+    source({ patientIdentifier: "HOSP-3" }),
+  ];
+  const known = new Map([
+    [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
+    [normaliseIdentifier("HOSP-2"), computeLinkageKey("HOSP-2", SALT)],
+  ]);
+  const alreadySent = new Set(before.records.map((entry) => entry.hash));
+  const sentContent = new Map(before.records.map((entry) => [entry.hash, entry.content]));
+
+  const counted = countWaiting(sources, {
+    known,
+    sent: alreadySent,
+    sentContent,
+    deidentification: options,
+  });
+  const built = buildBatch("TEST-001", sources, { ...options, alreadySent, sentContent });
+
+  assert.equal(counted.total, built.summary.isolateCount);
+  assert.equal(counted.amended, built.summary.amendedCount);
 });

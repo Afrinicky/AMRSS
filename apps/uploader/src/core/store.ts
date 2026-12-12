@@ -32,6 +32,7 @@ import { type CorrectionBook, emptyCorrections } from "./corrections";
 import { type AnalysisOptions, DEFAULT_ANALYSIS_OPTIONS } from "./analytics";
 import { type BreakpointSet, EMPTY_BREAKPOINTS } from "./interpret";
 import type { TestingMethodPreference } from "./breakpoints";
+import type { DataHeader } from "./fields";
 import { Keyring } from "./keyring";
 import type { SentRecord } from "./payload";
 import { type DeploymentDefaults, NO_DEPLOYMENT } from "./deployment";
@@ -66,6 +67,50 @@ export interface RealtimeSettings {
    * immediately; the poll is the backstop for network drives and for editors
    * that replace rather than write. */
   pollSeconds: number;
+}
+
+/**
+ * Whether the uploader keeps running when its window is closed.
+ *
+ * On by default, and the default matters. The point of this application is
+ * that a result entered in WHONET reaches the programme without anybody
+ * remembering to open anything; an uploader that only runs while its window is
+ * open is an uploader that runs on the days somebody thought of it. Closing
+ * the window therefore hides it, and quitting is a separate, deliberate act
+ * from the tray.
+ *
+ * A laboratory that does not want it can turn both off, and then the window is
+ * the application again.
+ */
+export interface BackgroundSettings {
+  /** Keep running in the notification area when the window is closed. */
+  runInTray: boolean;
+  /** Start with the computer, hidden, so the first entry of the day is seen. */
+  startAtLogin: boolean;
+}
+
+/**
+ * When the uploader offers to send, and how often it asks again.
+ *
+ * WHONET is typed into all day, and a prompt that appeared on every keystroke
+ * would be closed unread within a week — at which point the laboratory is
+ * worse off than with no prompt at all. So the uploader waits for entry to
+ * settle: a quiet period after the last write to the file, and only then one
+ * prompt naming how many results are waiting.
+ *
+ * Five minutes is the default because it is longer than the gap between two
+ * results of the same batch being typed, and shorter than the gap between one
+ * bench session and the next. A laboratory that enters results in a different
+ * rhythm can change it.
+ */
+export interface PromptSettings {
+  /** Offer to send when new results settle. */
+  enabled: boolean;
+  /** Quiet period after the last write to the WHONET file, in minutes. */
+  settleMinutes: number;
+  /** How often to come back about results still waiting, in minutes. Zero
+   * never comes back: the first offer is the only one. */
+  remindMinutes: number;
 }
 
 /** Which layer of `deployment.ts`'s ladder supplied the address in force. */
@@ -132,6 +177,8 @@ export interface UploaderState {
   testingMethod: TestingMethodPreference;
   schedule: SyncSchedule;
   realtime: RealtimeSettings;
+  background: BackgroundSettings;
+  prompt: PromptSettings;
   connectivity: ConnectivitySettings;
   analysis: AnalysisOptions;
   /** Days a laboratory may keep working offline before it must reach the
@@ -139,6 +186,16 @@ export interface UploaderState {
   offlineGraceDays: number;
   /** Keep isolates that name an organism but carry no susceptibility result. */
   includeUntestedIsolates: boolean;
+  /**
+   * The platform's data headers, as last read.
+   *
+   * Cached so that a laboratory configuring its files on a morning the
+   * network is down still gets the programme's list rather than the
+   * installer's. Null means this installation has never reached the platform,
+   * and the shipped list stands in.
+   */
+  dataHeaders: DataHeader[] | null;
+  dataHeadersReadAt: string | null;
   approval: ValidationApproval | null;
   lastSyncAt: string | null;
   lastAutomaticRunAt: string | null;
@@ -209,10 +266,14 @@ const EMPTY_STATE: UploaderState = {
   testingMethod: "both",
   schedule: DEFAULT_SCHEDULE,
   realtime: { enabled: true, pollSeconds: 30 },
+  background: { runInTray: true, startAtLogin: true },
+  prompt: { enabled: true, settleMinutes: 5, remindMinutes: 60 },
   connectivity: { pollSeconds: 30, audibleAlert: true, alertIntervalSeconds: 60 },
   analysis: DEFAULT_ANALYSIS_OPTIONS,
   offlineGraceDays: 30,
   includeUntestedIsolates: false,
+  dataHeaders: null,
+  dataHeadersReadAt: null,
   approval: null,
   lastSyncAt: null,
   lastAutomaticRunAt: null,
@@ -281,6 +342,8 @@ export class LocalStore {
       // earlier version keeps the new defaults instead of arriving undefined.
       schedule: { ...DEFAULT_SCHEDULE, ...(stored.schedule ?? {}) },
       realtime: { ...EMPTY_STATE.realtime, ...(stored.realtime ?? {}) },
+      background: { ...EMPTY_STATE.background, ...(stored.background ?? {}) },
+      prompt: { ...EMPTY_STATE.prompt, ...(stored.prompt ?? {}) },
       connectivity: { ...EMPTY_STATE.connectivity, ...(stored.connectivity ?? {}) },
       analysis: { ...DEFAULT_ANALYSIS_OPTIONS, ...(stored.analysis ?? {}) },
     });
@@ -345,7 +408,9 @@ export class LocalStore {
    * What has already been sent.
    * ------------------------------------------------------------------ *
    *
-   * One line per accepted record, `YYYY-MM-DD hash`, in its own file.
+   * One line per accepted record, `YYYY-MM-DD hash contentHash`, in its own
+   * file. Lines from earlier versions carry two fields, or one, and are read
+   * as having an unknown content hash.
    *
    * It used to be an array inside uploader-state.json, which is read on
    * almost every action the interface takes — so a laboratory that had sent
@@ -361,23 +426,44 @@ export class LocalStore {
 
   /** The hashes, for the duplicate check. */
   readSentRecords(): Set<string> {
-    const hashes = new Set<string>();
-    if (!existsSync(this.sentRecordsPath)) return hashes;
+    return new Set(this.readSentContent().keys());
+  }
+
+  /**
+   * What each sent record said when it was sent, by its identity hash.
+   *
+   * An empty string means the line predates content hashes, which is read as
+   * "unknown" rather than "blank": a record whose previous content cannot be
+   * compared is left alone, because resending the whole history to find out
+   * would reach the platform as a duplicate storm.
+   *
+   * A record corrected and sent again appends a second line, so the last
+   * occurrence wins.
+   */
+  readSentContent(): Map<string, string> {
+    const sent = new Map<string, string>();
+    if (!existsSync(this.sentRecordsPath)) return sent;
     try {
       for (const line of readFileSync(this.sentRecordsPath, "utf8").split("\n")) {
-        const hash = line.trim().split(" ").pop();
-        if (hash) hashes.add(hash);
+        const parts = line.trim().split(" ").filter((part) => part !== "");
+        if (parts.length === 0) continue;
+        // 1: hash (before 0.5.4). 2: date hash (before 0.5.5).
+        // 3: date hash contentHash.
+        if (parts.length === 1) sent.set(parts[0]!, "");
+        else sent.set(parts[1]!, parts[2] ?? "");
       }
     } catch {
       // Unreadable: the duplicate check falls back to the platform's own,
       // which holds the batch for review rather than double-counting it.
     }
-    return hashes;
+    return sent;
   }
 
   appendSentRecords(records: readonly SentRecord[]): void {
     if (records.length === 0) return;
-    const lines = records.map((record) => `${record.date} ${record.hash}`).join("\n");
+    const lines = records
+      .map((record) => `${record.date} ${record.hash} ${record.content}`.trim())
+      .join("\n");
     mkdirSync(this.directory, { recursive: true });
     appendFileSync(this.sentRecordsPath, `${lines}\n`, "utf8");
   }
@@ -401,7 +487,7 @@ export class LocalStore {
         const trimmed = line.trim();
         if (trimmed === "") continue;
         const parts = trimmed.split(" ");
-        if (parts.length === 2 && parts[0]! < before) dropped += 1;
+        if (parts.length >= 2 && parts[0]! < before) dropped += 1;
         else kept.push(trimmed);
       }
     } catch {

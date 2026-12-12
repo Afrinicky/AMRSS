@@ -126,15 +126,20 @@ async def submit_batch(
             ),
         )
 
-    result = service.ingest(
-        db,
-        facility=facility,
-        payload=payload,
-        raw_bytes=len(body),
-        checksum=x_amrss_checksum,
-        principal=principal,
-        source_ip=source_ip,
-    )
+    # A payload naming a data header the platform does not sanction is refused
+    # here rather than staged: there is nothing to review and nothing to retain.
+    try:
+        result = service.ingest(
+            db,
+            facility=facility,
+            payload=payload,
+            raw_bytes=len(body),
+            checksum=x_amrss_checksum,
+            principal=principal,
+            source_ip=source_ip,
+        )
+    except service.IngestionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return IngestionResponse(
         batch_id=result.batch_id,

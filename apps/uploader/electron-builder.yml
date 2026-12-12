@@ -43,6 +43,13 @@ extraResources:
   - from: deployment.json
     to: deployment.json
     filter: ["**/*"]
+  # The notification-area icon. build/ is the build-resources directory and is
+  # not packaged into the application, so the one file the running process
+  # needs from it is copied out beside the application.
+  - from: build/tray.png
+    to: build/tray.png
+  - from: build/tray@2x.png
+    to: build/tray@2x.png
   # The breakpoint table the programme supplies, beside the application rather
   # than inside the asar so a facility can replace it with its own edition
   # without rebuilding. It is not loaded automatically: a laboratory chooses it

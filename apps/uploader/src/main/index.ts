@@ -14,7 +14,20 @@
  * trades on.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  Notification,
+  screen,
+  protocol,
+  shell,
+  Tray,
+} from "electron";
 import { readFileSync, statSync, watch, type FSWatcher, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join, normalize } from "node:path";
@@ -74,9 +87,11 @@ import {
 import {
   batchIdentifiers,
   buildBatch,
+  countWaiting,
   describeTransportFailure,
   transmit,
   UPLOADER_VERSION,
+  type WaitingCount,
 } from "../core/payload";
 import { decideBreakpointSync } from "../core/breakpoint-sync";
 import { deriveLinkageKeys, toIsoDate } from "../core/deidentify";
@@ -100,7 +115,21 @@ import { PlatformClient } from "../core/platform";
 import type { PlatformResult } from "../core/session";
 import { daysUntilDue, LocalStore, setupComplete, type UploaderState, verifyLog } from "../core/store";
 import { uploadableRecords } from "../core/validation";
-import { detectProfile, toSourceIsolates } from "../core/whonet";
+import {
+  mappingProblems,
+  shippedHeaders,
+  type ColumnMapping,
+  type DataHeader,
+  type MappingProblem,
+} from "../core/fields";
+import {
+  CANDIDATES,
+  detectProfile,
+  mappingFromProfile,
+  profileFromMapping,
+  toSourceIsolates,
+  type WhonetRecord,
+} from "../core/whonet";
 import {
   analyticsWorkbook,
   antibiogramWorkbook,
@@ -164,6 +193,23 @@ const FUNGAL_CODES = new Set(
 );
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let promptWindow: BrowserWindow | null = null;
+/** Armed when the watcher sees new results, reset by every further write, and
+ * fired when the file has been quiet for the settle period. */
+let settleTimer: NodeJS.Timeout | null = null;
+/** Comes back about results still waiting. */
+let reminderTimer: NodeJS.Timeout | null = null;
+/** What was waiting the last time this was looked at, so growth can be told
+ * from a reload that changed nothing. */
+let lastWaiting = 0;
+/** Set once the user has actually asked to quit, so the close handler knows the
+ * difference between "put it away" and "stop". */
+let quitting = false;
+/** Said once per run, the first time the window is closed to the tray. A
+ * laboratory that closes the window and finds the application gone from the
+ * taskbar needs to be told where it went — once, not every time. */
+let explainedTheTray = false;
 let connectivity = {
   online: false,
   checkedAt: null as string | null,
@@ -209,8 +255,29 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.once("ready-to-show", () => mainWindow?.show());
+  // Started by the login item, the window stays hidden: the point of starting
+  // with the computer is to be watching, not to put a window in front of
+  // somebody who was opening something else.
+  const hidden = startedHidden();
+  mainWindow.once("ready-to-show", () => {
+    if (!hidden) mainWindow?.show();
+  });
   void mainWindow.loadURL("amrss://app/index.html");
+
+  mainWindow.on("close", (event) => {
+    if (quitting || !store.read().background.runInTray) return;
+    event.preventDefault();
+    mainWindow?.hide();
+    if (!explainedTheTray) {
+      explainedTheTray = true;
+      notify(
+        "AMRSS is still running",
+        "It is in the notification area, watching for new WHONET results. " +
+          "Quit it from there when you want it stopped.",
+      );
+    }
+    refreshTray();
+  });
 
   // Nothing in this application should open a second window or navigate away
   // from its own interface. A link a laboratory clicks goes to the browser.
@@ -219,6 +286,436 @@ function createWindow(): void {
     return { action: "deny" };
   });
 }
+
+
+/**
+ * A desktop notification, where the desktop has them.
+ *
+ * Used for statements that need no answer. Anything the laboratory has to
+ * decide goes to the prompt window instead, which can carry buttons on every
+ * platform — a native toast cannot, outside macOS.
+ */
+function notify(title: string, body: string): void {
+  try {
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({ title, body, silent: false });
+    notification.on("click", () => showWindow());
+    notification.show();
+  } catch {
+    // A desktop with no notification daemon. Nothing here is load-bearing.
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * The notification area.
+ *
+ * What a laboratory expects of something that runs all day: an icon it can
+ * click to bring the window back, a right-click menu with the two or three
+ * things it would open the window to do anyway, and a quit that means quit.
+ * ------------------------------------------------------------------ */
+
+/** Whether this run was started by the login item rather than by a person. */
+function startedHidden(): boolean {
+  // A hidden window with no tray icon is an application nobody can reach, so
+  // the two settings are read together however they were last left.
+  if (!store.read().background.runInTray) return false;
+  if (process.argv.includes("--hidden")) return true;
+  try {
+    return app.getLoginItemSettings().wasOpenedAsHidden === true;
+  } catch {
+    return false;
+  }
+}
+
+function trayIcon(): Electron.NativeImage {
+  // Packaged, the icon sits beside the compiled main process; in development
+  // it is still in build/. Either way a missing file must not stop the
+  // application starting, so an empty image is an acceptable answer.
+  const candidates = [
+    join(__dirname, "..", "..", "build", "tray.png"),
+    join(process.resourcesPath ?? "", "build", "tray.png"),
+  ];
+  for (const candidate of candidates) {
+    const image = nativeImage.createFromPath(candidate);
+    if (!image.isEmpty()) return image.resize({ width: 16, height: 16 });
+  }
+  return nativeImage.createEmpty();
+}
+
+function showWindow(route?: string): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    // The window is not loaded yet; the route is delivered once it is.
+    if (route) {
+      mainWindow?.webContents.once("did-finish-load", () => send("amrss:navigate", { route }));
+    }
+    mainWindow?.once("ready-to-show", () => mainWindow?.show());
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  if (route) send("amrss:navigate", { route });
+}
+
+/**
+ * How many isolates are waiting, for the menu and the tooltip.
+ *
+ * Costs no key derivation — see `countWaiting`. Returns null where the
+ * question cannot be answered yet (no file read, no facility configured),
+ * which the menu shows as nothing rather than as zero: "0 waiting" and "I have
+ * not looked" are different statements.
+ */
+let waitingCache: { key: string; value: WaitingCount | null } | null = null;
+
+function waitingCount(): WaitingCount | null {
+  const state = store.read();
+  const dataset = workspace.appliedDataset;
+  const report = workspace.validation;
+  if (!state.profile || !dataset || !report) return null;
+
+  // Asked on every status message, and every answer walks the whole dataset.
+  // The two things that can change it are the data and the last transmission,
+  // and both are already summarised, so the figure is computed once per
+  // combination rather than once per question.
+  const key = `${workspace.snapshot().fingerprint}|${state.lastSyncAt ?? ""}`;
+  if (waitingCache?.key === key) return waitingCache.value;
+
+  try {
+    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
+    const floor = historyFloor(state);
+    // Counting must not mint a salt. A facility that has never transmitted has
+    // none, and no keyring either, so every record it holds is waiting.
+    const known = store.hasSalt()
+      ? store.openKeyring(store.loadOrCreateSalt()).known(batchIdentifiers(sources, floor))
+      : new Map<string, string>();
+    const sentContent = store.readSentContent();
+    const counted = countWaiting(sources, {
+      known,
+      sent: new Set(sentContent.keys()),
+      sentContent,
+      earliestSpecimenDate: floor,
+      deidentification: {
+        salt: Buffer.alloc(0),
+        facilityCode: state.facilityCode ?? "",
+        fungalOrganismCodes: FUNGAL_CODES,
+        transmittedCustomFields: transmittedCustomKeys(),
+      },
+    });
+    waitingCache = { key, value: counted };
+    return counted;
+  } catch {
+    waitingCache = { key, value: null };
+    return null;
+  }
+}
+
+function buildTray(): void {
+  if (tray) return;
+  tray = new Tray(trayIcon());
+  tray.setToolTip("AMRSS Uploader");
+  // Windows raises "click"; on macOS and most Linux shells the menu is the
+  // primary gesture and a click may not arrive at all, which is why the menu
+  // repeats everything a click would do.
+  tray.on("click", () => showWindow());
+  tray.on("double-click", () => showWindow());
+  refreshTray();
+}
+
+function refreshTray(): void {
+  if (!tray) return;
+  const state = store.read();
+  const waiting = waitingCount()?.total ?? null;
+  const outstanding =
+    waiting === null
+      ? "Outstanding uploads"
+      : waiting === 0
+        ? "Nothing waiting to be uploaded"
+        : `Manage ${waiting.toLocaleString()} outstanding ${waiting === 1 ? "result" : "results"}`;
+
+  tray.setToolTip(
+    waiting === null || waiting === 0
+      ? "AMRSS Uploader"
+      : `AMRSS Uploader — ${waiting.toLocaleString()} waiting`,
+  );
+
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open the uploader", click: () => showWindow() },
+      {
+        label: outstanding,
+        enabled: waiting !== 0,
+        click: () => showWindow("upload"),
+      },
+      {
+        label: "Open the AMRSS platform",
+        enabled: Boolean(state.webUrl),
+        click: () => {
+          if (state.webUrl) void shell.openExternal(state.webUrl);
+        },
+      },
+      { type: "separator" },
+      {
+        label: "Quit AMRSS Uploader",
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
+function destroyTray(): void {
+  tray?.destroy();
+  tray = null;
+}
+
+/**
+ * Start with the computer, or stop doing so.
+ *
+ * Electron writes the login item itself on Windows and macOS. Linux has no
+ * single answer — every desktop keeps its autostart entries somewhere
+ * different — so the setting is recorded and honoured where the platform
+ * supports it, and the screen says so rather than claiming something untrue.
+ */
+function applyLoginItem(): void {
+  if (process.platform === "linux") return;
+  const wanted = store.read().background.startAtLogin;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: wanted,
+      openAsHidden: true,
+      args: ["--hidden"],
+    });
+  } catch {
+    // A locked-down workstation may refuse. The uploader still runs; it just
+    // will not start on its own, and the settings screen reads back what the
+    // system actually did.
+  }
+}
+
+/** What the system says, not what was asked for. */
+function loginItemState(): { supported: boolean; openAtLogin: boolean } {
+  if (process.platform === "linux") return { supported: false, openAtLogin: false };
+  try {
+    return { supported: true, openAtLogin: app.getLoginItemSettings().openAtLogin };
+  } catch {
+    return { supported: false, openAtLogin: false };
+  }
+}
+
+
+/* ------------------------------------------------------------------ *
+ * The prompt.
+ *
+ * A small window at the corner of the screen, not a native toast. Two reasons,
+ * and the second is the deciding one: a toast carries buttons on macOS and
+ * nowhere else, and what this has to offer is not a message but a decision —
+ * how many results are waiting, whether anything stands in the way, and a
+ * button that sends them. A laboratory should not have to open the whole
+ * application to answer "yes, send that".
+ *
+ * It is deliberately narrow in what it can do. It can send, and it can take
+ * the sign-off that a send needs, with the figures it is signing off in front
+ * of it. Anything else — a record that must be fixed, a session that has
+ * expired, a mapping that is incomplete — is beyond a corner of the screen,
+ * and it says so and opens the uploader at the screen that can resolve it.
+ * ------------------------------------------------------------------ */
+
+/** What the prompt draws itself from. */
+function promptState(): {
+  waiting: number;
+  /** Of those, how many correct a result already sent. */
+  amended: number;
+  facility: string | null;
+  gate: { allowed: boolean; reason: string | null; code: string };
+  /** The sign-off is the one obstacle the prompt can clear itself. */
+  canApproveHere: boolean;
+  recordsReady: number;
+  blocking: number;
+  advisory: number;
+  lastSyncAt: string | null;
+} {
+  const state = store.read();
+  const report = workspace.validation;
+  const gate = currentGate(state);
+  const counted = waitingCount();
+  return {
+    waiting: counted?.total ?? 0,
+    amended: counted?.amended ?? 0,
+    facility: state.facilityName ?? state.facilityCode,
+    gate,
+    canApproveHere: gate.code === "not_approved" && (report?.blocking ?? 0) === 0,
+    recordsReady: report?.recordsReady ?? 0,
+    blocking: report?.blocking ?? 0,
+    advisory: report?.advisory ?? 0,
+    lastSyncAt: state.lastSyncAt,
+  };
+}
+
+function openPrompt(): void {
+  const waiting = waitingCount()?.total ?? 0;
+  if (waiting === 0) return;
+
+  // Somebody already working in the uploader is being told this by the Upload
+  // screen. The reminder keeps running, so the prompt appears as soon as they
+  // are doing something else.
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
+    return;
+  }
+
+  if (promptWindow && !promptWindow.isDestroyed()) {
+    promptWindow.webContents.send("prompt:refresh", promptState());
+    promptWindow.showInactive();
+    return;
+  }
+
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = 380;
+  const height = 240;
+  promptWindow = new BrowserWindow({
+    width,
+    height,
+    // The corner announcements come from, allowing for a taskbar wherever this
+    // desktop keeps one: workArea already excludes it.
+    x: area.x + area.width - width - 16,
+    y: area.y + area.height - height - 16,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: "#ffffff",
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  // Shown without taking focus: somebody typing a result into WHONET must not
+  // have the next keystroke land in this window.
+  promptWindow.once("ready-to-show", () => promptWindow?.showInactive());
+  promptWindow.on("closed", () => {
+    promptWindow = null;
+  });
+  void promptWindow.loadURL("amrss://app/prompt.html");
+}
+
+function closePrompt(): void {
+  if (promptWindow && !promptWindow.isDestroyed()) promptWindow.close();
+  promptWindow = null;
+}
+
+function refreshPrompt(): void {
+  if (promptWindow && !promptWindow.isDestroyed()) {
+    promptWindow.webContents.send("prompt:refresh", promptState());
+  }
+}
+
+/**
+ * Arm the quiet period.
+ *
+ * Called on every reload the watcher caused. Each write resets the clock, so
+ * a bench entering twenty results gets one prompt after the last of them
+ * rather than twenty.
+ */
+function armSettleTimer(): void {
+  const state = store.read();
+  if (!state.prompt.enabled) return;
+  if (settleTimer) clearTimeout(settleTimer);
+  const minutes = Math.max(1, state.prompt.settleMinutes);
+  settleTimer = setTimeout(() => {
+    settleTimer = null;
+    openPrompt();
+    startReminder();
+  }, minutes * 60_000);
+}
+
+function startReminder(): void {
+  const state = store.read();
+  if (reminderTimer) clearInterval(reminderTimer);
+  reminderTimer = null;
+  const minutes = state.prompt.remindMinutes;
+  if (!state.prompt.enabled || minutes <= 0) return;
+  reminderTimer = setInterval(() => {
+    // Nothing waiting means the reminder has done its job and stops; it is
+    // armed again by the next thing the laboratory enters.
+    if ((waitingCount()?.total ?? 0) === 0) {
+      stopReminder();
+      return;
+    }
+    openPrompt();
+  }, Math.max(1, minutes) * 60_000);
+}
+
+function stopReminder(): void {
+  if (reminderTimer) clearInterval(reminderTimer);
+  reminderTimer = null;
+}
+
+ipcMain.handle("prompt:state", () => promptState());
+
+ipcMain.handle("prompt:dismiss", () => {
+  closePrompt();
+  // Not a refusal to send, only "not now". The reminder keeps running, so the
+  // results are raised again rather than forgotten.
+  startReminder();
+  return { ok: true };
+});
+
+ipcMain.handle("prompt:open", (_event, input: { route?: string } = {}) => {
+  closePrompt();
+  showWindow(input.route ?? "upload");
+  return { ok: true };
+});
+
+/**
+ * Send, from the corner of the screen.
+ *
+ * `approve` is the sign-off, taken here only where the prompt showed the
+ * figures it covers and nothing is blocking. Everything else about the send is
+ * the same code the Upload screen runs: the same gate, the same batch, the
+ * same log entry. A second path to transmission that checked less would be a
+ * way around the first.
+ */
+ipcMain.handle("prompt:upload", async (_event, input: { approve?: boolean } = {}) => {
+  if (input.approve) {
+    const approval = approveCurrentData();
+    if (!approval.ok) {
+      return { ...approval, openUploader: true, route: "validation" };
+    }
+  }
+
+  const gate = currentGate(store.read());
+  if (!gate.allowed) {
+    return {
+      ok: false,
+      message: gate.reason ?? "This batch cannot be sent yet.",
+      // Everything the prompt cannot resolve sends the laboratory to the
+      // screen that can.
+      openUploader: gate.code !== "nothing_to_send" && gate.code !== "offline",
+      route: gate.code === "blocking_findings" || gate.code === "not_approved"
+        ? "validation"
+        : gate.code === "not_signed_in"
+          ? "settings"
+          : "upload",
+    };
+  }
+
+  const result = await sendPrepared("manual");
+  if (result.ok) {
+    stopReminder();
+    refreshPrompt();
+  }
+  return { ...result, openUploader: !result.ok };
+});
 
 /** Serve the compiled renderer, and nothing outside it. */
 function registerRendererProtocol(): void {
@@ -237,7 +734,28 @@ function registerRendererProtocol(): void {
   });
 }
 
+/**
+ * One uploader per computer.
+ *
+ * Without this, a laboratory whose window is hidden in the tray and who
+ * double-clicks the desktop shortcut gets a second process: two file watchers,
+ * two schedulers, two copies of a batch prepared from the same rows. The
+ * second instance hands its arguments to the first and exits; the first shows
+ * its window, which is what the person clicking actually wanted.
+ */
+const singleInstance = app.requestSingleInstanceLock();
+if (!singleInstance) {
+  app.quit();
+} else {
+  app.on("second-instance", () => showWindow());
+}
+
 app.whenReady().then(() => {
+  // Windows attributes a toast to the application through this identifier, and
+  // shows nothing at all when it does not match the installed shortcut's.
+  // Harmless elsewhere.
+  app.setAppUserModelId("org.amrss.uploader");
+
   // Lift the sent-record list out of the settings file, which every screen
   // reads. Does nothing on an installation that has already been upgraded.
   store.migrateSentRecords();
@@ -249,8 +767,18 @@ app.whenReady().then(() => {
 
   registerRendererProtocol();
   buildMenu();
+  buildTray();
+  applyLoginItem();
   createWindow();
   workspace.reload();
+
+  // What a closed application missed. Nothing here needs to settle — it was
+  // entered before this run began — but a laboratory that opened the uploader
+  // itself is already looking at the figure and does not need the corner too,
+  // so only a run the login item started raises it.
+  lastWaiting = waitingCount()?.total ?? 0;
+  if (lastWaiting > 0 && startedHidden()) armSettleTimer();
+
   startConnectivityMonitor();
   startFileWatcher();
   startScheduler();
@@ -295,7 +823,15 @@ async function refreshConnection(): Promise<string> {
 }
 
 app.on("window-all-closed", () => {
+  // Running in the tray is the point: the window closing is not the
+  // application ending, or an entry made at four o'clock waits until somebody
+  // opens the uploader again.
+  if (store.read().background.runInTray) return;
   if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  quitting = true;
 });
 
 function buildMenu(): void {
@@ -456,6 +992,15 @@ function reloadAndNotify(trigger: string): void {
 
   send("amrss:data", { snapshot, trigger });
   send("amrss:status", statusPayload(store.read()));
+  refreshTray();
+
+  // Only a change the watcher saw arms the prompt. A reload somebody asked
+  // for is a person already sitting in front of the application, who does not
+  // need a window in the corner telling them what they just did.
+  const waiting = waitingCount()?.total ?? 0;
+  if (trigger === "watcher" && waiting > lastWaiting) armSettleTimer();
+  lastWaiting = waiting;
+  refreshPrompt();
 }
 
 function startScheduler(): void {
@@ -517,13 +1062,49 @@ async function runScheduledUpload(): Promise<void> {
  * Status, the payload the whole shell is drawn from.
  * ------------------------------------------------------------------ */
 
+/**
+ * Whether the stored mapping still answers every compulsory header.
+ *
+ * Recomputed rather than stored, because the question changes without the
+ * facility doing anything: a programme marking a header compulsory this
+ * morning has asked every laboratory already running a question it answered
+ * before the header existed.
+ */
+function mappingGaps(state: UploaderState): MappingProblem[] {
+  if (!state.profile) return [];
+  return mappingProblems(activeDataHeaders(), mappingFromProfile(state.profile), [
+    ...columnsOfProfile(state.profile),
+  ]);
+}
+
+/**
+ * The columns a stored profile names.
+ *
+ * Checking the mapping outside the file-chooser can only ask whether every
+ * compulsory header has been answered — whether the answer still exists in
+ * the file is a question for the next read, which reports it against the
+ * file. Passing the profile's own columns as the available set is what makes
+ * that limit explicit rather than accidental.
+ */
+function columnsOfProfile(profile: NonNullable<UploaderState["profile"]>): string[] {
+  return [
+    ...new Set(
+      Object.values(mappingFromProfile(profile)).filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      ),
+    ),
+  ];
+}
+
 function currentGate(state: UploaderState) {
   const snapshot = workspace.snapshot();
   const report = workspace.validation;
   return evaluateUploadGate({
+    amendments: waitingCount()?.amended ?? 0,
     signedIn: session.current !== null,
     online: connectivity.online && session.isOnline,
     setupComplete: setupComplete(state),
+    mappingComplete: mappingGaps(state).length === 0,
     blockingFindings: report?.blocking ?? 0,
     recordsReady: report?.recordsReady ?? snapshot.recordCount,
     requireValidation: state.schedule.requireValidation,
@@ -570,12 +1151,20 @@ function statusPayload(state: UploaderState) {
       needsEnrollment: !state.apiUrl && Boolean(state.discoveryUrl),
     },
     setupComplete: setupComplete(state),
+    mapping: {
+      complete: mappingGaps(state).length === 0,
+      problems: mappingGaps(state),
+      source: state.dataHeaders?.length ? "platform" : "shipped",
+      readAt: state.dataHeadersReadAt,
+    },
     schedule: {
       ...state.schedule,
       description: describeSchedule(state.schedule),
       nextRunAt: nextRunAt(state.schedule, state.lastAutomaticRunAt, new Date())?.toISOString() ?? null,
     },
     realtime: state.realtime,
+    background: { ...state.background, ...loginItemState() },
+    prompt: state.prompt,
     connectivitySettings: state.connectivity,
     analysis: state.analysis,
     approval: state.approval,
@@ -612,6 +1201,8 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     apiUrl: patch.apiUrl !== undefined ? normaliseApiUrl(patch.apiUrl) : previous.apiUrl,
     schedule: { ...previous.schedule, ...(patch.schedule ?? {}) },
     realtime: { ...previous.realtime, ...(patch.realtime ?? {}) },
+    background: { ...previous.background, ...(patch.background ?? {}) },
+    prompt: { ...previous.prompt, ...(patch.prompt ?? {}) },
     connectivity: { ...previous.connectivity, ...(patch.connectivity ?? {}) },
     analysis: { ...previous.analysis, ...(patch.analysis ?? {}) },
   };
@@ -632,6 +1223,31 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
   }
   if (patch.connectivity !== undefined || patch.apiUrl !== undefined) startConnectivityMonitor();
 
+  if (patch.prompt !== undefined) {
+    // A prompt turned off should go away now, not at the end of its own
+    // reminder interval.
+    if (!next.prompt.enabled) {
+      stopReminder();
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = null;
+      closePrompt();
+    } else {
+      startReminder();
+    }
+  }
+
+  if (patch.background !== undefined) {
+    // Turning the tray off while the window is hidden would leave the
+    // application running with nothing to click, so the window comes back
+    // first and the icon goes afterwards.
+    applyLoginItem();
+    if (next.background.runInTray) buildTray();
+    else {
+      showWindow();
+      destroyTray();
+    }
+  }
+
   return statusPayload(next);
 });
 
@@ -649,6 +1265,121 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
  * of the files does not belong with the others — which the per-file read
  * reports as a problem against that file rather than hiding.
  */
+/**
+ * Read the platform's data headers and cache them.
+ *
+ * Failure is not an error anybody needs to see. The cached copy, or the
+ * shipped list, is a working answer, and a laboratory signing in on a bad
+ * line should not be told its configuration is broken because one of several
+ * calls did not land.
+ */
+async function refreshDataHeaders(): Promise<DataHeader[]> {
+  const result = await platform.dataHeaders();
+  if (!result.ok || result.data.length === 0) return activeDataHeaders();
+  const state = store.read();
+  store.write({ ...state, dataHeaders: result.data, dataHeadersReadAt: new Date().toISOString() });
+  return result.data;
+}
+
+/** The headers to work from now: the platform's if they have ever been read,
+ * the installer's otherwise. */
+/**
+ * Registry keys of the programme-defined headers whose values may be sent.
+ *
+ * Read from the registry rather than from the mapping: a facility maps a column
+ * because it has one, and whether the value leaves the laboratory is a decision
+ * made at national level. A header the registry holds locally is mapped, read,
+ * shown on the row and never transmitted.
+ */
+function transmittedCustomKeys(): Set<string> {
+  return new Set(
+    activeDataHeaders()
+      .filter((header) => !header.isBuiltin && header.isActive && header.transmission === "surveillance")
+      .map((header) => header.key),
+  );
+}
+
+/**
+ * The programme-defined headers this facility mapped, for the workbook.
+ *
+ * Ordered as the registry orders them, so the columns a laboratory sees in the
+ * spreadsheet are in the order it answered them on the mapping screen.
+ */
+function mappedCustomHeaders(): Array<{ label: string; column: string; transmitted: boolean }> {
+  const mapped = store.read().profile?.customColumns ?? {};
+  return activeDataHeaders()
+    .filter((header) => !header.isBuiltin && header.isActive && mapped[header.key])
+    .map((header) => ({
+      label: header.label,
+      column: mapped[header.key]!,
+      transmitted: header.transmission === "surveillance",
+    }));
+}
+
+function activeDataHeaders(): DataHeader[] {
+  const cached = store.read().dataHeaders;
+  return cached?.length ? cached : shippedHeaders(CANDIDATES);
+}
+
+/**
+ * The headers, with where they came from.
+ *
+ * The screen says which, because "the programme has not been reached, so this
+ * is the list the installer shipped with" is the difference between a mapping
+ * a facility can rely on and one that may be missing a header the programme
+ * added last month.
+ */
+ipcMain.handle("setup:dataHeaders", async (_event, input?: { refresh?: boolean }) => {
+  if (input?.refresh) await refreshDataHeaders();
+  const state = store.read();
+  return {
+    headers: activeDataHeaders(),
+    source: state.dataHeaders?.length ? "platform" : "shipped",
+    readAt: state.dataHeadersReadAt,
+  };
+});
+
+/**
+ * What is wrong with a mapping as it stands.
+ *
+ * The screen calls this on every change rather than carrying its own copy of
+ * the rules. One implementation, so a screen that says "ready" cannot be
+ * refused a moment later, and a rule the programme changes does not have to
+ * be changed in two places.
+ */
+ipcMain.handle(
+  "setup:checkMapping",
+  (_event, input: { mapping: ColumnMapping; availableColumns: string[] }) =>
+    mappingProblems(activeDataHeaders(), input.mapping ?? {}, input.availableColumns ?? []),
+);
+
+/**
+ * Re-open the mapping for the file already in use.
+ *
+ * Needed because the question can change without the facility touching
+ * anything: a programme that makes a header compulsory has asked every
+ * laboratory already running to answer it, and making them choose their file
+ * again to do so would risk the file list and the corrections attached to it.
+ *
+ * The stored answers are kept over the fresh detection: a facility that
+ * corrected a wrong guess last year must not have the guess put back.
+ */
+ipcMain.handle("setup:reviewMapping", () => {
+  const state = store.read();
+  const path = state.whonetDatabasePaths[0] ?? null;
+  if (!path) return { detection: null, path: null };
+  try {
+    const detection = detectProfile(path, activeDataHeaders());
+    const stored = state.profile ? mappingFromProfile(state.profile) : {};
+    return {
+      detection: { ...detection, mapping: { ...detection.mapping, ...stored } },
+      path,
+    };
+  } catch (error) {
+    return { detection: null, path, error: (error as Error).message };
+  }
+});
+
 ipcMain.handle("setup:chooseWhonetFile", async () => {
   const result = await dialog.showOpenDialog({
     title: "Select your WHONET data file or files",
@@ -663,7 +1394,7 @@ ipcMain.handle("setup:chooseWhonetFile", async () => {
   const paths = result.filePaths;
   const path = paths[0] as string;
   try {
-    const detection = detectProfile(path);
+    const detection = detectProfile(path, activeDataHeaders());
     return { path, paths, detection };
   } catch (error) {
     return { path, paths, detection: null, error: (error as Error).message };
@@ -672,23 +1403,69 @@ ipcMain.handle("setup:chooseWhonetFile", async () => {
 
 ipcMain.handle(
   "setup:confirmWhonetFile",
-  (_event, input: { path: string; paths?: string[]; profile: unknown; add?: boolean }) => {
+  (
+    _event,
+    input: {
+      path: string;
+      paths?: string[];
+      /** The facility's confirmed mapping: platform header → its own column. */
+      mapping?: ColumnMapping;
+      table?: string;
+      availableColumns?: string[];
+      /** A whole profile, as versions before the mapping screen sent. */
+      profile?: unknown;
+      add?: boolean;
+    },
+  ) => {
     const state = store.read();
     const chosen = (input.paths?.length ? input.paths : [input.path]).filter(Boolean);
     // Adding keeps the existing files, and keeps the existing first one first:
     // its row keys are what every correction already made is attached to.
     const paths = input.add ? [...state.whonetDatabasePaths, ...chosen] : chosen;
 
+    let profile = input.profile as UploaderState["profile"];
+
+    if (input.mapping && input.table) {
+      // The mapping is checked here and not only in the window that sent it.
+      // A compulsory header left unanswered is the one fault that is invisible
+      // afterwards: the upload succeeds, the column is simply never read, and
+      // the gap surfaces months later as a field the facility "never collected".
+      const problems = mappingProblems(
+        activeDataHeaders(),
+        input.mapping,
+        input.availableColumns ?? [],
+      );
+      if (problems.length > 0) {
+        return {
+          ok: false,
+          problems,
+          message: "This mapping is not complete yet.",
+          status: statusPayload(state),
+        };
+      }
+
+      profile = profileFromMapping(input.mapping, { table: input.table });
+      if (!profile) {
+        return {
+          ok: false,
+          problems,
+          message:
+            "A record cannot be read without the patient identifier, specimen date, specimen type and organism.",
+          status: statusPayload(state),
+        };
+      }
+    }
+
     store.write({
       ...state,
       whonetDatabasePaths: [...new Set(paths)],
-      profile: input.profile as UploaderState["profile"],
+      profile,
       setupCompletedAt: state.setupCompletedAt ?? new Date().toISOString(),
       approval: null,
     });
     startFileWatcher();
     reloadAndNotify("setup");
-    return statusPayload(store.read());
+    return { ok: true, problems: [], message: "", status: statusPayload(store.read()) };
   },
 );
 
@@ -781,6 +1558,11 @@ ipcMain.handle(
         await syncBreakpoints(current.apiUrl, {
           facilityKeepsItsOwn: outcome.session.profile.breakpoints.source === "facility",
         });
+        // The same moment is the right one for the data headers: a programme
+        // that relabelled one, or made one compulsory, has said so by now and
+        // the mapping screen should be drawn from its answer rather than the
+        // installer's.
+        await refreshDataHeaders();
       }
       adoptFacilityIdentity(outcome.session.profile.facility);
       reloadAndNotify("sign-in");
@@ -884,6 +1666,37 @@ function sourceLabelFor(rowKey: string): string | null {
   return rowKey.slice(0, hash);
 }
 
+/**
+ * The programme-defined headers this facility mapped, with what one row holds.
+ *
+ * Read for display, so the label comes from the registry and the value from the
+ * row as the file wrote it. Whether the value is transmitted is shown rather
+ * than inferred: a laboratory should be able to see, on the record, which of
+ * its own columns leave the building.
+ */
+function customValuesOf(record: WhonetRecord): Array<{
+  key: string;
+  label: string;
+  value: string;
+  transmitted: boolean;
+}> {
+  const mapped = store.read().profile?.customColumns ?? {};
+  if (Object.keys(mapped).length === 0) return [];
+  const headers = new Map(activeDataHeaders().map((header) => [header.key, header]));
+  const rows = [];
+  for (const [key, column] of Object.entries(mapped)) {
+    const header = headers.get(key);
+    if (!header || !header.isActive) continue;
+    rows.push({
+      key,
+      label: header.label,
+      value: record.raw[column]?.trim() ?? "",
+      transmitted: header.transmission === "surveillance",
+    });
+  }
+  return rows.sort((a, b) => a.label.localeCompare(b.label));
+}
+
 ipcMain.handle("data:record", (_event, rowKey: string) => {
   const dataset = workspace.appliedDataset;
   const record = dataset?.records.find((candidate) => candidate.key === rowKey);
@@ -914,6 +1727,7 @@ ipcMain.handle("data:record", (_event, rowKey: string) => {
       // knows which one to open. Non-primary rows carry the file label in
       // their key; the primary's rows are keyed exactly as the file gave them.
       sourceLabel: sourceLabelFor(rowKey),
+      custom: customValuesOf(record),
       readings: record.readings.map((reading) => ({
         column: reading.column,
         code: reading.canonicalCode,
@@ -1131,7 +1945,14 @@ ipcMain.handle("mapping:import", async () => {
  * writes another result. An automatic upload will not send without a current
  * sign-off unless the facility has turned that requirement off.
  */
-ipcMain.handle("validation:approve", () => {
+/**
+ * Record the sign-off against the data as it stands.
+ *
+ * One implementation, because there are two places it can be given — the
+ * Validation screen and the prompt — and an approval recorded two ways is an
+ * approval that means two different things.
+ */
+function approveCurrentData(): { ok: boolean; message: string } {
   const state = store.read();
   const snapshot = workspace.snapshot();
   const report = workspace.validation;
@@ -1155,7 +1976,9 @@ ipcMain.handle("validation:approve", () => {
   });
   send("amrss:status", statusPayload(store.read()));
   return { ok: true, message: "Data approved for upload." };
-});
+}
+
+ipcMain.handle("validation:approve", () => approveCurrentData());
 
 ipcMain.handle("breakpoints:status", () => workspace.snapshot().breakpoints);
 
@@ -1939,14 +2762,14 @@ async function prepareBatch(
   try {
     // Only records that cleared validation. A blocked row stays at the
     // laboratory until it is fixed, and uploads on a later run.
-    const sources = toSourceIsolates(uploadableRecords(dataset, report));
+    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
     const floor = historyFloor(state);
 
     const keyring = store.openKeyring(salt);
     // Entries dated before the history floor can never be offered again, so
     // they go now rather than being carried for the life of the installation.
     if (floor) store.pruneSentRecords(toIsoDate(floor));
-    const alreadySent = store.readSentRecords();
+    const alreadySent = store.readSentContent();
 
     const identifiers = batchIdentifiers(sources, floor);
     const linkageKeys = await deriveLinkageKeys(identifiers, salt, {
@@ -1960,9 +2783,11 @@ async function prepareBatch(
       salt,
       facilityCode: state.facilityCode,
       fungalOrganismCodes: FUNGAL_CODES,
+      transmittedCustomFields: transmittedCustomKeys(),
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
-      alreadySent,
+      alreadySent: new Set(alreadySent.keys()),
+      sentContent: alreadySent,
       earliestSpecimenDate: floor,
       linkageKeys,
     });
@@ -2048,6 +2873,7 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   pending = null;
 
   send("amrss:status", statusPayload(store.read()));
+  refreshTray();
   return result;
 }
 
@@ -2092,6 +2918,7 @@ ipcMain.handle("export:grid", async (_event, input: { mode: GridMode }) => {
         // is the batch, and the batch is built from an allow-list that has no
         // route for them.
         includeIdentifiers: true,
+        customHeaders: mappedCustomHeaders(),
       }),
   );
 });
@@ -2373,6 +3200,34 @@ ipcMain.handle(
 ipcMain.handle("platform:breakpointAuthority", async (_event, input: { facilityId?: string } = {}) =>
   bridged(await platform.breakpointAuthority(input.facilityId), "Loaded."),
 );
+
+ipcMain.handle("platform:map", async () => bridged(await platform.map(), "Loaded."));
+
+/**
+ * The bundled boundaries.
+ *
+ * Read here rather than in the renderer because the renderer's content policy
+ * allows no connections of any kind, and a map drawn from a file already on
+ * this disk is no reason to open one — ADR-0007 chose bundled geometry partly
+ * so that nothing about which district an official is looking at ever leaves
+ * the machine. The files are staged beside the renderer at build time, so the
+ * same path serves the unpacked build and the installed application.
+ */
+ipcMain.handle("map:geography", async (_event, input: { level?: string } = {}) => {
+  const level = input.level;
+  if (level !== "regions" && level !== "districts") {
+    return { ok: false, message: "Unknown map level." };
+  }
+  try {
+    const path = join(__dirname, "..", "renderer", "geography", `${level}.json`);
+    return { ok: true, message: "Loaded.", data: JSON.parse(await readFile(path, "utf8")) };
+  } catch {
+    return {
+      ok: false,
+      message: "The map outlines are missing from this installation of the uploader.",
+    };
+  }
+});
 
 ipcMain.handle("app:openStateFolder", async () => {
   await shell.openPath(store.stateDirectory);

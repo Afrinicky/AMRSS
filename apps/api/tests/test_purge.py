@@ -16,6 +16,7 @@ transaction that is rolled back, so the shared CI database is left untouched.
 """
 
 import os
+import uuid
 from datetime import UTC, date, datetime
 
 import pytest
@@ -37,6 +38,8 @@ from amrss.models import (
     EqaRecord,
     Facility,
     Isolate,
+    IsolateFieldValue,
+    PlatformField,
     QcAttestation,
     RegionalBlock,
     UploadBatch,
@@ -44,6 +47,9 @@ from amrss.models import (
 from amrss.models.enums import (
     AntimicrobialClass,
     EqaStatus,
+    FieldGroup,
+    FieldTransmission,
+    FieldType,
     OrganismKingdom,
     QcStatus,
     Role,
@@ -75,7 +81,14 @@ def _build_block(db: Session) -> tuple[Facility, AppUser, AppUser]:
         target_kingdom=OrganismKingdom.BACTERIA,
     )
     specimen = CanonicalSpecimenType(code="ur", name="Urine", infection_site="urine")
-    db.add_all([organism, antibiotic, specimen])
+    header = PlatformField(
+        key=f"custom_purgeVolume{uuid.uuid4().hex[:6]}",
+        label=f"Purge volume {uuid.uuid4().hex[:6]}",
+        group=FieldGroup.SPECIMEN,
+        data_type=FieldType.TEXT,
+        transmission=FieldTransmission.SURVEILLANCE,
+    )
+    db.add_all([organism, antibiotic, specimen, header])
     db.flush()
 
     lab_user = AppUser(
@@ -123,6 +136,13 @@ def _build_block(db: Session) -> tuple[Facility, AppUser, AppUser]:
                 isolate_id=isolate.id,
                 canonical_antibiotic_id=antibiotic.id,
                 result=SirResult.SUSCEPTIBLE,
+            )
+        )
+        db.add(
+            IsolateFieldValue(
+                isolate_id=isolate.id,
+                platform_field_id=header.id,
+                value="4 mL",
             )
         )
 
@@ -185,6 +205,9 @@ def test_deleting_a_facility_removes_its_data_and_detaches_its_users(db: Session
     assert counts["facilities"] == 1
     assert counts["isolates"] == 2
     assert counts["ast_results"] == 2
+    # A programme-defined value hangs off the isolate and goes with it. The
+    # foreign key would cascade anyway; the count is what the operator is shown.
+    assert counts["custom_field_values"] == 2
     assert counts["accounts_detached"] == 1
     assert db.get(Facility, facility.id) is None
     assert db.scalar(select(func.count(Isolate.id)).where(Isolate.facility_id == facility.id)) == 0

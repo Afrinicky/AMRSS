@@ -44,6 +44,7 @@ from amrss.models import (
     FacilityCodeMapping,
     GeneratedReport,
     Isolate,
+    IsolateFieldValue,
     MethodologyVersion,
     PhenotypeFlag,
     QcAttestation,
@@ -74,11 +75,26 @@ def _delete_isolate_children(db: Session, isolate_filter: Select[Any]) -> dict[s
     both a single facility and the whole dataset.
     """
     isolate_ids = isolate_filter.scalar_subquery()
+
+    # A superseded isolate points at the revision that replaced it. Clearing
+    # the link first means the delete below does not depend on the order rows
+    # happen to come out in.
+    db.execute(
+        update(Isolate)
+        .where(Isolate.id.in_(isolate_ids), Isolate.superseded_by_id.is_not(None))
+        .values(superseded_by_id=None)
+    )
+
     counts = {
         "phenotype_flags": _count(
             db, delete(PhenotypeFlag).where(PhenotypeFlag.isolate_id.in_(isolate_ids))
         ),
         "ast_results": _count(db, delete(AstResult).where(AstResult.isolate_id.in_(isolate_ids))),
+        # The foreign key cascades on its own; deleting here is what makes the
+        # row appear in the count the operator is shown.
+        "custom_field_values": _count(
+            db, delete(IsolateFieldValue).where(IsolateFieldValue.isolate_id.in_(isolate_ids))
+        ),
     }
     return counts
 

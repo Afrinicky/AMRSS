@@ -53,6 +53,16 @@ Split because the regions are a fifth of the bytes and are all the first paint
 needs. Together they would put a quarter of a megabyte in front of a screen
 that needs thirty kilobytes of it.
 
+Both applications read those two files; neither holds its own copy of them. The
+web application serves them from `public/`. The uploader stages them beside its
+compiled renderer at build time (`apps/uploader/scripts/stage-renderer.mjs`),
+and its main process reads them from the disk and hands them to the renderer —
+read rather than fetched, because the renderer's content policy allows no
+connections at all and geometry already on the machine is no reason to make an
+exception. Committing a second copy under `apps/uploader` was the alternative
+and was rejected: it would diverge the first time the published extent changed,
+and the symptom would be a pin in the wrong district on one of the two maps.
+
 No tiles, no API key, no third-party request, nothing to keep paying for, and
 it works with the network unplugged.
 

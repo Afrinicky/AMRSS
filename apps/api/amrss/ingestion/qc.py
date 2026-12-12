@@ -232,8 +232,32 @@ def _check_duplicates(payload: UploadPayload, context: QcContext) -> list[Findin
             )
         )
 
+    amended = [
+        i
+        for i in payload.isolates
+        if i.amends_previous and i.source_record_hash in context.existing_record_hashes
+    ]
+    if amended:
+        findings.append(
+            Finding(
+                code="RECORD_AMENDED",
+                severity=QcFindingSeverity.INFO,
+                message=(
+                    f"{len(amended)} record(s) correct a result this facility already "
+                    "submitted. The figure the platform holds is replaced; the version it "
+                    "replaces is retained."
+                ),
+                affected_record_count=len(amended),
+            )
+        )
+
+    # An amendment is a correction the facility signed off, not a client that
+    # lost its place, so it is not counted toward the duplicate rate that parks
+    # a batch for review.
     repeated = [
-        i for i in payload.isolates if i.source_record_hash in context.existing_record_hashes
+        i
+        for i in payload.isolates
+        if not i.amends_previous and i.source_record_hash in context.existing_record_hashes
     ]
     if repeated:
         rate = 100.0 * len(repeated) / len(payload.isolates)

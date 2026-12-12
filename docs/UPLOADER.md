@@ -117,6 +117,7 @@ And, for the accounts that hold the permissions for them:
 
 | Console | What it answers | Needs |
 |---|---|---|
+| **Surveillance map** | Where the results are coming from and what they show, as far as this account may read. No permission gates it: the endpoint resolves the scope itself, so the same screen draws the country for the national programme and one district for a bench. | — |
 | **Regional picture** | What the platform's figures say across every contributing facility — antibiogram, trends, signals. Deliberately separate from Analysis, which is this computer's WHONET file. | `surveillance:view_regional` |
 | **Submissions** | Which batches are waiting on a decision, and which facility codes are holding data out of the aggregates until somebody maps them. | `batch:review`, `mapping:review` |
 | **Accounts** | Who can sign in, what they may do, and where their authority stops. Role changes are their own step. | `user:manage`, `user:manage_facility` |
@@ -283,8 +284,9 @@ below.
 ### What the uploader remembers it has already sent
 
 Alongside it, `sent-records.txt` holds one line per record the platform has
-accepted — a date and a hash — which is how a prepare offers only what is new
-instead of the whole file again. It grows by a line per record, so a laboratory
+accepted — a date, a hash identifying the record, and a hash of what it said —
+which is how a prepare offers only what is new, and how a result corrected
+since it was sent is recognised as a correction rather than a repeat. It grows by a line per record, so a laboratory
 several years in has a large one; it is read once when a batch is prepared,
 and nowhere else.
 
@@ -295,6 +297,41 @@ so it can never be offered again. A line is never dropped merely to keep the
 file small — a hash that goes missing while its record is still in the
 laboratory's files means that record is sent a second time, and the platform
 counts a resend as a duplicate and holds the batch for review.
+
+---
+
+## Correcting a result that has already been sent
+
+A result is identified by its patient, specimen and organism. None of those
+change when a laboratory fixes a susceptibility reading, an age or a specimen
+type in WHONET, so without a second check a correction is indistinguishable
+from the same record arriving twice — and the platform would keep the figure it
+was first given for good.
+
+The uploader therefore records what each result said when it sent it. On the
+next prepare, a record whose content differs from what was sent is included as
+a **correction**, and the Upload screen says how many of them there are before
+anything leaves the building.
+
+- **The platform replaces, it does not overwrite.** The version it held is kept
+  and marked as superseded, the correction is stored beside it as the next
+  revision, and every figure that rested on the old value is recomputed. A
+  national percentage that changes can be traced to the correction that changed
+  it.
+- **A correction is always signed off.** A facility may waive the approval
+  requirement for new results; it may not waive it for rewriting what it has
+  already told the programme. A batch containing a correction cannot be sent
+  until it is approved in Validation, whatever the setting says.
+- **A record nobody has touched is still skipped.** Only a change to what the
+  record says makes it eligible to be sent again.
+- **Records sent before 0.5.5 are left alone.** Their lines carry no content
+  hash, so there is nothing to compare; they are treated as unchanged. A
+  correction to one of them reaches the platform the next time anything else
+  about that record changes.
+
+The administrator reviewing the batch sees the correction too: it is reported
+as `RECORD_AMENDED` on the batch's findings, and it is not counted toward the
+duplicate rate that parks a batch for review.
 
 ---
 
@@ -548,6 +585,120 @@ off; it is on by default.
 
 ---
 
+## Running in the background
+
+The uploader's purpose is that a result entered at the bench reaches the
+programme without anybody remembering to open anything, which it cannot do
+while it is closed. So by default it keeps running when its window is closed,
+and starts with the computer, hidden.
+
+- **Closing the window hides it.** The icon stays in the notification area,
+  where a laboratory can open the uploader, jump to whatever is waiting to be
+  uploaded, open the AMRSS website, or quit. The first time a window is closed
+  this way the uploader says where it went, once per run.
+- **Quitting is deliberate.** Only the tray menu's *Quit AMRSS Uploader* stops
+  it. A close does not, which is the point.
+- **One per computer.** A second launch hands over to the one already running
+  and exits, so there are never two watchers, two schedules, or two copies of
+  the same batch.
+- **Starting with the computer** is written as a login item on Windows and
+  macOS. Linux desktops each keep their start-up entries somewhere different,
+  so there the setting is recorded and the screen says it must be added to the
+  desktop's own start-up applications.
+
+Both settings are under Settings → Alerts & analysis → *Running in the
+background*. Turning the tray off makes the window the application again: the
+window comes back, the icon goes, and closing the window quits.
+
+---
+
+## The prompt in the corner
+
+Running in the background is only half of it. The other half is that nobody
+should have to go looking: when results have been entered and are waiting, the
+uploader says so, where a desktop says everything else.
+
+**When it appears.** The file watcher sees every WHONET write. Each one restarts
+a quiet period — five minutes by default — and the prompt appears once that
+period passes without another write. A bench entering twenty results therefore
+gets one prompt after the last of them, not twenty. A reload somebody asked for
+never raises it: a person already in front of the application does not need a
+window telling them what they just did, and for the same reason the prompt
+stays away while the uploader itself is the window in front. The exception is
+start-up: a run the login item started raises whatever was entered while the
+computer was off.
+
+**What it offers.** The number waiting, the facility it would send as, and one
+button:
+
+- Nothing in the way — *Send now*. The same gate, the same batch, the same log
+  entry as the Upload screen; there is no second, laxer path to transmission.
+- Waiting only on the sign-off, with no must-fix finding outstanding — *Approve
+  and send*. The figures being signed off are on the prompt, which is the point
+  of taking the sign-off there at all.
+- Anything else — a record to correct, an expired session, an incomplete
+  mapping — the prompt says so and opens the uploader at the screen that can
+  resolve it. A corner of the screen is not where a mapping gets fixed.
+
+**If it is dismissed.** *Not now* is not a refusal. The results stay waiting and
+the prompt returns on the reminder interval — hourly by default — until they
+are sent or there is nothing left to send. It never takes focus, so a keystroke
+meant for WHONET lands in WHONET.
+
+Settings → Alerts & analysis → *Running in the background* carries all three:
+whether to offer at all, the quiet period, and the reminder interval. A reminder
+interval of zero reminds once and then waits for the next entry.
+
+---
+
+## The surveillance map
+
+The same map the browser console draws, and for the same reason the console
+has one: a table of regions says which has the highest figure, and a map says
+whether the high ones are next to each other.
+
+**What it draws.** Outlines come from two files this installation ships —
+`regions.json` and `districts.json`, projected once at authoring time into SVG
+paths (ADR-0007). No tiles, no key, nothing fetched: the uploader runs offline,
+and a tile request would tell a third party which district an official is
+looking at. Colours, counts and alerts come from the platform's `/map`
+endpoint, which has already applied this account's scope, the resistance bands
+an administrator set and the reporting threshold beneath which a place is drawn
+grey rather than green. Nothing on the screen is recomputed here.
+
+**What it opens on.** Whatever the account may read. The national programme
+opens on the country; a regional administrator opens inside their own region
+and cannot zoom out past it; a laboratory scientist opens on their district
+with their own bench ringed. The map refuses to go wider than the endpoint's
+ceiling, which is belt and braces — the API already refuses the figures — but
+"nothing" and "not allowed" look identical on a map and only one of them is
+true.
+
+**The two gestures.** Pointing at a place gives its figures: how many
+laboratories are reporting out of how many enrolled, the alert phenotypes
+behind its colour, and for a laboratory the interpreted split, the organisms
+driving the figure and twelve months of it. A month too thin to report is drawn
+as a gap in that line, never as a zero. Clicking a place goes into it: region,
+then district, then back out with the arrow. The wheel and the two buttons zoom
+freely within a level, and past a certain magnification over the whole country
+the districts appear without entering a region first.
+
+**A hollow pin** is a laboratory placed at its district's centre because nobody
+has recorded where it is. It is drawn rather than dropped: a laboratory missing
+from a map of laboratories reads as a laboratory that does not exist. A pin
+that beats is receiving results now.
+
+**It needs a connection.** The outlines are on the disk, but the figures are
+the platform's, so offline the screen says so and sends you back to the work
+this computer can still do.
+
+The figures are asked for again every thirty seconds while the window is in
+front, and not at all while it is behind another or in the tray. A place whose
+figure moves under the reader is marked for a moment, so a map that changes
+while somebody is reading it says which part of it did.
+
+---
+
 ## Development
 
 ```bash
@@ -588,3 +739,5 @@ token or a linkage key.
 | `src/core/xlsx-read.ts` | Workbook reader, no dependency. |
 | `src/core/session.ts` | Online and offline sign-in, connectivity probe, console handoff. |
 | `src/core/schedule.ts` | When to send, and everything that must be true first. |
+| `src/renderer/geography.ts` | The bundled boundaries, and the arithmetic that puts a laboratory on them. |
+| `scripts/stage-renderer.mjs` | What `dist/renderer` is served out of, the boundary files included. |

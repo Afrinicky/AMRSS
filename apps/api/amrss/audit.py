@@ -88,6 +88,11 @@ class AuditAction(StrEnum):
     #: against no row at all, and an entry reading "before: nothing" would be
     #: true about the table and useless to whoever is reading the trail.
     SETTING_CHANGED = "setting.changed"
+    #: A data header was added to the platform's registry, changed, retired or
+    #: removed. Recorded with the properties that moved, because the one that
+    #: matters to an auditor — whether a header's values now leave the
+    #: laboratory — is otherwise indistinguishable from a relabelling.
+    DATA_HEADER_CHANGED = "data_header.changed"
 
     SIGNAL_ACKNOWLEDGED = "signal.acknowledged"
     REPORT_GENERATED = "report.generated"
