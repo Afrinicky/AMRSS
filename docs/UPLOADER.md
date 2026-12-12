@@ -283,8 +283,9 @@ below.
 ### What the uploader remembers it has already sent
 
 Alongside it, `sent-records.txt` holds one line per record the platform has
-accepted — a date and a hash — which is how a prepare offers only what is new
-instead of the whole file again. It grows by a line per record, so a laboratory
+accepted — a date, a hash identifying the record, and a hash of what it said —
+which is how a prepare offers only what is new, and how a result corrected
+since it was sent is recognised as a correction rather than a repeat. It grows by a line per record, so a laboratory
 several years in has a large one; it is read once when a batch is prepared,
 and nowhere else.
 
@@ -295,6 +296,41 @@ so it can never be offered again. A line is never dropped merely to keep the
 file small — a hash that goes missing while its record is still in the
 laboratory's files means that record is sent a second time, and the platform
 counts a resend as a duplicate and holds the batch for review.
+
+---
+
+## Correcting a result that has already been sent
+
+A result is identified by its patient, specimen and organism. None of those
+change when a laboratory fixes a susceptibility reading, an age or a specimen
+type in WHONET, so without a second check a correction is indistinguishable
+from the same record arriving twice — and the platform would keep the figure it
+was first given for good.
+
+The uploader therefore records what each result said when it sent it. On the
+next prepare, a record whose content differs from what was sent is included as
+a **correction**, and the Upload screen says how many of them there are before
+anything leaves the building.
+
+- **The platform replaces, it does not overwrite.** The version it held is kept
+  and marked as superseded, the correction is stored beside it as the next
+  revision, and every figure that rested on the old value is recomputed. A
+  national percentage that changes can be traced to the correction that changed
+  it.
+- **A correction is always signed off.** A facility may waive the approval
+  requirement for new results; it may not waive it for rewriting what it has
+  already told the programme. A batch containing a correction cannot be sent
+  until it is approved in Validation, whatever the setting says.
+- **A record nobody has touched is still skipped.** Only a change to what the
+  record says makes it eligible to be sent again.
+- **Records sent before 0.5.5 are left alone.** Their lines carry no content
+  hash, so there is nothing to compare; they are treated as unchanged. A
+  correction to one of them reaches the platform the next time anything else
+  about that record changes.
+
+The administrator reviewing the batch sees the correction too: it is reported
+as `RECORD_AMENDED` on the batch's findings, and it is not counted toward the
+duplicate rate that parks a batch for review.
 
 ---
 

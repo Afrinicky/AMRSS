@@ -21,7 +21,7 @@ import {
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.5.4";
+export const UPLOADER_VERSION = "0.5.5";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -38,6 +38,13 @@ export interface BuildOptions extends DeidentificationOptions {
   /** Records already accepted by the cloud, so incremental sync sends only what
    * is new. Held locally; the server checks independently. */
   alreadySent?: ReadonlySet<string>;
+  /** What each of those records said when it was sent, keyed by its identity
+   * hash. A record whose content has changed since is a correction and is
+   * sent again; one whose content is unknown — absent, or the empty string a
+   * ledger line written before this was recorded reads as — is treated as
+   * unchanged, because resending the whole history to find out would arrive
+   * as a duplicate storm. */
+  sentContent?: ReadonlyMap<string, string>;
   /** The facility's history window: isolates dated before this are not
    * contributed. Omitted means everything in the files, which is the default
    * and the usual answer — a laboratory's first upload is the cheapest
@@ -49,6 +56,8 @@ export interface BuiltBatch {
   /** What a facility user reviews before confirming. Contains no identifiers. */
   summary: {
     isolateCount: number;
+    /** Of those, how many correct a result the platform already holds. */
+    amendedCount: number;
     skippedAsAlreadySent: number;
     /** Held back by the facility's own history window, not by validation. */
     skippedBeforeHistoryStart: number;
@@ -73,6 +82,10 @@ export interface SentRecord {
   hash: string;
   /** ISO date of the specimen, as the transmitted record carries it. */
   date: string;
+  /** What the record said when it was sent. Comparing it against what the
+   * record says now is how a correction at the bench is told from a row
+   * nobody has touched. */
+  content: string;
 }
 
 /**
@@ -118,7 +131,18 @@ export function batchIdentifiers(
  * It counts; it does not decide. What is actually sent is still whatever
  * `buildBatch` assembles under the same rules, which are applied here in the
  * same order: the history floor first, then the sent ledger.
+ *
+ * Corrections are counted apart from new results, because they are a
+ * different act: one adds a figure to the national aggregate, the other
+ * rewrites one that is already in it, and the sign-off rules differ.
  */
+export interface WaitingCount {
+  /** Records the platform has not got in the form the bench now holds. */
+  total: number;
+  /** Of those, how many correct a result already sent. */
+  amended: number;
+}
+
 export function countWaiting(
   sources: SourceIsolate[],
   options: {
@@ -126,11 +150,20 @@ export function countWaiting(
     known: ReadonlyMap<string, string>;
     /** Hashes of records this facility has already transmitted. */
     sent: ReadonlySet<string>;
+    /** What each of those said when it was sent. A record whose content has
+     * changed since is waiting, the same as one never sent: the platform
+     * holds a figure the bench no longer agrees with. */
+    sentContent?: ReadonlyMap<string, string>;
     earliestSpecimenDate?: Date;
+    /** Needed only to tell a corrected record from an untouched one. Absent,
+     * the figure counts records never sent, which is what it meant before
+     * corrections could be transmitted. */
+    deidentification?: DeidentificationOptions;
   },
-): number {
+): WaitingCount {
   const floor = options.earliestSpecimenDate ? toIsoDate(options.earliestSpecimenDate) : null;
   let waiting = 0;
+  let amended = 0;
 
   for (const source of sources) {
     if (floor && toIsoDate(source.specimenDate) < floor) continue;
@@ -148,10 +181,27 @@ export function countWaiting(
       source.specimenDate,
       source.organismCode.trim().toLowerCase(),
     );
-    if (!options.sent.has(hash)) waiting += 1;
+    if (!options.sent.has(hash)) {
+      waiting += 1;
+      continue;
+    }
+
+    // Sent, so the only thing that could make it wait again is a correction at
+    // the bench. The linkage key is already known, so saying whether this is
+    // one costs a hash rather than a key derivation.
+    const previous = options.sentContent?.get(hash);
+    if (!previous || !options.deidentification) continue;
+    const record = deidentify(source, {
+      ...options.deidentification,
+      linkageKeys: options.known,
+    });
+    if (record.content_hash !== previous) {
+      waiting += 1;
+      amended += 1;
+    }
   }
 
-  return waiting;
+  return { total: waiting, amended };
 }
 
 export function buildBatch(
@@ -161,6 +211,7 @@ export function buildBatch(
 ): BuiltBatch {
   const isolates: DeidentifiedIsolate[] = [];
   let skipped = 0;
+  let amended = 0;
   let beforeHistoryStart = 0;
 
   // The history floor is applied before de-identification rather than after:
@@ -177,8 +228,17 @@ export function buildBatch(
     }
     const record = deidentify(source, options);
     if (options.alreadySent?.has(record.source_record_hash)) {
-      skipped += 1;
-      continue;
+      // An empty string is a ledger line written before content hashes
+      // existed: unknown, not blank, and unknown means "leave it alone".
+      const previous = options.sentContent?.get(record.source_record_hash);
+      if (!previous || previous === record.content_hash) {
+        skipped += 1;
+        continue;
+      }
+      // The same bench result, saying something different from what the
+      // platform was told. It goes again, declared as the correction it is.
+      record.amends_previous = true;
+      amended += 1;
     }
     isolates.push(record);
   }
@@ -227,6 +287,7 @@ export function buildBatch(
   return {
     summary: {
       isolateCount: isolates.length,
+      amendedCount: amended,
       skippedAsAlreadySent: skipped,
       skippedBeforeHistoryStart: beforeHistoryStart,
       coverageStart: document.coverage_start,
@@ -241,6 +302,7 @@ export function buildBatch(
     records: isolates.map((isolate) => ({
       hash: isolate.source_record_hash,
       date: isolate.specimen_date,
+      content: isolate.content_hash,
     })),
   };
 }

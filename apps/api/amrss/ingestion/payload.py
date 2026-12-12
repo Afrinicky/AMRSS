@@ -63,6 +63,18 @@ class IsolatePayload(Strict):
     source_record_hash: Checksum
     patient_linkage_key: LinkageKey
 
+    #: Hash of what the record says, as distinct from which record it is. The
+    #: uploader keeps the last one it sent for each record, which is how it
+    #: knows a bench result has been corrected since.
+    content_hash: Checksum | None = None
+
+    #: Declared, never inferred. The platform cannot compare content hashes for
+    #: a record ingested before they existed, and a correction is too
+    #: consequential to rest on an absent value: an amendment replaces a figure
+    #: that is already in the national aggregate, so the uploader says so and a
+    #: person at the facility has signed it off.
+    amends_previous: bool = False
+
     specimen_date: date
     age_band: AgeBand
     #: Transmitted only where the regional block has formally approved exact-age

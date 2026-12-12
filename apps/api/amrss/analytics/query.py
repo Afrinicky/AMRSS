@@ -6,7 +6,11 @@ include data that should not contribute:
 - the batch carrying the isolate is ACCEPTED (SDD 9.6 — quarantined and retracted
   batches drop out automatically, which is what makes retraction recompute
   correctly rather than requiring a separate cleanup);
-- the facility is ACTIVE (SDD 9.2).
+- the facility is ACTIVE (SDD 9.2);
+- the isolate has not been superseded by a later revision. A laboratory that
+  corrects a result in WHONET sends the correction as a new revision, and the
+  version it replaces is retained rather than overwritten; excluding it here is
+  what makes a correction recompute every figure that rested on it.
 
 Facility QC/EQA status plays no part in eligibility, here or anywhere downstream.
 An isolate that was accepted stays in the figures for good: surveillance is a
@@ -109,6 +113,7 @@ def _base_statement(filters: SurveillanceFilter) -> Select:
         .where(
             UploadBatch.status == BatchStatus.ACCEPTED,
             Facility.status == FacilityStatus.ACTIVE,
+            Isolate.superseded_at.is_(None),
         )
     )
 

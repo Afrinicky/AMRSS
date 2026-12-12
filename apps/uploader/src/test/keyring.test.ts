@@ -200,10 +200,10 @@ describe("the sent-record list", () => {
   it("hands back across a restart every hash it was given", () => {
     const directory = scratch();
     new LocalStore(directory).appendSentRecords([
-      { hash: "a".repeat(64), date: "2025-03-01" },
-      { hash: "b".repeat(64), date: "2025-03-02" },
+      { hash: "a".repeat(64), date: "2025-03-01", content: "" },
+      { hash: "b".repeat(64), date: "2025-03-02", content: "" },
     ]);
-    new LocalStore(directory).appendSentRecords([{ hash: "c".repeat(64), date: "2025-04-01" }]);
+    new LocalStore(directory).appendSentRecords([{ hash: "c".repeat(64), date: "2025-04-01", content: "" }]);
 
     const sent = new LocalStore(directory).readSentRecords();
     assert.equal(sent.size, 3);
@@ -219,10 +219,10 @@ describe("the sent-record list", () => {
     const directory = scratch();
     const store = new LocalStore(directory);
     store.appendSentRecords([
-      { hash: "a".repeat(64), date: "2023-06-01" },
-      { hash: "b".repeat(64), date: "2024-12-31" },
-      { hash: "c".repeat(64), date: "2025-01-01" },
-      { hash: "d".repeat(64), date: "2025-09-09" },
+      { hash: "a".repeat(64), date: "2023-06-01", content: "" },
+      { hash: "b".repeat(64), date: "2024-12-31", content: "" },
+      { hash: "c".repeat(64), date: "2025-01-01", content: "" },
+      { hash: "d".repeat(64), date: "2025-09-09", content: "" },
     ]);
 
     // This is the whole safety argument for the cap: a record dated before the
@@ -239,7 +239,7 @@ describe("the sent-record list", () => {
   it("keeps everything when there is no floor", () => {
     const directory = scratch();
     const store = new LocalStore(directory);
-    store.appendSentRecords([{ hash: "a".repeat(64), date: "2019-01-01" }]);
+    store.appendSentRecords([{ hash: "a".repeat(64), date: "2019-01-01", content: "" }]);
 
     assert.equal(store.pruneSentRecords(null), 0);
     assert.equal(new LocalStore(directory).readSentRecords().size, 1);

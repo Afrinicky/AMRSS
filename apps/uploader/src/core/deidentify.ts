@@ -69,6 +69,13 @@ export interface SourceIsolate {
  */
 export interface DeidentifiedIsolate {
   source_record_hash: string;
+  /** What this record says, as distinct from which record it is. Two records
+   * sharing a source_record_hash but not this one are the same bench result
+   * before and after the laboratory corrected it. */
+  content_hash: string;
+  /** Set only where this record corrects one the platform already holds. The
+   * platform supersedes what it holds rather than refusing a duplicate. */
+  amends_previous?: boolean;
   patient_linkage_key: string;
   specimen_date: string;
   age_band: AgeBand;
@@ -276,6 +283,55 @@ export function computeSourceRecordHash(
     .digest("hex");
 }
 
+/**
+ * What the record says.
+ *
+ * Over the transmitted record and nothing else, with its readings sorted so
+ * that two reads of the same row in a different order agree. The identity hash
+ * is excluded — comparing it would be circular — and so is `amends_previous`,
+ * which is a statement about this hash rather than part of what it covers.
+ *
+ * This is what tells a correction from a retransmission. A susceptibility
+ * changed from S to R, an age corrected, a specimen type fixed: the identity
+ * is the same bench result, the content is not, and only the content
+ * comparison can see it.
+ */
+export function computeContentHash(record: DeidentifiedIsolate): string {
+  const readings = record.ast_results
+    .map((result) =>
+      [
+        result.antibiotic_code,
+        result.result,
+        result.mic_value ?? "",
+        result.mic_operator ?? "",
+        result.zone_diameter_mm ?? "",
+        result.test_method ?? "",
+      ].join(":"),
+    )
+    .sort();
+
+  const custom = Object.entries(record.custom_fields ?? {})
+    .map(([key, value]) => `${key}=${value}`)
+    .sort();
+
+  return createHash("sha256")
+    .update(
+      [
+        record.specimen_date,
+        record.age_band,
+        record.age_exact_years ?? "",
+        record.sex,
+        record.care_setting,
+        record.organism_code,
+        record.organism_kingdom,
+        record.specimen_type_code,
+        readings.join(","),
+        custom.join(","),
+      ].join("|"),
+    )
+    .digest("hex");
+}
+
 export function bandAge(ageYears: number | null, dateOfBirth: Date | null, on: Date): AgeBand {
   const age = ageYears ?? (dateOfBirth ? yearsBetween(dateOfBirth, on) : null);
   if (age === null || Number.isNaN(age) || age < 0 || age > 130) return "unknown";
@@ -364,6 +420,9 @@ export function deidentify(
     organism_kingdom: options.fungalOrganismCodes.has(organismCode) ? "fungi" : "bacteria",
     specimen_type_code: source.specimenTypeCode.trim().toLowerCase(),
     ast_results: [],
+    // Filled once the record is complete; the readings and the programme's
+    // headers are part of what it covers.
+    content_hash: "",
   };
 
   if (options.retainExactAge && source.ageYears !== null) {
@@ -412,6 +471,7 @@ export function deidentify(
     });
   }
 
+  record.content_hash = computeContentHash(record);
   return record;
 }
 

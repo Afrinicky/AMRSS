@@ -915,6 +915,7 @@ export interface Bridge {
     message?: string;
     summary?: {
       isolateCount: number;
+      amendedCount: number;
       skippedAsAlreadySent: number;
       skippedBeforeHistoryStart: number;
       coverageStart: string;

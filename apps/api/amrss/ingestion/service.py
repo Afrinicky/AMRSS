@@ -250,10 +250,16 @@ def _build_qc_context(db: Session, facility: Facility, payload: UploadPayload) -
     specimens |= aliased_codes(DictionaryEntityType.SPECIMEN_TYPE)
     antibiotics |= aliased_codes(DictionaryEntityType.ANTIBIOTIC)
 
+    # Current revisions only. A superseded row shares its successor's hash, so
+    # counting it would say nothing new, and the set is what decides whether an
+    # arriving record is already held.
     existing_hashes = {
         record_hash
         for (record_hash,) in db.execute(
-            select(Isolate.source_record_hash).where(Isolate.facility_id == facility.id)
+            select(Isolate.source_record_hash).where(
+                Isolate.facility_id == facility.id,
+                Isolate.superseded_at.is_(None),
+            )
         )
     }
 
@@ -470,6 +476,15 @@ def _persist_isolates(
     as a QC finding and the surviving records are still accepted. Attempting the
     insert would abort the whole batch on a unique-constraint violation and lose
     the genuinely new records alongside the repeats.
+
+    An amendment is the exception, and the one case where a record already held
+    is written again. A laboratory that corrects a susceptibility reading in
+    WHONET is saying the figure the platform published is wrong; refusing it as
+    a duplicate would leave the national aggregate disagreeing with the bench
+    book that produced it. So the row held is superseded — kept, marked, and
+    dropped from every aggregate at once — and the correction is inserted beside
+    it as the next revision. Nothing is updated in place: a figure that changed
+    has to be traceable to the correction that changed it.
     """
     organisms = {o.code: o for o in db.scalars(select(CanonicalOrganism))}
     antibiotics = {a.code: a for a in db.scalars(select(CanonicalAntibiotic))}
@@ -499,8 +514,24 @@ def _persist_isolates(
     accepted = 0
 
     for entry in payload.isolates:
+        superseded: Isolate | None = None
         if entry.source_record_hash in seen:
-            continue
+            if not entry.amends_previous:
+                continue
+            superseded = db.scalar(
+                select(Isolate).where(
+                    Isolate.facility_id == facility.id,
+                    Isolate.source_record_hash == entry.source_record_hash,
+                    Isolate.superseded_at.is_(None),
+                )
+            )
+            # Declared as an amendment but there is nothing current to amend:
+            # the record was retracted with its batch, or purged. Treated as
+            # the new record it now is, rather than refused.
+            if superseded is not None and superseded.content_hash == entry.content_hash:
+                # The same content arriving again is a resend, not a
+                # correction, whatever the client called it.
+                continue
         seen.add(entry.source_record_hash)
 
         organism = organisms.get(canonical(DictionaryEntityType.ORGANISM, entry.organism_code))
@@ -529,9 +560,21 @@ def _persist_isolates(
             organism_kingdom=organism.kingdom,
             patient_linkage_key=bytes.fromhex(entry.patient_linkage_key),
             source_record_hash=entry.source_record_hash,
+            content_hash=entry.content_hash,
+            revision=(superseded.revision + 1) if superseded is not None else 1,
         )
+        if superseded is not None:
+            # Marked before the successor is flushed, not after: only one
+            # revision of a record may be current, and the index that says so
+            # would refuse the insert while both still were.
+            superseded.superseded_at = datetime.now(UTC)
+            db.flush()
+
         db.add(isolate)
         db.flush()
+
+        if superseded is not None:
+            superseded.superseded_by_id = isolate.id
 
         for key, value in entry.custom_fields.items():
             header = custom_headers.get(key)

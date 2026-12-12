@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -116,7 +117,19 @@ class Isolate(Base, TimestampMixin):
 
     __tablename__ = "isolate"
     __table_args__ = (
-        UniqueConstraint("facility_id", "source_record_hash", name="isolate_source_record"),
+        # One *current* revision per source record. The constraint is partial
+        # rather than plain because an amended record keeps its earlier
+        # revisions: they carry the same source_record_hash and would collide
+        # with it. Superseded rows are deliberately unconstrained — a record
+        # corrected three times holds three of them.
+        Index(
+            "isolate_source_record",
+            "facility_id",
+            "source_record_hash",
+            unique=True,
+            postgresql_where=text("superseded_at IS NULL"),
+            sqlite_where=text("superseded_at IS NULL"),
+        ),
         Index("ix_isolate_analytics", "facility_id", "canonical_organism_id", "specimen_date"),
         Index("ix_isolate_dedup", "facility_id", "patient_linkage_key", "canonical_organism_id"),
     )
@@ -167,6 +180,25 @@ class Isolate(Base, TimestampMixin):
     #: Stable hash of the source record, used to detect the same record arriving
     #: twice across incremental uploads (SDD 6.4, upload-level duplicate detection).
     source_record_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    #: Hash of everything the record *says* — demographics, organism, specimen,
+    #: every reading — as distinct from which record it is. Two rows sharing a
+    #: source_record_hash but not this one are the same bench result before and
+    #: after the laboratory corrected it. Null on rows ingested before
+    #: amendments existed, which is why an amendment is declared by the payload
+    #: rather than inferred from a comparison here.
+    content_hash: Mapped[str | None] = mapped_column(String(64))
+
+    #: 1 for the first version the platform received, 2 for the first correction,
+    #: and so on. Shown wherever a figure is traced back to the bench.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+    #: Set when a later revision replaced this row. A superseded isolate is kept
+    #: — a national figure that silently changed is a figure nobody can audit —
+    #: but it leaves every aggregate at once, because eligibility is enforced in
+    #: one place (``analytics/query.py``).
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("isolate.id"))
 
     ast_results: Mapped[list["AstResult"]] = relationship(
         back_populates="isolate", cascade="all, delete-orphan"

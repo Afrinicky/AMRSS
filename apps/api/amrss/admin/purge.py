@@ -75,6 +75,16 @@ def _delete_isolate_children(db: Session, isolate_filter: Select[Any]) -> dict[s
     both a single facility and the whole dataset.
     """
     isolate_ids = isolate_filter.scalar_subquery()
+
+    # A superseded isolate points at the revision that replaced it. Clearing
+    # the link first means the delete below does not depend on the order rows
+    # happen to come out in.
+    db.execute(
+        update(Isolate)
+        .where(Isolate.id.in_(isolate_ids), Isolate.superseded_by_id.is_not(None))
+        .values(superseded_by_id=None)
+    )
+
     counts = {
         "phenotype_flags": _count(
             db, delete(PhenotypeFlag).where(PhenotypeFlag.isolate_id.in_(isolate_ids))

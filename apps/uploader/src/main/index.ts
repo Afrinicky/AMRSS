@@ -91,6 +91,7 @@ import {
   describeTransportFailure,
   transmit,
   UPLOADER_VERSION,
+  type WaitingCount,
 } from "../core/payload";
 import { decideBreakpointSync } from "../core/breakpoint-sync";
 import { deriveLinkageKeys, toIsoDate } from "../core/deidentify";
@@ -365,11 +366,21 @@ function showWindow(route?: string): void {
  * which the menu shows as nothing rather than as zero: "0 waiting" and "I have
  * not looked" are different statements.
  */
-function waitingCount(): number | null {
+let waitingCache: { key: string; value: WaitingCount | null } | null = null;
+
+function waitingCount(): WaitingCount | null {
   const state = store.read();
   const dataset = workspace.appliedDataset;
   const report = workspace.validation;
   if (!state.profile || !dataset || !report) return null;
+
+  // Asked on every status message, and every answer walks the whole dataset.
+  // The two things that can change it are the data and the last transmission,
+  // and both are already summarised, so the figure is computed once per
+  // combination rather than once per question.
+  const key = `${workspace.snapshot().fingerprint}|${state.lastSyncAt ?? ""}`;
+  if (waitingCache?.key === key) return waitingCache.value;
+
   try {
     const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
     const floor = historyFloor(state);
@@ -378,12 +389,23 @@ function waitingCount(): number | null {
     const known = store.hasSalt()
       ? store.openKeyring(store.loadOrCreateSalt()).known(batchIdentifiers(sources, floor))
       : new Map<string, string>();
-    return countWaiting(sources, {
+    const sentContent = store.readSentContent();
+    const counted = countWaiting(sources, {
       known,
-      sent: store.readSentRecords(),
+      sent: new Set(sentContent.keys()),
+      sentContent,
       earliestSpecimenDate: floor,
+      deidentification: {
+        salt: Buffer.alloc(0),
+        facilityCode: state.facilityCode ?? "",
+        fungalOrganismCodes: FUNGAL_CODES,
+        transmittedCustomFields: transmittedCustomKeys(),
+      },
     });
+    waitingCache = { key, value: counted };
+    return counted;
   } catch {
+    waitingCache = { key, value: null };
     return null;
   }
 }
@@ -403,7 +425,7 @@ function buildTray(): void {
 function refreshTray(): void {
   if (!tray) return;
   const state = store.read();
-  const waiting = waitingCount();
+  const waiting = waitingCount()?.total ?? null;
   const outstanding =
     waiting === null
       ? "Outstanding uploads"
@@ -504,6 +526,8 @@ function loginItemState(): { supported: boolean; openAtLogin: boolean } {
 /** What the prompt draws itself from. */
 function promptState(): {
   waiting: number;
+  /** Of those, how many correct a result already sent. */
+  amended: number;
   facility: string | null;
   gate: { allowed: boolean; reason: string | null; code: string };
   /** The sign-off is the one obstacle the prompt can clear itself. */
@@ -516,8 +540,10 @@ function promptState(): {
   const state = store.read();
   const report = workspace.validation;
   const gate = currentGate(state);
+  const counted = waitingCount();
   return {
-    waiting: waitingCount() ?? 0,
+    waiting: counted?.total ?? 0,
+    amended: counted?.amended ?? 0,
     facility: state.facilityName ?? state.facilityCode,
     gate,
     canApproveHere: gate.code === "not_approved" && (report?.blocking ?? 0) === 0,
@@ -529,7 +555,7 @@ function promptState(): {
 }
 
 function openPrompt(): void {
-  const waiting = waitingCount() ?? 0;
+  const waiting = waitingCount()?.total ?? 0;
   if (waiting === 0) return;
 
   // Somebody already working in the uploader is being told this by the Upload
@@ -621,7 +647,7 @@ function startReminder(): void {
   reminderTimer = setInterval(() => {
     // Nothing waiting means the reminder has done its job and stops; it is
     // armed again by the next thing the laboratory enters.
-    if ((waitingCount() ?? 0) === 0) {
+    if ((waitingCount()?.total ?? 0) === 0) {
       stopReminder();
       return;
     }
@@ -750,7 +776,7 @@ app.whenReady().then(() => {
   // entered before this run began — but a laboratory that opened the uploader
   // itself is already looking at the figure and does not need the corner too,
   // so only a run the login item started raises it.
-  lastWaiting = waitingCount() ?? 0;
+  lastWaiting = waitingCount()?.total ?? 0;
   if (lastWaiting > 0 && startedHidden()) armSettleTimer();
 
   startConnectivityMonitor();
@@ -971,7 +997,7 @@ function reloadAndNotify(trigger: string): void {
   // Only a change the watcher saw arms the prompt. A reload somebody asked
   // for is a person already sitting in front of the application, who does not
   // need a window in the corner telling them what they just did.
-  const waiting = waitingCount() ?? 0;
+  const waiting = waitingCount()?.total ?? 0;
   if (trigger === "watcher" && waiting > lastWaiting) armSettleTimer();
   lastWaiting = waiting;
   refreshPrompt();
@@ -1074,6 +1100,7 @@ function currentGate(state: UploaderState) {
   const snapshot = workspace.snapshot();
   const report = workspace.validation;
   return evaluateUploadGate({
+    amendments: waitingCount()?.amended ?? 0,
     signedIn: session.current !== null,
     online: connectivity.online && session.isOnline,
     setupComplete: setupComplete(state),
@@ -2742,7 +2769,7 @@ async function prepareBatch(
     // Entries dated before the history floor can never be offered again, so
     // they go now rather than being carried for the life of the installation.
     if (floor) store.pruneSentRecords(toIsoDate(floor));
-    const alreadySent = store.readSentRecords();
+    const alreadySent = store.readSentContent();
 
     const identifiers = batchIdentifiers(sources, floor);
     const linkageKeys = await deriveLinkageKeys(identifiers, salt, {
@@ -2759,7 +2786,8 @@ async function prepareBatch(
       transmittedCustomFields: transmittedCustomKeys(),
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
-      alreadySent,
+      alreadySent: new Set(alreadySent.keys()),
+      sentContent: alreadySent,
       earliestSpecimenDate: floor,
       linkageKeys,
     });

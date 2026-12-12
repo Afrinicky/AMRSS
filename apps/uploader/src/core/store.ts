@@ -408,7 +408,9 @@ export class LocalStore {
    * What has already been sent.
    * ------------------------------------------------------------------ *
    *
-   * One line per accepted record, `YYYY-MM-DD hash`, in its own file.
+   * One line per accepted record, `YYYY-MM-DD hash contentHash`, in its own
+   * file. Lines from earlier versions carry two fields, or one, and are read
+   * as having an unknown content hash.
    *
    * It used to be an array inside uploader-state.json, which is read on
    * almost every action the interface takes — so a laboratory that had sent
@@ -424,23 +426,44 @@ export class LocalStore {
 
   /** The hashes, for the duplicate check. */
   readSentRecords(): Set<string> {
-    const hashes = new Set<string>();
-    if (!existsSync(this.sentRecordsPath)) return hashes;
+    return new Set(this.readSentContent().keys());
+  }
+
+  /**
+   * What each sent record said when it was sent, by its identity hash.
+   *
+   * An empty string means the line predates content hashes, which is read as
+   * "unknown" rather than "blank": a record whose previous content cannot be
+   * compared is left alone, because resending the whole history to find out
+   * would reach the platform as a duplicate storm.
+   *
+   * A record corrected and sent again appends a second line, so the last
+   * occurrence wins.
+   */
+  readSentContent(): Map<string, string> {
+    const sent = new Map<string, string>();
+    if (!existsSync(this.sentRecordsPath)) return sent;
     try {
       for (const line of readFileSync(this.sentRecordsPath, "utf8").split("\n")) {
-        const hash = line.trim().split(" ").pop();
-        if (hash) hashes.add(hash);
+        const parts = line.trim().split(" ").filter((part) => part !== "");
+        if (parts.length === 0) continue;
+        // 1: hash (before 0.5.4). 2: date hash (before 0.5.5).
+        // 3: date hash contentHash.
+        if (parts.length === 1) sent.set(parts[0]!, "");
+        else sent.set(parts[1]!, parts[2] ?? "");
       }
     } catch {
       // Unreadable: the duplicate check falls back to the platform's own,
       // which holds the batch for review rather than double-counting it.
     }
-    return hashes;
+    return sent;
   }
 
   appendSentRecords(records: readonly SentRecord[]): void {
     if (records.length === 0) return;
-    const lines = records.map((record) => `${record.date} ${record.hash}`).join("\n");
+    const lines = records
+      .map((record) => `${record.date} ${record.hash} ${record.content}`.trim())
+      .join("\n");
     mkdirSync(this.directory, { recursive: true });
     appendFileSync(this.sentRecordsPath, `${lines}\n`, "utf8");
   }
@@ -464,7 +487,7 @@ export class LocalStore {
         const trimmed = line.trim();
         if (trimmed === "") continue;
         const parts = trimmed.split(" ");
-        if (parts.length === 2 && parts[0]! < before) dropped += 1;
+        if (parts.length >= 2 && parts[0]! < before) dropped += 1;
         else kept.push(trimmed);
       }
     } catch {

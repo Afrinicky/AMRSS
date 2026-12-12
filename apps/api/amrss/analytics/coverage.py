@@ -190,6 +190,7 @@ def summarise_coverage(
             .join(District, District.id == Facility.district_id)
             .where(
                 UploadBatch.status == BatchStatus.ACCEPTED,
+                Isolate.superseded_at.is_(None),
                 Isolate.specimen_date >= month_start,
                 *(
                     [District.regional_block_id == regional_block_id]
