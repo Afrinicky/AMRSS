@@ -34,6 +34,11 @@ export interface SourceIsolate {
   organismCode: string;
   specimenTypeCode: string;
   specimenNumber: string | null;
+  /** Values read from the columns this facility mapped onto programme-defined
+   * headers, keyed by registry key. Present on every row the mapping covers,
+   * whether or not the header is transmitted — the decision about what leaves
+   * the building is made below, not here. */
+  customValues?: Record<string, string>;
   results: Array<{
     antibioticCode: string;
     result: string | null;
@@ -73,6 +78,10 @@ export interface DeidentifiedIsolate {
   organism_code: string;
   organism_kingdom: "bacteria" | "fungi";
   specimen_type_code: string;
+  /** Values for programme-defined headers a superadmin marked for
+   * transmission. Omitted entirely where there are none, so a facility that
+   * mapped only local headers sends exactly what it sent before. */
+  custom_fields?: Record<string, string>;
   ast_results: Array<{
     antibiotic_code: string;
     result: SirResult;
@@ -103,6 +112,16 @@ export interface DeidentificationOptions {
    * behaves exactly as before: correct, and slow on the thread it is called on.
    */
   linkageKeys?: ReadonlyMap<string, string>;
+  /**
+   * Registry keys of the programme-defined headers that may leave the building.
+   *
+   * An allow-list, like the interface above, and for the same reason: a value
+   * travels because somebody with national authority marked its header for
+   * transmission, not because a column happened to be mapped. Absent or empty
+   * means nothing custom is transmitted, which is what a facility that has
+   * never been told otherwise should do.
+   */
+  transmittedCustomFields?: ReadonlySet<string>;
 }
 
 /** Argon2id is specified in ADR-0004; scrypt is the memory-hard KDF available in
@@ -351,6 +370,29 @@ export function deidentify(
     record.age_exact_years = source.ageYears;
   }
 
+  // Built by construction: the loop walks the allow-list, not the row, so a
+  // mapped column whose header is held locally has no route out.
+  const allowed = options.transmittedCustomFields;
+  if (allowed && allowed.size > 0 && source.customValues) {
+    const carried: Record<string, string> = {};
+    for (const key of allowed) {
+      // A programme can mark any header it declares for transmission. It
+      // cannot mark one that names a direct identifier: SDD 3.1 is not a
+      // default that national authority may override from a settings screen,
+      // and the refusal names the header so it can be corrected at the source.
+      if (namesAnIdentifier(key)) {
+        throw new Error(
+          `Refusing to transmit: the data header '${key}' names a direct patient ` +
+            `identifier, which this platform does not accept however it is configured. ` +
+            `Ask the programme to hold it at the laboratory.`,
+        );
+      }
+      const value = source.customValues[key]?.trim();
+      if (value) carried[key] = value.slice(0, 512);
+    }
+    if (Object.keys(carried).length > 0) record.custom_fields = carried;
+  }
+
   const seen = new Set<string>();
   for (const entry of source.results) {
     const code = entry.antibioticCode.trim().toUpperCase();
@@ -408,6 +450,18 @@ export const FORBIDDEN_KEYS = [
   "national_id",
 ] as const;
 
+/** Whether a key names one of the fields SDD 3.1 keeps inside the building.
+ *
+ * The ``custom_`` prefix is stripped first, so a programme-defined header is
+ * judged by what it names rather than by the door it arrived at. */
+export function namesAnIdentifier(key: string): boolean {
+  const normalised = key
+    .toLowerCase()
+    .replaceAll(/[^a-z]/g, "")
+    .replace(/^custom/, "");
+  return FORBIDDEN_KEYS.some((forbidden) => normalised === forbidden.replaceAll("_", ""));
+}
+
 export function assertNoDirectIdentifiers(payload: unknown): void {
   const offenders = new Set<string>();
 
@@ -418,10 +472,10 @@ export function assertNoDirectIdentifiers(payload: unknown): void {
     }
     if (node === null || typeof node !== "object") return;
     for (const [key, value] of Object.entries(node)) {
-      const normalised = key.toLowerCase().replaceAll(/[^a-z]/g, "");
-      if (FORBIDDEN_KEYS.some((forbidden) => normalised === forbidden.replaceAll("_", ""))) {
-        offenders.add(key);
-      }
+      // A programme-defined header arrives under its registry key, so the
+      // prefix is stripped before comparison: custom_patientName must trip
+      // this assertion exactly as patient_name does.
+      if (namesAnIdentifier(key)) offenders.add(key);
       walk(value);
     }
   };

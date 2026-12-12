@@ -113,6 +113,7 @@ import {
   mappingFromProfile,
   profileFromMapping,
   toSourceIsolates,
+  type WhonetRecord,
 } from "../core/whonet";
 import {
   analyticsWorkbook,
@@ -721,6 +722,39 @@ async function refreshDataHeaders(): Promise<DataHeader[]> {
 
 /** The headers to work from now: the platform's if they have ever been read,
  * the installer's otherwise. */
+/**
+ * Registry keys of the programme-defined headers whose values may be sent.
+ *
+ * Read from the registry rather than from the mapping: a facility maps a column
+ * because it has one, and whether the value leaves the laboratory is a decision
+ * made at national level. A header the registry holds locally is mapped, read,
+ * shown on the row and never transmitted.
+ */
+function transmittedCustomKeys(): Set<string> {
+  return new Set(
+    activeDataHeaders()
+      .filter((header) => !header.isBuiltin && header.isActive && header.transmission === "surveillance")
+      .map((header) => header.key),
+  );
+}
+
+/**
+ * The programme-defined headers this facility mapped, for the workbook.
+ *
+ * Ordered as the registry orders them, so the columns a laboratory sees in the
+ * spreadsheet are in the order it answered them on the mapping screen.
+ */
+function mappedCustomHeaders(): Array<{ label: string; column: string; transmitted: boolean }> {
+  const mapped = store.read().profile?.customColumns ?? {};
+  return activeDataHeaders()
+    .filter((header) => !header.isBuiltin && header.isActive && mapped[header.key])
+    .map((header) => ({
+      label: header.label,
+      column: mapped[header.key]!,
+      transmitted: header.transmission === "surveillance",
+    }));
+}
+
 function activeDataHeaders(): DataHeader[] {
   const cached = store.read().dataHeaders;
   return cached?.length ? cached : shippedHeaders(CANDIDATES);
@@ -1071,6 +1105,37 @@ function sourceLabelFor(rowKey: string): string | null {
   return rowKey.slice(0, hash);
 }
 
+/**
+ * The programme-defined headers this facility mapped, with what one row holds.
+ *
+ * Read for display, so the label comes from the registry and the value from the
+ * row as the file wrote it. Whether the value is transmitted is shown rather
+ * than inferred: a laboratory should be able to see, on the record, which of
+ * its own columns leave the building.
+ */
+function customValuesOf(record: WhonetRecord): Array<{
+  key: string;
+  label: string;
+  value: string;
+  transmitted: boolean;
+}> {
+  const mapped = store.read().profile?.customColumns ?? {};
+  if (Object.keys(mapped).length === 0) return [];
+  const headers = new Map(activeDataHeaders().map((header) => [header.key, header]));
+  const rows = [];
+  for (const [key, column] of Object.entries(mapped)) {
+    const header = headers.get(key);
+    if (!header || !header.isActive) continue;
+    rows.push({
+      key,
+      label: header.label,
+      value: record.raw[column]?.trim() ?? "",
+      transmitted: header.transmission === "surveillance",
+    });
+  }
+  return rows.sort((a, b) => a.label.localeCompare(b.label));
+}
+
 ipcMain.handle("data:record", (_event, rowKey: string) => {
   const dataset = workspace.appliedDataset;
   const record = dataset?.records.find((candidate) => candidate.key === rowKey);
@@ -1101,6 +1166,7 @@ ipcMain.handle("data:record", (_event, rowKey: string) => {
       // knows which one to open. Non-primary rows carry the file label in
       // their key; the primary's rows are keyed exactly as the file gave them.
       sourceLabel: sourceLabelFor(rowKey),
+      custom: customValuesOf(record),
       readings: record.readings.map((reading) => ({
         column: reading.column,
         code: reading.canonicalCode,
@@ -2126,7 +2192,7 @@ async function prepareBatch(
   try {
     // Only records that cleared validation. A blocked row stays at the
     // laboratory until it is fixed, and uploads on a later run.
-    const sources = toSourceIsolates(uploadableRecords(dataset, report));
+    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
     const floor = historyFloor(state);
 
     const keyring = store.openKeyring(salt);
@@ -2147,6 +2213,7 @@ async function prepareBatch(
       salt,
       facilityCode: state.facilityCode,
       fungalOrganismCodes: FUNGAL_CODES,
+      transmittedCustomFields: transmittedCustomKeys(),
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
       alreadySent,
@@ -2279,6 +2346,7 @@ ipcMain.handle("export:grid", async (_event, input: { mode: GridMode }) => {
         // is the batch, and the batch is built from an allow-list that has no
         // route for them.
         includeIdentifiers: true,
+        customHeaders: mappedCustomHeaders(),
       }),
   );
 });

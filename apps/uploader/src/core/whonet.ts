@@ -1021,10 +1021,20 @@ export function readIsolates(
   profile: ColumnProfile,
   options: ReadOptions = {},
 ): SourceIsolate[] {
-  return toSourceIsolates(readDataset(databasePath, profile, options).records);
+  return toSourceIsolates(readDataset(databasePath, profile, options).records, profile);
 }
 
-export function toSourceIsolates(records: WhonetRecord[]): SourceIsolate[] {
+/**
+ * `profile` is read only for the columns the facility mapped onto
+ * programme-defined headers; the rest of the shape comes from the record. It is
+ * optional so a caller that has no custom mapping — every caller before the
+ * registry existed — behaves exactly as it did.
+ */
+export function toSourceIsolates(
+  records: WhonetRecord[],
+  profile?: Pick<ColumnProfile, "customColumns">,
+): SourceIsolate[] {
+  const customColumns = Object.entries(profile?.customColumns ?? {});
   const isolates: SourceIsolate[] = [];
   for (const record of records) {
     // A row missing any of these cannot be deduplicated, dated, or attributed.
@@ -1040,6 +1050,12 @@ export function toSourceIsolates(records: WhonetRecord[]): SourceIsolate[] {
     }
     if (isNoOrganism(record.organismCode)) continue;
 
+    const customValues: Record<string, string> = {};
+    for (const [key, column] of customColumns) {
+      const value = record.raw[column]?.trim();
+      if (value) customValues[key] = value;
+    }
+
     isolates.push({
       patientIdentifier: record.patientIdentifier,
       specimenDate: record.specimenDate,
@@ -1050,6 +1066,7 @@ export function toSourceIsolates(records: WhonetRecord[]): SourceIsolate[] {
       careSetting: record.careSettingRaw,
       organismCode: canonicalOrganismCode(record.organismCode),
       specimenTypeCode: canonicalSpecimenCode(record.specimenTypeCode),
+      ...(Object.keys(customValues).length > 0 ? { customValues } : {}),
       results: record.readings.map((reading) => ({
         antibioticCode: reading.canonicalCode,
         // A measurement with no category travels as PI — pending

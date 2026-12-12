@@ -44,6 +44,7 @@ from amrss.models import (
     FacilityCodeMapping,
     GeneratedReport,
     Isolate,
+    IsolateFieldValue,
     MethodologyVersion,
     PhenotypeFlag,
     QcAttestation,
@@ -79,6 +80,11 @@ def _delete_isolate_children(db: Session, isolate_filter: Select[Any]) -> dict[s
             db, delete(PhenotypeFlag).where(PhenotypeFlag.isolate_id.in_(isolate_ids))
         ),
         "ast_results": _count(db, delete(AstResult).where(AstResult.isolate_id.in_(isolate_ids))),
+        # The foreign key cascades on its own; deleting here is what makes the
+        # row appear in the count the operator is shown.
+        "custom_field_values": _count(
+            db, delete(IsolateFieldValue).where(IsolateFieldValue.isolate_id.in_(isolate_ids))
+        ),
     }
     return counts
 

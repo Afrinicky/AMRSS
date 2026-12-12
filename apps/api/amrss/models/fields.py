@@ -101,3 +101,36 @@ class PlatformField(Base, TimestampMixin):
 
     updated_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app_user.id"))
     updated_by_label: Mapped[str | None] = mapped_column(String(256))
+
+
+class IsolateFieldValue(Base, TimestampMixin):
+    """One programme-defined header's value on one isolate.
+
+    A side table rather than a JSON column on ``isolate``, and the difference
+    is the whole point. ``isolate``'s docstring says direct identifiers "have
+    no column to land in even if a future client tried to send them"; a
+    free-form JSON column would have quietly retired that guarantee. Here a
+    value exists only against a registry row, and ingestion refuses any key
+    the registry does not hold or has not marked for transmission.
+
+    The value is stored as text whatever the header's declared type. It is
+    carried, shown and exported; it is not an analytic dimension, and nothing
+    aggregates over it. Parsing it into a typed column would be the first step
+    towards something that does, on a field a programme added last week and
+    may change next week.
+    """
+
+    __tablename__ = "isolate_field_value"
+    __table_args__ = (
+        UniqueConstraint("isolate_id", "platform_field_id", name="uq_isolate_field_value"),
+        Index("ix_isolate_field_value_field", "platform_field_id"),
+    )
+
+    id: Mapped[uuid.UUID] = pk_column()
+    isolate_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("isolate.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    platform_field_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("platform_field.id"), nullable=False
+    )
+    value: Mapped[str] = mapped_column(String(512), nullable=False)

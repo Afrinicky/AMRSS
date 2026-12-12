@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { test } from "node:test";
 
 import {
@@ -357,4 +358,106 @@ test("batchIdentifiers names each patient once, and only those that would be sen
   // A patient whose only isolates predate the history the facility
   // contributes costs no derivation at all.
   assert.deepEqual([...batchIdentifiers(sources, new Date(Date.UTC(2025, 0, 1)))], ["HOSP-2"]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Programme-defined headers
+ *
+ * The registry lets a superadmin add a header. These are the tests that the
+ * addition cannot quietly widen what leaves the building: a value travels
+ * because its header was marked for transmission, and for no other reason.
+ * ------------------------------------------------------------------ */
+
+test("a mapped value is not transmitted unless its header was marked for it", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "4" } }), options);
+  assert.equal(record.custom_fields, undefined);
+});
+
+test("a header marked for transmission carries its value", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "4" } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_volumeMl"]),
+  });
+  assert.deepEqual(record.custom_fields, { custom_volumeMl: "4" });
+});
+
+test("only the marked headers travel, not every header the facility mapped", () => {
+  const record = deidentify(
+    source({ customValues: { custom_volumeMl: "4", custom_requestingDoctor: "Mensah" } }),
+    { ...options, transmittedCustomFields: new Set(["custom_volumeMl"]) },
+  );
+  assert.deepEqual(record.custom_fields, { custom_volumeMl: "4" });
+});
+
+test("a marked header the facility did not map adds nothing", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "4" } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_volumeMl", "custom_volume"]),
+  });
+  assert.deepEqual(record.custom_fields, { custom_volumeMl: "4" });
+});
+
+test("a blank value is omitted rather than transmitted as an empty string", () => {
+  const record = deidentify(source({ customValues: { custom_volumeMl: "   " } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_volumeMl"]),
+  });
+  assert.equal(record.custom_fields, undefined);
+});
+
+test("a long value is capped at what the platform will store", () => {
+  const record = deidentify(source({ customValues: { custom_note: "x".repeat(900) } }), {
+    ...options,
+    transmittedCustomFields: new Set(["custom_note"]),
+  });
+  assert.equal(record.custom_fields?.["custom_note"]?.length, 512);
+});
+
+test("a header naming a direct identifier is refused, not transmitted", () => {
+  // The registry cannot stop somebody labelling a field "Patient name" and
+  // marking it transmitted. What it cannot do is make the uploader send it:
+  // SDD 3.1 is not a default a settings screen may override.
+  assert.throws(
+    () =>
+      deidentify(source({ customValues: { custom_patientName: "Ama Mensah" } }), {
+        ...options,
+        transmittedCustomFields: new Set(["custom_patientName"]),
+      }),
+    /names a direct patient identifier/,
+  );
+});
+
+test("the refusal covers the fields SDD 3.1 holds back, not only names", () => {
+  for (const key of ["custom_ward", "custom_bed", "custom_doctor", "custom_dob"]) {
+    assert.throws(
+      () =>
+        deidentify(source({ customValues: { [key]: "x" } }), {
+          ...options,
+          transmittedCustomFields: new Set([key]),
+        }),
+      /names a direct patient identifier/,
+      key,
+    );
+  }
+});
+
+test("the payload assertion still catches such a key if one ever reached it", () => {
+  assert.throws(
+    () => assertNoDirectIdentifiers({ custom_fields: { custom_patientName: "Ama Mensah" } }),
+    /may identify a patient/,
+  );
+});
+
+test("the batch carries the marked headers through to the transmitted body", () => {
+  const batch = buildBatch(
+    "TEST-001",
+    [source({ customValues: { custom_volumeMl: "4", custom_doctorNote: "seen" } })],
+    { ...options, transmittedCustomFields: new Set(["custom_volumeMl"]) },
+  );
+  // Read from the compressed body, which is what actually crosses the network.
+  const sent = JSON.parse(gunzipSync(batch.body).toString("utf8")) as {
+    isolates: Array<{ custom_fields?: Record<string, string> }>;
+  };
+  assert.deepEqual(sent.isolates[0]!.custom_fields, { custom_volumeMl: "4" });
+  assert.ok(!gunzipSync(batch.body).toString("utf8").includes("seen"));
 });

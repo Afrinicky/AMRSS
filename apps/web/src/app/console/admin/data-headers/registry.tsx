@@ -363,7 +363,8 @@ function AddForm({ registry, onDone }: { registry: PlatformFields; onDone: () =>
       {transmitted ? (
         <Notice>
           Values in this header will leave the laboratory. Do not map a column carrying a name, an
-          address, a telephone number or a national identifier onto it.
+          address, a telephone number or a national identifier onto it: a header named for a direct
+          identifier is refused by the uploader, whatever it is marked here.
         </Notice>
       ) : null}
 

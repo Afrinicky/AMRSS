@@ -5,7 +5,7 @@ from amrss.models.dictionary import (
     CanonicalSpecimenType,
     FacilityCodeMapping,
 )
-from amrss.models.fields import PlatformField
+from amrss.models.fields import IsolateFieldValue, PlatformField
 from amrss.models.governance import (
     AnalyticsRefresh,
     AuditLog,
@@ -49,6 +49,7 @@ __all__ = [
     "FacilityEnrollmentCode",
     "GeneratedReport",
     "Isolate",
+    "IsolateFieldValue",
     "MethodologyVersion",
     "PhenotypeFlag",
     "PlatformField",

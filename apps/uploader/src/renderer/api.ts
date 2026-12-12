@@ -314,6 +314,8 @@ export interface RecordDetail {
     values: Record<string, string | null>;
     /** Which WHONET file holds this row, where more than one is open. */
     sourceLabel: string | null;
+    /** Values for the programme-defined headers this facility mapped. */
+    custom: Array<{ key: string; label: string; value: string; transmitted: boolean }>;
     readings: RecordReading[];
   };
   issues: ValidationIssue[];

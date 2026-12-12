@@ -308,6 +308,17 @@ Then the things that are not the software's to do for you:
       laboratories are running holds their uploads until they answer it,
       which is the point of marking one, but it is a decision to take
       deliberately rather than discover.
+- [ ] **Decide what a header you add is for.** A header the programme adds is
+      held at the laboratory unless it is marked **Transmitted**. Held means
+      the laboratory maps it, reads it, sees it on the record and gets it in
+      its own workbook, and the value never leaves the building. Marked
+      transmitted, it travels with the batch and is stored against the isolate.
+      Neither setting makes it an analytic dimension: it is carried and shown,
+      not aggregated. A header that names a direct patient identifier — a name,
+      a hospital number, a ward, a bed, an attending clinician — cannot be
+      transmitted whatever it is marked; the uploader refuses the batch and
+      names the header, because SDD 3.1 is not a default a settings screen may
+      override.
 - [ ] Review the remaining provisional methodology values
       (`docs/STANDARDS.md`). Every figure computed under one says
       "provisional" until they are approved.
