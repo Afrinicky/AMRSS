@@ -1,6 +1,10 @@
 import { notFound } from "next/navigation";
 
-import { FreshnessBanner, formatPeriod } from "@/components/context-panels";
+import {
+  FreshnessBanner,
+  PendingInterpretationNotice,
+  formatPeriod,
+} from "@/components/context-panels";
 import { EmpiricGuidance } from "@/components/empiric-guidance";
 import { PublicShell } from "@/components/public-shell";
 import { PublicUnavailable } from "@/components/public-unavailable";
@@ -72,6 +76,8 @@ export default async function EmpiricSitePage({
         <SiteTabs sites={sites} current={match.site} />
 
         <FreshnessBanner freshness={antibiogram.freshness} />
+
+        <PendingInterpretationNotice count={antibiogram.pending_interpretation_count} />
 
         <EmpiricGuidance
           empiric={empiric}

@@ -43,7 +43,7 @@ export default async function ComparisonPage({
     district_id?: string;
     organism_id?: string;
     care_setting?: string;
-    age_band?: string;
+    age_band?: string | string[];
     date_from?: string;
     date_to?: string;
   }>;
@@ -123,7 +123,7 @@ export default async function ComparisonPage({
           districtId={place.district_id}
           showFacility={false}
           careSetting={params.care_setting}
-          ageBand={params.age_band}
+          ageBands={params.age_band}
           dateFrom={params.date_from}
           dateTo={params.date_to}
           submitLabel="Compare"
@@ -297,7 +297,11 @@ function HeatCell({ cell }: { cell: BreakdownGroup }) {
     return (
       <td className="insufficient-fill border border-line px-2 py-1.5 text-center">
         <span className="text-[11px] text-insufficient-ink">
-          {cell.state === "suppressed" ? "Withheld" : "Insufficient"}
+          {cell.state === "suppressed"
+            ? "Withheld"
+            : cell.state === "awaiting_interpretation"
+              ? "Uninterpreted"
+              : "Insufficient"}
         </span>
       </td>
     );

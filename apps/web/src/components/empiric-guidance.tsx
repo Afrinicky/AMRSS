@@ -203,7 +203,13 @@ function OrganismDetail({
                 </ul>
               ) : (
                 <p className="mt-3 border-t border-line pt-3 text-xs text-ink-muted">
-                  No agent reaches the reporting threshold for this organism at this site.
+                  {/* Two different problems, and only one of them is about how
+                      much data there is. Saying "threshold" of results nothing
+                      has interpreted sends a programme to the wrong screen. */}
+                  {row.cells.some((cell) => cell.state === "awaiting_interpretation")
+                    ? "Results for this organism are recorded as measurements that no breakpoint "
+                      + "table has interpreted yet, so no percentage can be shown."
+                    : "No agent reaches the reporting threshold for this organism at this site."}
                 </p>
               )}
             </article>

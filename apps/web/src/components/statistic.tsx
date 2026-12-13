@@ -56,6 +56,7 @@ const STATE_LABEL: Record<Exclude<CellState, "reportable">, string> = {
   below_threshold: "Insufficient data",
   suppressed: "Withheld",
   not_tested: "Not tested",
+  awaiting_interpretation: "Awaiting interpretation",
 };
 
 const STATE_EXPLANATION: Record<Exclude<CellState, "reportable">, string> = {
@@ -64,6 +65,8 @@ const STATE_EXPLANATION: Record<Exclude<CellState, "reportable">, string> = {
   suppressed:
     "Withheld in cross-facility views to prevent identification of individuals from a small number of isolates.",
   not_tested: "This agent was not tested against this organism in the selected population.",
+  awaiting_interpretation:
+    "Tested, and recorded as zone diameters or MIC values that no breakpoint table has interpreted yet. The isolates are here; the percentage returns as soon as a table covering this combination is in force.",
 };
 
 /** One antibiogram cell.

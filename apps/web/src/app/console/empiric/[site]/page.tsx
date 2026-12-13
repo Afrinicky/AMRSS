@@ -22,7 +22,7 @@ export default async function ConsoleEmpiricSite({
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
-    age_band?: string;
+    age_band?: string | string[];
     date_from?: string;
     date_to?: string;
   }>;
@@ -86,7 +86,7 @@ export default async function ConsoleEmpiricSite({
           districtId={place.district_id}
           facilityId={place.facility_id}
           careSetting={filters.care_setting}
-          ageBand={filters.age_band}
+          ageBands={filters.age_band}
           dateFrom={filters.date_from}
           dateTo={filters.date_to}
         />

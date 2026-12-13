@@ -256,37 +256,37 @@ export interface BreakpointPublished {
 
 export const api = {
   profile: () => request<Profile>("/api/v1/auth/me"),
-  antibiogram: (params?: Record<string, string | undefined>) =>
+  antibiogram: (params?: QueryParams) =>
     request<Antibiogram>(`/api/v1/surveillance/antibiogram${queryString(params)}`),
-  alerts: (params?: Record<string, string | undefined>) =>
+  alerts: (params?: QueryParams) =>
     request<AlertsPayload>(`/api/v1/surveillance/alerts${queryString(params)}`),
   coverage: () => request<Coverage>("/api/v1/surveillance/coverage"),
   reference: () => request<Reference>("/api/v1/surveillance/reference"),
   scope: () => request<Scope>("/api/v1/surveillance/scope"),
-  antibioticExplorer: (params?: Record<string, string | undefined>) =>
+  antibioticExplorer: (params?: QueryParams) =>
     request<AntibioticExplorer>(`/api/v1/surveillance/antibiotics${queryString(params)}`),
-  organismExplorer: (params?: Record<string, string | undefined>) =>
+  organismExplorer: (params?: QueryParams) =>
     request<OrganismExplorer>(`/api/v1/surveillance/organisms${queryString(params)}`),
-  organismDetail: (id: string, params?: Record<string, string | undefined>) =>
+  organismDetail: (id: string, params?: QueryParams) =>
     request<OrganismDetail>(`/api/v1/surveillance/organisms/${id}${queryString(params)}`),
-  antibioticDetail: (id: string, params?: Record<string, string | undefined>) =>
+  antibioticDetail: (id: string, params?: QueryParams) =>
     request<AntibioticDetail>(`/api/v1/surveillance/antibiotics/${id}${queryString(params)}`),
-  specimenExplorer: (params?: Record<string, string | undefined>) =>
+  specimenExplorer: (params?: QueryParams) =>
     request<SpecimenExplorer>(`/api/v1/surveillance/specimens${queryString(params)}`),
 
   // Administration. Every one of these is permission-gated at the API; the
   // console only ever hides links, never enforces (SDD 7).
   blocks: () => request<Block[]>("/api/v1/admin/blocks"),
-  districts: (params?: Record<string, string | undefined>) =>
+  districts: (params?: QueryParams) =>
     request<DistrictRef[]>(`/api/v1/admin/districts${queryString(params)}`),
-  facilities: (params?: Record<string, string | undefined>) =>
+  facilities: (params?: QueryParams) =>
     request<AdminFacility[]>(`/api/v1/admin/facilities${queryString(params)}`),
-  mappings: (params?: Record<string, string | undefined>) =>
+  mappings: (params?: QueryParams) =>
     request<CodeMapping[]>(`/api/v1/admin/mappings${queryString(params)}`),
   /** What laboratories have sent, and what is waiting on a decision.
    * Scoped at the API by what the caller may review: a district's batches, a
    * region's, or every one. */
-  batches: (params?: Record<string, string | undefined>) =>
+  batches: (params?: QueryParams) =>
     request<UploadBatchSummary[]>(`/api/v1/ingestion/batches${queryString(params)}`),
   /** One batch and the quality findings that held it. */
   batch: (batchId: string) =>
@@ -455,20 +455,20 @@ export const api = {
     send<PurgeResult>(`/api/v1/admin/blocks/${blockId}/delete`, "POST", { confirm }),
   changeOwnPassword: (current_password: string, new_password: string) =>
     send<void>("/api/v1/auth/change-password", "POST", { current_password, new_password }),
-  auditTrail: (params?: Record<string, string | undefined>) =>
+  auditTrail: (params?: QueryParams) =>
     request<AuditPage>(`/api/v1/admin/audit${queryString(params)}`),
-  qualityDashboard: (params?: Record<string, string | undefined>) =>
+  qualityDashboard: (params?: QueryParams) =>
     request<QualityDashboard>(`/api/v1/quality/dashboard${queryString(params)}`),
   reports: () => request<ReportSummary[]>("/api/v1/reports"),
   generateReport: (payload: ReportRequest) =>
     send<ReportSummary>("/api/v1/reports", "POST", payload),
-  comparison: (params?: Record<string, string | undefined>) =>
+  comparison: (params?: QueryParams) =>
     request<Comparison>(`/api/v1/surveillance/comparison${queryString(params)}`),
-  trend: (params: Record<string, string | undefined>) =>
+  trend: (params: QueryParams) =>
     request<Trend>(`/api/v1/surveillance/trend${queryString(params)}`),
   empiricSites: () =>
     request<{ sites: InfectionSite[] }>("/api/v1/surveillance/empiric/sites"),
-  empiric: (params: Record<string, string | undefined>) =>
+  empiric: (params: QueryParams) =>
     request<EmpiricResponse>(`/api/v1/surveillance/empiric${queryString(params)}`),
 };
 
@@ -512,11 +512,25 @@ export interface EmpiricResponse {
   antibiogram: Antibiogram;
 }
 
-function queryString(params?: Record<string, string | undefined>): string {
+/**
+ * Query parameters, where a value may be repeated.
+ *
+ * Repetition is how the API takes a set: `age_band=1-4&age_band=5-9` asks for
+ * two groups at once. Express it as an array here rather than a comma-joined
+ * string, so the shape the URL carries and the shape a page holds are the same
+ * thing.
+ */
+export type QueryParams = Record<string, string | string[] | undefined>;
+
+function queryString(params?: QueryParams): string {
   if (!params) return "";
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value) search.set(key, value);
+    if (Array.isArray(value)) {
+      for (const member of value) if (member) search.append(key, member);
+    } else if (value) {
+      search.set(key, value);
+    }
   }
   const rendered = search.toString();
   return rendered ? `?${rendered}` : "";
@@ -558,7 +572,15 @@ export interface Freshness {
 /** `state` is authoritative. A cell that is not "reportable" carries no
  * percentage and no counts — the API withholds them rather than trusting the
  * client to hide them. */
-export type CellState = "reportable" | "below_threshold" | "suppressed" | "not_tested";
+export type CellState =
+  | "reportable"
+  | "below_threshold"
+  | "suppressed"
+  | "not_tested"
+  /** Tested, but no breakpoint table has read the measurements yet. Not a
+   *  question of how much data there is, and not fixed by lowering a
+   *  threshold. */
+  | "awaiting_interpretation";
 
 export interface Cell {
   antibiotic_id: string;
@@ -1475,7 +1497,7 @@ export interface QualityDashboard {
 // ---- Drill-downs (SDD 11.2) ------------------------------------------------
 
 /** Mirrors the antibiogram cell states on purpose: one vocabulary, learned once. */
-export type GroupState = "reportable" | "below_threshold" | "suppressed";
+export type GroupState = "reportable" | "below_threshold" | "suppressed" | "awaiting_interpretation";
 
 export interface BreakdownGroup {
   key: string;
