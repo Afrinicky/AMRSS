@@ -19,6 +19,7 @@ import type {
   AntibioticExplorer,
   EmpiricResponse,
   OrganismExplorer,
+  QueryParams,
   Reference,
   SpecimenExplorer,
   Trend,
@@ -52,11 +53,15 @@ async function publicGet<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-function queryString(params?: Record<string, string | undefined>): string {
+function queryString(params?: QueryParams): string {
   if (!params) return "";
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value) search.set(key, value);
+    if (Array.isArray(value)) {
+      for (const member of value) if (member) search.append(key, member);
+    } else if (value) {
+      search.set(key, value);
+    }
   }
   const rendered = search.toString();
   return rendered ? `?${rendered}` : "";
@@ -75,7 +80,7 @@ export const publicApi = {
   antibiotics: () => publicGet<AntibioticExplorer>("/antibiotics"),
   specimens: () => publicGet<SpecimenExplorer>("/specimens"),
   reference: () => publicGet<Reference>("/reference"),
-  trend: (params: Record<string, string | undefined>) =>
+  trend: (params: QueryParams) =>
     publicGet<Trend>(`/trend${queryString(params)}`),
   empiricSites: () => publicGet<{ sites: InfectionSite[] }>("/empiric/sites"),
   // The empiric evidence for a site: organism prevalence and WISCA coverage

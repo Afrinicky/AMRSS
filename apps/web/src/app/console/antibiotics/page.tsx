@@ -30,7 +30,7 @@ export default async function AntibioticsPage({
     district_id?: string;
     facility_id?: string;
     care_setting?: string;
-    age_band?: string;
+    age_band?: string | string[];
     date_from?: string;
     date_to?: string;
   }>;
@@ -83,7 +83,7 @@ export default async function AntibioticsPage({
           districtId={place.district_id}
           facilityId={place.facility_id}
           careSetting={params.care_setting}
-          ageBand={params.age_band}
+          ageBands={params.age_band}
           dateFrom={params.date_from}
           dateTo={params.date_to}
         />

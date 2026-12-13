@@ -26,7 +26,7 @@ export function FilterBar({
   facilityId,
   showFacility = true,
   careSetting,
-  ageBand,
+  ageBands,
   dateFrom,
   dateTo,
   leading,
@@ -43,7 +43,8 @@ export function FilterBar({
    * pinning a single facility would leave nothing to compare. */
   showFacility?: boolean;
   careSetting?: string;
-  ageBand?: string;
+  /** One group, several, or none at all, which means every age. */
+  ageBands?: string | string[];
   dateFrom?: string;
   dateTo?: string;
   /** Controls that choose *what* is being shown, rendered before the geography.
@@ -164,18 +165,9 @@ export function FilterBar({
 
       {/* Next to care setting, because both narrow the population rather than
           the place. The bands are the national ones the platform stores; a
-          figure for one group is computed on that group alone, threshold and
+          figure for the selection is computed on it alone, threshold and
           suppression included. */}
-      <Field htmlFor="age_band" label="Age group" className="lg:w-48">
-        <select id="age_band" name="age_band" defaultValue={ageBand ?? ""} className={CONTROL}>
-          <option value="">All ages</option>
-          {AGE_GROUPS.map((group) => (
-            <option key={group.value} value={group.value}>
-              {group.label}
-            </option>
-          ))}
-        </select>
-      </Field>
+      <AgeGroupFilter selected={ageBands} />
 
       <Field htmlFor="date_from" label="From" className="lg:w-40">
         <input
@@ -242,6 +234,69 @@ const AGE_GROUPS: Array<{ value: string; label: string }> = [
   { value: "80+", label: "80 years and over" },
   { value: "unknown", label: "Age not recorded" },
 ];
+
+
+/**
+ * The age groups a view is narrowed to: any number of them, or none.
+ *
+ * Several at once is the ordinary case rather than the exotic one. The
+ * paediatric bands are deliberately narrow - under 28 days, 1-11 months, 1-4
+ * years - so an honest question about children spans three of them, and asking
+ * it one band at a time gives three figures each too thin to report where the
+ * pooled one would have cleared the threshold.
+ *
+ * Checkboxes inside a `<details>`, so the control stays a plain GET form with
+ * no client JavaScript: each box is a repeat of `age_band` in the URL, which is
+ * exactly how the API takes a set, and the filtered view stays bookmarkable.
+ * Nothing checked means every age, so the unfiltered view is also the default
+ * state of the markup rather than a special case.
+ */
+function AgeGroupFilter({ selected }: { selected?: string | string[] }) {
+  const chosen = new Set(typeof selected === "string" ? [selected] : (selected ?? []));
+  const only = AGE_GROUPS.find((group) => chosen.has(group.value));
+  const summary =
+    chosen.size === 0
+      ? "All ages"
+      : chosen.size === 1 && only
+        ? only.label
+        : `${chosen.size} age groups`;
+
+  return (
+    <div className="lg:w-48">
+      <span className="block text-xs font-medium uppercase tracking-wide text-ink-muted">
+        Age group
+      </span>
+      <details className="relative mt-1">
+        <summary
+          className={`${CONTROL} mt-0 flex cursor-pointer list-none items-center justify-between gap-2`}
+        >
+          <span className="truncate">{summary}</span>
+          <span aria-hidden className="text-ink-muted">
+            ▾
+          </span>
+        </summary>
+        <fieldset className="absolute left-0 z-30 mt-1 max-h-72 w-64 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-lg">
+          <legend className="sr-only">Age groups to include</legend>
+          {AGE_GROUPS.map((group) => (
+            <label
+              key={group.value}
+              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-ink hover:bg-surface-muted"
+            >
+              <input
+                type="checkbox"
+                name="age_band"
+                value={group.value}
+                defaultChecked={chosen.has(group.value)}
+                className="size-4 shrink-0 accent-[--color-brand-600]"
+              />
+              {group.label}
+            </label>
+          ))}
+        </fieldset>
+      </details>
+    </div>
+  );
+}
 
 function laboratories(count: number): string {
   return `${count} ${count === 1 ? "laboratory" : "laboratories"}`;
