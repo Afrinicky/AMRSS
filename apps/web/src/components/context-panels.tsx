@@ -183,3 +183,31 @@ function renderValue(value: unknown): React.ReactNode {
   }
   return String(value);
 }
+
+/**
+ * Measurements recorded without a category, counted and told about.
+ *
+ * The distinction this draws is the one a programme most needs and is least
+ * able to make for itself. A zone diameter with no breakpoint behind it is
+ * good data that enters no denominator, so every percentage derived from it is
+ * withheld — and withheld looks exactly like "we have no isolates" on every
+ * screen that does not say otherwise. Shown wherever an antibiogram is shown,
+ * not only on the antibiogram page, because the reader who needs it is
+ * whichever one is looking at the empty figure.
+ */
+export function PendingInterpretationNotice({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <div className="rounded-[--radius-card] border border-sir-i/40 bg-sir-i/5 px-4 py-3">
+      <p className="text-sm font-medium text-ink">
+        {count.toLocaleString()} result{count === 1 ? "" : "s"} awaiting breakpoint interpretation
+      </p>
+      <p className="mt-1 text-xs text-ink-muted">
+        These are zone diameters or MIC values recorded without a susceptibility category. They
+        are counted but cannot contribute to a susceptibility rate until an AST breakpoint table
+        covering them is in force. This is missing interpretation, not missing data, and no
+        reporting threshold will release it.
+      </p>
+    </div>
+  );
+}

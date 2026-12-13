@@ -3,6 +3,7 @@ import {
   ClinicalFraming,
   FreshnessBanner,
   MethodologyDisclosure,
+  PendingInterpretationNotice,
   formatPeriod,
 } from "@/components/context-panels";
 import { FigureDownload } from "@/components/figure-download";
@@ -59,6 +60,8 @@ export default async function PublicAntibiogramPage() {
         </div>
 
         <FreshnessBanner freshness={antibiogram.freshness} />
+
+        <PendingInterpretationNotice count={antibiogram.pending_interpretation_count} />
 
         <div className="flex justify-end">
           <FigureDownload

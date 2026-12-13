@@ -297,7 +297,11 @@ function HeatCell({ cell }: { cell: BreakdownGroup }) {
     return (
       <td className="insufficient-fill border border-line px-2 py-1.5 text-center">
         <span className="text-[11px] text-insufficient-ink">
-          {cell.state === "suppressed" ? "Withheld" : "Insufficient"}
+          {cell.state === "suppressed"
+            ? "Withheld"
+            : cell.state === "awaiting_interpretation"
+              ? "Uninterpreted"
+              : "Insufficient"}
         </span>
       </td>
     );

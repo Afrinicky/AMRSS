@@ -14,6 +14,7 @@ const STATE_LABEL: Record<BreakdownGroup["state"], string> = {
   reportable: "",
   below_threshold: "Too few results to report",
   suppressed: "Withheld — group too small",
+  awaiting_interpretation: "Awaiting breakpoint interpretation",
 };
 
 /**

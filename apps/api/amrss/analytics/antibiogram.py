@@ -49,6 +49,11 @@ class CellState(StrEnum):
     SUPPRESSED = "suppressed"
     #: The agent was not tested against this organism in this population.
     NOT_TESTED = "not_tested"
+    #: Tested, but every result is a measurement no breakpoint table has read
+    #: yet. Distinct from every state above, because this one is not about how
+    #: much data there is: the isolates are here and the figure is recoverable
+    #: the moment a table covering the combination is published.
+    AWAITING_INTERPRETATION = "awaiting_interpretation"
 
 
 @dataclass(frozen=True)
@@ -208,6 +213,14 @@ def _build_cell(
 ) -> AntibiogramCell:
     if summary.tested == 0:
         return AntibiogramCell(antibiotic_id=antibiotic_id, state=CellState.NOT_TESTED)
+
+    # Before any question of how many: a cell where nothing has been interpreted
+    # is not a thin cell, and reporting it as one sends a programme to the
+    # reporting threshold when the answer is in the breakpoint table. Safe to
+    # state, because with nothing interpretable there is no proportion to
+    # protect — the same reason NOT_TESTED is stated.
+    if summary.interpretable == 0 and summary.pending_interpretation > 0:
+        return AntibiogramCell(antibiotic_id=antibiotic_id, state=CellState.AWAITING_INTERPRETATION)
 
     # Suppression is checked first and reported as its own state: a viewer must
     # be able to tell "too few to publish safely" from "too few to be reliable",

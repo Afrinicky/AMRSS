@@ -198,9 +198,9 @@ async function drawAntibiogram(host: HTMLElement): Promise<void> {
   }
 
   // Drawn by hand rather than through the generic table helper: an antibiogram
-  // is a matrix whose cells carry three states — reportable, suppressed and
-  // not tested — and each has to look different at a glance without colour
-  // being the only cue.
+  // is a matrix whose cells carry four states — reportable, suppressed, not
+  // tested and awaiting interpretation — and each has to look different at a
+  // glance without colour being the only cue.
   const head = el("tr", {
     children: [
       el("th", { className: "sticky-col", text: "Organism" }),
@@ -243,6 +243,17 @@ async function drawAntibiogram(host: HTMLElement): Promise<void> {
 function antibiogramCell(cell: Cell | undefined): HTMLElement {
   if (!cell || cell.state === "not_tested") {
     return el("td", { className: "numeric muted", text: "—" });
+  }
+  // Told apart from suppression deliberately. A cell with no breakpoint behind
+  // it is not a thin denominator; it is good data that no table has interpreted,
+  // and the fix is a breakpoint table, not more isolates.
+  if (cell.state === "awaiting_interpretation") {
+    return el("td", {
+      className: "numeric insufficient",
+      text: "?",
+      title:
+        "Tested, but recorded as measurements that no breakpoint table has interpreted yet.",
+    });
   }
   if (cell.state !== "reportable" || cell.susceptible_percent === null) {
     return el("td", {

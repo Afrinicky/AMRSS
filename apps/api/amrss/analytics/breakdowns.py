@@ -44,6 +44,7 @@ class GroupState(StrEnum):
     REPORTABLE = "reportable"
     BELOW_THRESHOLD = "below_threshold"
     SUPPRESSED = "suppressed"
+    AWAITING_INTERPRETATION = "awaiting_interpretation"
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,11 @@ def _grade(
         return GroupState.SUPPRESSED, None
 
     summary = summarise(values)
+    # Nothing interpreted is not a thin stratum. Saying "too few results" of a
+    # stratum holding two hundred measurements no table has read sends a reader
+    # to the wrong screen entirely.
+    if summary.interpretable == 0 and summary.pending_interpretation > 0:
+        return GroupState.AWAITING_INTERPRETATION, None
     if summary.interpretable < methodology.minimum_isolates:
         return GroupState.BELOW_THRESHOLD, None
     return GroupState.REPORTABLE, summary

@@ -33,6 +33,7 @@ from fastapi import (
 )
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from amrss import audit
 from amrss.analytics import interpretation as interpretation_engine
@@ -93,6 +94,10 @@ class ImportResponse(BaseModel):
     #: behind rather than published as coverage that does not exist. They stay
     #: in the draft to be finished. Zero for a file import, which has no draft.
     held_back: int = 0
+    #: Measurements this table could read that nothing could read before. A new
+    #: table is published in order to interpret something; saying how much it
+    #: did is the only way to tell a useful import from a mis-mapped one.
+    newly_interpreted: int = 0
 
 
 class PreviewResponse(BaseModel):
@@ -204,6 +209,25 @@ async def preview_breakpoint_table(
     return PreviewResponse(conversion=report, warnings=warnings, template_csv=text)
 
 
+def _interpret_under_the_new_table(db: Session, regional_block_id: uuid.UUID | None) -> int:
+    """Apply a table the moment it is published.
+
+    Measurements that no table could read stay pending by design, so that a
+    fuller edition can still recover them. "Still" has to mean something: if
+    publishing a table did not reinterpret what it now covers, a programme
+    would load its licensed thresholds, see nothing change anywhere, and have
+    no reason to suspect that a button it has never heard of is what stands
+    between its data and every figure on the platform.
+    """
+    try:
+        report = interpretation_engine.interpret_pending(
+            db, methodology_engine.resolve(db, regional_block_id=regional_block_id), commit=False
+        )
+    except interpretation_engine.BreakpointsNotConfiguredError:  # pragma: no cover
+        return 0
+    return report.interpreted
+
+
 @router.post(
     "/import",
     response_model=ImportResponse,
@@ -247,6 +271,8 @@ async def import_breakpoint_table(
             detail={"message": str(exc), "problems": exc.problems},
         ) from exc
 
+    interpreted = _interpret_under_the_new_table(db, regional_block_id)
+
     ip, agent = client_context(request)
     audit.record(
         db,
@@ -264,6 +290,7 @@ async def import_breakpoint_table(
             "converted_from_workbook": report is not None,
             "dropped_source_rows": len(report.dropped) if report else 0,
             "repaired_labels": len(report.repairs) if report else 0,
+            "newly_interpreted": interpreted,
         },
         source_ip=ip,
         user_agent=agent,
@@ -277,6 +304,7 @@ async def import_breakpoint_table(
         imported=result.imported,
         warnings=result.warnings,
         conversion=report,
+        newly_interpreted=interpreted,
     )
 
 
@@ -960,6 +988,8 @@ def publish_draft(
     else:
         db.delete(row)
 
+    interpreted = _interpret_under_the_new_table(db, scope)
+
     ip, agent = client_context(request)
     audit.record(
         db,
@@ -972,6 +1002,7 @@ def publish_draft(
             "breakpoints": result.imported,
             "published_from_draft": row.version,
             "based_on": row.parameters.get("based_on"),
+            "newly_interpreted": interpreted,
         },
         source_ip=ip,
         user_agent=agent,
@@ -996,4 +1027,5 @@ def publish_draft(
         ),
         conversion=None,
         held_back=held_back,
+        newly_interpreted=interpreted,
     )

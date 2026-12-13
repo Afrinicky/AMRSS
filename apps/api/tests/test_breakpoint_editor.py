@@ -150,6 +150,16 @@ class _DraftRow:
         }
 
 
+class _Empty:
+    """What a query over a table this fake does not hold returns."""
+
+    def all(self):
+        return []
+
+    def __iter__(self):
+        return iter(())
+
+
 class _Session:
     """A session that answers the one query the editor makes."""
 
@@ -161,6 +171,13 @@ class _Session:
 
     def scalar(self, _statement):
         return self.draft
+
+    def scalars(self, _statement):
+        # The publication interprets whatever the new table now covers. This
+        # fake holds no methodology rows, so that pass finds no table and says
+        # so, which is the behaviour under test here — publishing is not
+        # conditional on interpretation succeeding.
+        return _Empty()
 
     def add(self, row):
         self.added.append(row)
@@ -307,6 +324,32 @@ class TestPublishing:
         # The draft was rendered as the template CSV, not handed over as objects.
         assert "organism_group,agent_code,method" in str(seen["text"])
         assert seen["commit"] is False
+
+    def test_publication_reinterprets_what_the_new_table_now_covers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A table nobody applies changes nothing.
+
+        Measurements with no criterion stay pending so a fuller edition can
+        recover them. Publishing is that edition arriving, and the count of what
+        it recovered is reported back, so an administrator sees the effect of
+        the table they just loaded instead of having to go looking for it.
+        """
+        monkeypatch.setattr(router, "_interpret_under_the_new_table", lambda *_a: 7)
+
+        def _importer(db, text, **kwargs):
+            return router.ImportResponse(
+                version=kwargs["version"],
+                source_edition=kwargs["source_edition"],
+                imported=2,
+                warnings=[],
+                conversion=None,
+            )
+
+        session = _Session(_DraftRow([DISK, MIC]))
+        result = self._publish(session, monkeypatch, _importer)
+
+        assert result.newly_interpreted == 7
 
     def test_a_single_bad_row_blocks_the_whole_publication(self, monkeypatch: pytest.MonkeyPatch):
         """Three wrong thresholds out of nine hundred would reach clinical

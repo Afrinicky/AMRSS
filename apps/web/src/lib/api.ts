@@ -558,7 +558,15 @@ export interface Freshness {
 /** `state` is authoritative. A cell that is not "reportable" carries no
  * percentage and no counts — the API withholds them rather than trusting the
  * client to hide them. */
-export type CellState = "reportable" | "below_threshold" | "suppressed" | "not_tested";
+export type CellState =
+  | "reportable"
+  | "below_threshold"
+  | "suppressed"
+  | "not_tested"
+  /** Tested, but no breakpoint table has read the measurements yet. Not a
+   *  question of how much data there is, and not fixed by lowering a
+   *  threshold. */
+  | "awaiting_interpretation";
 
 export interface Cell {
   antibiotic_id: string;
@@ -1475,7 +1483,7 @@ export interface QualityDashboard {
 // ---- Drill-downs (SDD 11.2) ------------------------------------------------
 
 /** Mirrors the antibiogram cell states on purpose: one vocabulary, learned once. */
-export type GroupState = "reportable" | "below_threshold" | "suppressed";
+export type GroupState = "reportable" | "below_threshold" | "suppressed" | "awaiting_interpretation";
 
 export interface BreakdownGroup {
   key: string;

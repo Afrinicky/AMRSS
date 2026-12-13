@@ -81,6 +81,53 @@ def _cmd_check_config(_: argparse.Namespace) -> int:
     return 0
 
 
+def _interpret_the_backlog(db: Session) -> str:
+    """Interpret every measurement still waiting for a category.
+
+    A zone diameter is stored exactly as the bench recorded it and interpreted
+    against the breakpoint table in force. Where no table covered it, it waits —
+    and from a programme's side waiting is indistinguishable from broken: the
+    upload is accepted, the isolate is counted, and every percentage derived
+    from it is withheld, because a measurement with no category enters no
+    denominator.
+
+    So each start reconciles the two. It is cheap when there is nothing to do —
+    one count — and it is how a deployment whose results were stored before the
+    platform interpreted on arrival catches up without anyone knowing to ask.
+    """
+    from sqlalchemy import func, select
+
+    from amrss.analytics import interpretation, methodology
+    from amrss.models import AstResult
+    from amrss.models.enums import SirResult
+
+    waiting = db.scalar(
+        select(func.count())
+        .select_from(AstResult)
+        .where(AstResult.result == SirResult.PENDING_INTERPRETATION)
+    )
+    if not waiting:
+        return "nothing waiting"
+
+    try:
+        report = interpretation.interpret_pending(db, methodology.resolve(db))
+    except interpretation.BreakpointsNotConfiguredError:
+        return f"{waiting} measurement(s) waiting; no breakpoint table to read them with"
+
+    if report.still_pending:
+        uncovered = sorted(report.uncovered.items(), key=lambda item: -item[1])[:3]
+        detail = ", ".join(f"{key} ({count})" for key, count in uncovered)
+        return (
+            f"{report.interpreted} of {report.examined} interpreted under "
+            f"{report.breakpoint_set_version}; {report.still_pending} not covered by it"
+            + (f" — commonest: {detail}" if detail else "")
+        )
+    return (
+        f"{report.interpreted} of {report.examined} interpreted under "
+        f"{report.breakpoint_set_version}"
+    )
+
+
 def _cmd_bootstrap(_: argparse.Namespace) -> int:
     """Load whatever AMRSS_BOOTSTRAP asks for, then get out of the way.
 
@@ -109,6 +156,9 @@ def _cmd_bootstrap(_: argparse.Namespace) -> int:
     with SessionLocal() as db:
         created = seed_platform_fields(db)
         print(f"Bootstrap (data headers): {created} added.")
+
+    with SessionLocal() as db:
+        print(f"Bootstrap (interpretation): {_interpret_the_backlog(db)}.")
 
     mode = get_settings().bootstrap
     if mode == "none":

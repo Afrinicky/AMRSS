@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from amrss import audit
+from amrss.analytics import interpretation as interpretation_engine
 from amrss.analytics import methodology
 from amrss.analytics import methodology as methodology_engine
 from amrss.analytics.query import invalidate_record_cache
@@ -429,6 +430,8 @@ def ingest(
         already_accepted=context.existing_record_hashes,
     )
     batch.accepted_isolate_count = accepted
+    db.flush()
+    _interpret_what_just_arrived(db, facility=facility)
 
     if payload.qc_attestation is not None:
         _record_attestation(
@@ -458,6 +461,33 @@ def ingest(
     )
     db.commit()
     return IngestionResult(batch.id, batch.status, accepted, outcome.findings)
+
+
+def _interpret_what_just_arrived(db: Session, *, facility: Facility) -> int:
+    """Turn this upload's measurements into categories, now rather than later.
+
+    Real WHONET exports frequently carry only zone diameters and MICs; those
+    arrive as ``PENDING_INTERPRETATION`` and count towards nothing until the
+    breakpoint table is applied to them. Leaving that to a button someone has to
+    remember to press is how a platform accepts a laboratory's whole history and
+    then shows every figure as withheld — the upload says "accepted" and the
+    antibiogram stays empty, with nothing on either screen to connect the two.
+
+    Scoped to the uploading facility, so a large deployment is not reinterpreted
+    on every upload. Failures are swallowed deliberately: an upload that passed
+    every check is accepted whether or not a breakpoint table exists to read it
+    with, and the pending count already reports the gap.
+    """
+    try:
+        report = interpretation_engine.interpret_pending(
+            db,
+            methodology_engine.resolve(db, regional_block_id=facility.district.regional_block_id),
+            facility_id=facility.id,
+            commit=False,
+        )
+    except interpretation_engine.BreakpointsNotConfiguredError:
+        return 0
+    return report.interpreted
 
 
 def _persist_isolates(
@@ -701,6 +731,11 @@ def transition(
 
     if to_status is BatchStatus.ACCEPTED:
         facility = db.get(Facility, batch.facility_id)
+        # Also the moment a held or quarantined batch's measurements become
+        # countable, and the only moment for a batch stored before interpretation
+        # ran on arrival.
+        if facility is not None:
+            _interpret_what_just_arrived(db, facility=facility)
         if facility is not None and (
             facility.last_accepted_upload_at is None
             or facility.last_accepted_upload_at < batch.uploaded_at

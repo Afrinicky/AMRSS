@@ -2,6 +2,7 @@ import {
   ClinicalFraming,
   FreshnessBanner,
   MethodologyDisclosure,
+  PendingInterpretationNotice,
   formatPeriod,
 } from "@/components/context-panels";
 import { FilterBar, scopeParams } from "@/components/filter-bar";
@@ -87,9 +88,7 @@ export default async function AntibiogramPage({
           dateTo={params.date_to}
         />
 
-        {antibiogram.pending_interpretation_count > 0 ? (
-          <PendingInterpretationNotice count={antibiogram.pending_interpretation_count} />
-        ) : null}
+        <PendingInterpretationNotice count={antibiogram.pending_interpretation_count} />
 
         <Legend
           minimumIsolates={antibiogram.minimum_isolates}
@@ -198,30 +197,6 @@ export default async function AntibiogramPage({
         <ClinicalFraming text={antibiogram.clinical_framing} />
       </div>
     </Shell>
-  );
-}
-
-/**
- * Explains an empty or thin table when the cause is missing breakpoints.
- *
- * Real WHONET exports frequently carry only raw zone diameters. Without this,
- * the table would render "insufficient data" everywhere and give a clinician no
- * way to tell "we have no isolates" from "we have the isolates but nothing to
- * interpret them against" — two very different problems with different fixes.
- */
-function PendingInterpretationNotice({ count }: { count: number }) {
-  return (
-    <div className="rounded-[--radius-card] border border-sir-i/40 bg-sir-i/5 px-4 py-3">
-      <p className="text-sm font-medium text-ink">
-        {count.toLocaleString()} result{count === 1 ? "" : "s"} awaiting breakpoint
-        interpretation
-      </p>
-      <p className="mt-1 text-xs text-ink-muted">
-        These are zone diameters or MIC values recorded without a susceptibility category. They
-        are counted but cannot contribute to a susceptibility rate until an AST breakpoint table
-        is loaded and applied. This is missing interpretation, not missing data.
-      </p>
-    </div>
   );
 }
 

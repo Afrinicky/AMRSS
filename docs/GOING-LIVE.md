@@ -281,9 +281,12 @@ Then the things that are not the software's to do for you:
       published alone. Confirm it on **Settings → Breakpoints**, or with
       `GET /api/v1/breakpoints/active`. Until a table is in force, zone
       diameters and MICs are stored but never interpreted, and the antibiogram
-      looks far emptier than the data behind it. To put a newer edition in
-      force, import it there; it supersedes rather than overwrites, so results
-      already interpreted keep citing the edition they were interpreted under.
+      reports them as awaiting interpretation rather than as figures. To put a
+      newer edition in force, import it there; it supersedes rather than
+      overwrites, so results already interpreted keep citing the edition they
+      were interpreted under. Interpretation itself needs no attention:
+      measurements are interpreted on upload, on acceptance, when a table is
+      imported or published, and for any backlog on every deploy.
       `docs/DEPLOYMENT.md` §7.
 - [ ] **Neon**: enable point-in-time restore, and test a restore. A backup
       nobody has restored is a belief, not a backup.
@@ -306,6 +309,10 @@ Then the things that are not the software's to do for you:
       Every installed uploader follows it too, from 0.5.6: its Analysis
       screens read the published threshold rather than a number set at the
       bench, and pick up a change within ten minutes of it being published.
+      One thing the threshold cannot explain: a figure withheld because no
+      breakpoint table has interpreted its measurements. Those read as
+      *awaiting interpretation*, with the count stated above every antibiogram,
+      and no threshold releases them — load a table instead.
 - [ ] **Review the data headers.** **Administration → Data headers** lists
       what the platform collects and which headers a laboratory must map
       before it may upload. Twenty-three ship, keyed as the uploader's reader

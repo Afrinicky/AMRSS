@@ -444,7 +444,8 @@ GET /api/v1/breakpoints/active
 ```
 
 Until a table is in force, zone diameters and MICs are stored but not
-interpreted, and the antibiogram will look far emptier than the data behind it.
+interpreted, and the antibiogram reports them as awaiting interpretation rather
+than as figures.
 
 What ships is an extraction of the printed M100 and is listed, gaps and all, in
 `data/breakpoints/README.md`. A programme that reports under its own licensed
@@ -466,15 +467,25 @@ lose sub-table boundaries and truncate labels, and a guessed threshold reaches a
 patient. See `docs/clsi.md` for the rules and for how to supply the dropped rows
 by hand.
 
-Then interpret the stored measurements:
+**Interpretation runs by itself.** A measurement is interpreted when its upload
+arrives, when a held batch is accepted, when a breakpoint table is imported or
+published, and for anything still outstanding on every deploy (the bootstrap
+step reports what it cleared). Nothing waits for an administrator to remember a
+button. The endpoint remains for reprocessing one laboratory after its agent
+codes are corrected:
 
 ```
 POST /api/v1/breakpoints/interpret
 ```
 
-The response's `uncovered` list names every organism/agent combination your data
-contains that your table does not cover. Work that list down before publishing
-an antibiogram.
+The response's `uncovered` list — also reported by the bootstrap step — names
+every organism/agent combination your data contains that your table does not
+cover. Work that list down before publishing an antibiogram.
+
+A measurement with no criterion in the table stays pending rather than being
+guessed, and the screens say so: a cell with nothing interpreted reads as
+*awaiting interpretation*, never as below the reporting threshold. Lowering the
+threshold cannot release it; only a table that covers it can.
 
 ---
 
