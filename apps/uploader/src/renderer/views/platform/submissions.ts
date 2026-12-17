@@ -31,8 +31,6 @@ import {
   toast,
 } from "../../ui.js";
 
-type Tab = "batches" | "mappings";
-let tab: Tab = "batches";
 let batchFilter = "";
 
 export async function renderSubmissions(host: HTMLElement, context: ViewContext): Promise<void> {
@@ -50,23 +48,13 @@ export async function renderSubmissions(host: HTMLElement, context: ViewContext)
         }),
       ],
     }),
-    subtabs(
-      [
-        { value: "batches", label: "Batches" },
-        { value: "mappings", label: "Code mappings" },
-      ],
-      tab,
-      (value) => {
-        tab = value as Tab;
-        redraw();
-      },
-    ),
     el("div", { className: "loading", text: "Loading…" }),
   );
 
+  // Code mapping proposals are reviewed on the one Code mapping screen
+  // (Settings), beside the dictionary they change.
   const body = host.lastElementChild!;
-  if (tab === "batches") await drawBatches(body as HTMLElement, redraw);
-  else await drawMappings(body as HTMLElement, redraw);
+  await drawBatches(body as HTMLElement, redraw);
 }
 
 /* --- Batches -------------------------------------------------------------- */
@@ -295,123 +283,5 @@ async function drawFindings(host: HTMLElement, batch: PlatformBatch): Promise<vo
         ),
       ),
     }),
-  );
-}
-
-/* --- Mappings ------------------------------------------------------------- */
-
-async function drawMappings(host: HTMLElement, redraw: () => void): Promise<void> {
-  const result = await api.platformMappings({ status: "proposed" });
-  host.className = "";
-  host.replaceChildren();
-
-  if (!result.ok) {
-    host.append(notice("bad", result.message));
-    return;
-  }
-
-  const mappings = result.data ?? [];
-  host.append(
-    notice(
-      "info",
-      "A facility's own organism, antibiotic and specimen codes have to be matched to the "
-        + "canonical dictionary before its data can be counted alongside anybody else's. Until a "
-        + "mapping is approved, records carrying that code contribute nothing to the aggregates.",
-    ),
-  );
-
-  if (mappings.length === 0) {
-    host.append(empty("No mappings are waiting for review."));
-    return;
-  }
-
-  host.append(
-    table<PlatformMapping>(
-      [
-        { label: "Facility", sticky: true, value: (mapping) => mapping.facilityCode },
-        { label: "Kind", value: (mapping) => mapping.entityType.replaceAll("_", " ") },
-        {
-          label: "Their code",
-          value: (mapping) => el("code", { text: mapping.sourceCode }),
-        },
-        { label: "Proposed match", value: (mapping) => mapping.proposedName ?? "unmatched" },
-        {
-          label: "Seen on",
-          numeric: true,
-          value: (mapping) => `${count(mapping.observedCount)} records`,
-        },
-        {
-          label: "",
-          value: (mapping) =>
-            el("div", {
-              className: "row-actions",
-              children: [
-                button(
-                  "Approve",
-                  () => openMappingReview(mapping, true, redraw),
-                  "ghost",
-                  { small: true },
-                ),
-                button(
-                  "Reject",
-                  () => openMappingReview(mapping, false, redraw),
-                  "ghost",
-                  { small: true },
-                ),
-              ],
-            }),
-        },
-      ],
-      mappings,
-    ),
-  );
-}
-
-function openMappingReview(mapping: PlatformMapping, approve: boolean, redraw: () => void): void {
-  const note = textInput("", { placeholder: "optional note" });
-  const problems = el("div");
-
-  const close = modal(
-    approve ? "Approve this mapping" : "Reject this mapping",
-    el("div", {
-      children: [
-        el("p", {
-          text: `${mapping.facilityCode} sends “${mapping.sourceCode}”`
-            + (mapping.proposedName ? `, proposed as ${mapping.proposedName}.` : ", unmatched."),
-        }),
-        approve
-          ? notice(
-              "warn",
-              `Approving brings ${count(mapping.observedCount)} records into the aggregates under `
-                + "that match. A wrong match does not fail — it quietly counts one organism as "
-                + "another.",
-            )
-          : null,
-        field("Note", note),
-        problems,
-      ].filter(Boolean) as Node[],
-    }),
-    [
-      button("Cancel", () => close(), "ghost"),
-      button(
-        approve ? "Approve" : "Reject",
-        async () => {
-          problems.replaceChildren();
-          const result = await api.platformReviewMapping({
-            mappingId: mapping.id,
-            approve,
-            note: note.value.trim(),
-          });
-          if (!result.ok) {
-            problems.replaceChildren(notice("bad", result.message));
-            return;
-          }
-          close();
-          toast(result.message, "ok");
-          redraw();
-        },
-        "primary",
-      ),
-    ],
   );
 }

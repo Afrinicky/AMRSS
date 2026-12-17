@@ -18,7 +18,7 @@
 
 import { createHash, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 
-import { type AgeBand, bandAge } from "./age";
+import { type AgeBand, type AgeScheme, activeAgeScheme, bandAgeWith } from "./age";
 
 export { bandAge, type AgeBand } from "./age";
 export type Sex = "male" | "female" | "unknown";
@@ -131,6 +131,12 @@ export interface DeidentificationOptions {
    * never been told otherwise should do.
    */
   transmittedCustomFields?: ReadonlySet<string>;
+  /**
+   * How ages are grouped. Absent means the grouping in force — the platform's
+   * where it has been read. Given explicitly only to recognise a record sent
+   * under an earlier grouping, never to send one.
+   */
+  ageScheme?: AgeScheme;
 }
 
 /** Argon2id is specified in ADR-0004; scrypt is the memory-hard KDF available in
@@ -396,7 +402,12 @@ export function deidentify(
     ),
     patient_linkage_key: linkageKey,
     specimen_date: toIsoDate(source.specimenDate),
-    age_band: bandAge(source.ageYears, source.dateOfBirth, source.specimenDate),
+    age_band: bandAgeWith(
+      options.ageScheme ?? activeAgeScheme(),
+      source.ageYears,
+      source.dateOfBirth,
+      source.specimenDate,
+    ),
     sex: normaliseSex(source.sex),
     care_setting: normaliseCareSetting(source.careSetting),
     organism_code: organismCode,

@@ -22,6 +22,8 @@
  * `undefined` on a screen somebody is administering accounts from.
  */
 
+import { type PlatformContract, parseContract } from "./contract";
+import type { PlatformDictionary } from "./dictionary";
 import type { DataHeader } from "./fields";
 import type { PlatformResult, SessionManager } from "./session";
 
@@ -570,6 +572,70 @@ export class PlatformClient {
     const result = await this.get<Record<string, unknown>>("/platform-fields");
     return result.ok
       ? { ok: true, status: result.status, data: camelAll<DataHeader>(result.data.fields) }
+      : result;
+  }
+
+  /** What an uploader's payload may contain. See core/contract.ts. */
+  async contract(): Promise<PlatformResult<PlatformContract>> {
+    const result = await this.get<unknown>("/ingestion/contract");
+    if (!result.ok) return result;
+    const parsed = parseContract(result.data);
+    return parsed
+      ? { ok: true, status: result.status, data: parsed }
+      : { ok: false, status: result.status, error: "The platform did not publish a usable contract." };
+  }
+
+  /** The canonical dictionary, with WHONET aliases and a version. */
+  async dictionary(): Promise<PlatformResult<PlatformDictionary>> {
+    const result = await this.get<PlatformDictionary>("/dictionary");
+    if (!result.ok) return result;
+    if (!result.data || !Array.isArray(result.data.organisms)) {
+      return { ok: false, status: result.status, error: "The platform did not publish a dictionary." };
+    }
+    return result;
+  }
+
+  /** Add, change or retire a dictionary entry. National authority only; the
+   * platform refuses anybody else, and says so. */
+  async dictionaryWrite(
+    action: "create" | "update" | "retire",
+    kind: "organism" | "antibiotic" | "specimen_type",
+    code: string | null,
+    values: Record<string, unknown> = {},
+  ): Promise<PlatformResult<PlatformDictionary>> {
+    if (action === "create") return this.send<PlatformDictionary>("POST", `/dictionary/${kind}`, values);
+    const path = `/dictionary/${kind}/${encodeURIComponent(code ?? "")}`;
+    return action === "update"
+      ? this.send<PlatformDictionary>("PATCH", path, values)
+      : this.send<PlatformDictionary>("DELETE", path);
+  }
+
+  /** Add, change or retire a data header. National authority only. */
+  async headerWrite(
+    action: "create" | "update" | "retire",
+    key: string | null,
+    values: Record<string, unknown> = {},
+  ): Promise<PlatformResult<DataHeader[]>> {
+    const result =
+      action === "create"
+        ? await this.send<Record<string, unknown>>("POST", "/platform-fields", values)
+        : action === "update"
+          ? await this.send<Record<string, unknown>>(
+              "PATCH",
+              `/platform-fields/${encodeURIComponent(key ?? "")}`,
+              values,
+            )
+          : await this.send<Record<string, unknown>>(
+              "PATCH",
+              `/platform-fields/${encodeURIComponent(key ?? "")}`,
+              { is_active: false },
+            );
+    return result.ok
+      ? {
+          ok: true,
+          status: result.status,
+          data: camelAll<DataHeader>(result.data.fields).filter((header) => header.isActive),
+        }
       : result;
   }
 

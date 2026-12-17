@@ -30,7 +30,7 @@ import { type AgeBand, ageBandLabel, ageBandOrder, bandAge } from "./age";
 import type { AppliedRecord } from "./corrections";
 import { BreakpointIndex, type InterpretedCategory, interpretReading } from "./interpret";
 
-export { AGE_BANDS, AGE_BAND_LABELS, ageBandLabel, type AgeBand } from "./age";
+export { ageBandLabel, ageBands, type AgeBand } from "./age";
 
 
 export interface AnalysisFilters {

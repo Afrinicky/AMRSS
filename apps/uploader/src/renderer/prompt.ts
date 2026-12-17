@@ -52,11 +52,20 @@ function draw(state: PromptState): void {
     "p",
     "prompt-title",
     state.waiting === 1
-      ? "1 new result is ready to send"
-      : `${state.waiting.toLocaleString()} new results are ready to send`,
+      ? "1 result is waiting to be sent"
+      : `${state.waiting.toLocaleString()} results are waiting to be sent`,
   );
 
   host.append(head, title);
+
+  // The figure is what the platform does not have. Say what part of it is
+  // corrections and refreshes, so a bench that entered nothing new today is
+  // not puzzled by a number.
+  const parts = [
+    state.amended > 0 ? `${tally(state.amended, "correction")} to results already sent` : null,
+    state.regrouped > 0 ? `${tally(state.regrouped, "record")} refreshed to the platform's age groups` : null,
+  ].filter((part): part is string => Boolean(part));
+  if (parts.length > 0) host.append(text("p", "prompt-note", `Includes ${parts.join(" and ")}.`));
 
   const actions = document.createElement("div");
   actions.className = "prompt-actions";

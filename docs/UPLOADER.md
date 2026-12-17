@@ -53,7 +53,8 @@ Two things a facility administrator sets once, in Settings:
   laboratory's own analysis always show every isolate in the files.
 
 After that the files never move, so the uploader follows them: every result
-entered in WHONET appears here, and uploading is one button.
+entered in WHONET appears here, and is uploaded on its own a couple of minutes
+after the bench stops typing (see *Automatic uploads*, below).
 
 **The first upload carries the history.** A laboratory enrolling today with
 three years in WHONET contributes all three on its first send, because the
@@ -111,7 +112,7 @@ anything.
 | **Trends** | Resistance and workload over time. |
 | **Breakpoints** | The CLSI table itself, laid out as the standard prints it, editable in place. |
 | **Upload history** | Every batch sent from this computer, hash-chained. |
-| **Settings** | Facility, schedule, alerts, breakpoints, code mapping. |
+| **Settings** | Facility, schedule, alerts, breakpoints, and the one Code mapping screen. |
 
 And, for the accounts that hold the permissions for them:
 
@@ -119,7 +120,7 @@ And, for the accounts that hold the permissions for them:
 |---|---|---|
 | **Surveillance map** | Where the results are coming from and what they show, as far as this account may read. No permission gates it: the endpoint resolves the scope itself, so the same screen draws the country for the national programme and one district for a bench. | — |
 | **Regional picture** | What the platform's figures say across every contributing facility — antibiogram, trends, signals. Deliberately separate from Analysis, which is this computer's WHONET file. | `surveillance:view_regional` |
-| **Submissions** | Which batches are waiting on a decision, and which facility codes are holding data out of the aggregates until somebody maps them. | `batch:review`, `mapping:review` |
+| **Submissions** | Which batches are waiting on a decision. | `batch:review` |
 | **Accounts** | Who can sign in, what they may do, and where their authority stops. Role changes are their own step. | `user:manage`, `user:manage_facility` |
 | **Network** | Regions, districts and laboratories as one structure; enrolment, status, and the breakpoint override. | `facility:enroll`, `block:manage` |
 | **Audit trail** | Who did what, filtered by the decisions that change what the platform means. | `audit:read` |
@@ -318,16 +319,17 @@ anything leaves the building.
   revision, and every figure that rested on the old value is recomputed. A
   national percentage that changes can be traced to the correction that changed
   it.
-- **A correction is always signed off.** A facility may waive the approval
-  requirement for new results; it may not waive it for rewriting what it has
-  already told the programme. A batch containing a correction cannot be sent
-  until it is approved in Validation, whatever the setting says.
+- **A correction is sent like a new result.** The platform keeps the record
+  it replaces, so nothing is lost by sending it without a separate sign-off.
+  Requiring one for every correction stopped automatic uploads entirely,
+  because WHONET is corrected far more often than anyone signs anything.
 - **A record nobody has touched is still skipped.** Only a change to what the
   record says makes it eligible to be sent again.
-- **Records sent before 0.5.5 are left alone.** Their lines carry no content
-  hash, so there is nothing to compare; they are treated as unchanged. A
-  correction to one of them reaches the platform the next time anything else
-  about that record changes.
+- **Records sent before 0.5.5 are refreshed once.** Their lines carry no
+  content hash, so there is nothing to compare. A record among them that has an
+  age is sent once more, under the platform's age groups, and is counted as a
+  *refresh*, not as new; one with no age is left alone. After that refresh the
+  line carries a content hash like any other.
 
 The administrator reviewing the batch sees the correction too: it is reported
 as `RECORD_AMENDED` on the batch's findings, and it is not counted toward the
@@ -513,27 +515,48 @@ the table, the disagreement is reported rather than resolved.
 
 ## Code mapping
 
-A code the dictionary does not hold is mapped once, in **Settings → Code
-mapping**, and the mapping then applies to every row that uses it.
+There is one mapping screen: **Settings → Code mapping**. It lays every
+WHONET header and code beside what the uploader does with it and what the
+platform calls it, in three columns — **WHONET | AMRSS Uploader | AMRSS
+Online** — with a status for each row.
 
-One at a time works for the two or three a laboratory finds during validation.
-It does not work for a WHONET configuration built up over years, and it does not
-work at all when the mappings need a microbiologist's eye — a form on one
-computer cannot be sent to anyone. So the whole book exports as one workbook and
-comes back as one workbook.
+The rows are kept apart by category, one tab each, so an organism can never be
+mapped onto an antimicrobial:
 
-WHONET keeps its codes in separate lists, and the workbook keeps that
-separation: one sheet per category (Organisms, Specimen types, Antimicrobials),
-each paired with an *(all codes)* sheet listing every code AMRSS holds with its
-name. A row on the Organisms sheet can only ever map an organism.
+| Category | What it holds |
+|---|---|
+| **Data headers** | Every column in the WHONET file, grouped as the platform groups them (patient, specimen, organism, result, context). Identifying columns are marked *kept local* and never leave the building. |
+| **Organisms**, **Specimen types**, **Antimicrobials** | Every code the file uses, matched against the platform's dictionary. |
+| **Sex**, **Care setting** | Every value the file uses, matched to the values the platform accepts. |
+| **Age groups** | The platform's own groups, read from it. The uploader does not keep a copy of its own. |
 
-The export arrives with the laboratory's outstanding gaps already listed — every
-code its own file used that AMRSS could not name, with the answer column blank
-beside it. Importing replaces the mappings for the categories the workbook
-covers, so a row deleted in Excel is a mapping removed, while a workbook trimmed
-to one sheet leaves the other two alone. A row naming a code AMRSS does not hold
-is reported back rather than stored: a mapping onto a code that does not exist
-would fail silently on every row that used it.
+**Everything is detected and mapped automatically.** When a file is chosen, and
+every time WHONET writes a new code, the uploader matches each header, code and
+value it has not seen against the platform's dictionary and the WHONET
+defaults. A row it could not place is marked *Needs a decision*, with its best
+suggestion one click away; the tab carries the count, and so does Settings.
+Nothing it matched for itself is hidden: it is marked *Automatic*, and
+*Recent automatic changes* lists what changed and when.
+
+A facility whose WHONET was configured differently from the defaults is
+handled the same way: different headers and codes are detected, not assumed.
+
+**The platform is the source of the dictionary.** It is read at sign-in and
+every ten minutes after, so a code the national programme adds is known at the
+bench without a new installer. A superadmin edits it from the same screen —
+*Add to AMRSS…*, *Edit online…*, *Retire* — and every uploader picks the
+change up on its next sync. A laboratory cannot edit the dictionary; it maps
+its own codes onto it.
+
+For a WHONET configuration built up over years, or mappings that need a
+microbiologist's eye, the whole book still exports as one workbook (one sheet
+per category, each with an *(all codes)* sheet beside it) and comes back as one
+workbook. Importing replaces the mappings for the categories the workbook
+covers; a row naming a code AMRSS does not hold is reported back rather than
+stored.
+
+Accounts holding `mapping:review` also see **Laboratory proposals** here: the
+facility codes laboratories have proposed, approved or rejected in place.
 
 ---
 
@@ -600,50 +623,66 @@ ninety-second handoff code issued by the API. No second password.
 
 ## Automatic uploads
 
-Settings → Upload schedule offers manual (the default) or automatic — hourly,
-every N hours, daily, weekly or monthly, at a time the facility chooses.
+By default the uploader sends **as results are entered**. Each WHONET write
+restarts a quiet period — two minutes by default — and once WHONET has been
+quiet for that long, everything waiting is uploaded. Nobody signs anything off
+and nobody presses a button.
 
-An automatic run is not unattended. It refuses exactly what the send button
-would refuse, and reports why:
+Settings → Upload schedule can change this: a different quiet period, a clock
+(hourly, every N hours, daily, weekly, monthly), or manual.
 
-- not signed in, or offline;
-- setup incomplete;
-- any must-fix validation finding outstanding, where the facility has asked for
-  that (see *Sending the clean records while findings remain*, above);
-- data changed since a person last approved it.
+An automatic run checks what the send button checks, and sends only what
+passed:
 
-That last one matters most. WHONET is still being typed into while this software
-watches the file, and a schedule firing mid-entry would upload a half-entered
-specimen. The approval is recorded against a fingerprint of the data and lapses
-the moment WHONET writes another result. A facility can turn the requirement
-off; it is on by default.
+- not signed in, or offline — it waits, and goes when that changes;
+- setup or a required header mapping incomplete;
+- a record with a must-fix finding — that record stays back, the rest go.
+
+A refusal is reported once, in the live upload window and as a notification,
+not retried silently every minute. **Waiting to upload** everywhere in the
+uploader counts only what the platform does not yet have in the form the bench
+now holds: new results, corrections and refreshes. Records already on the
+platform are never counted as waiting.
+
+### Staying signed in
+
+An unattended upload needs a session after a restart. The uploader keeps the
+renewal token — never the password, never the short-lived access token —
+encrypted by the operating system (DPAPI on Windows, the Keychain on macOS) in
+`signin.bin`. Where the operating system offers no encryption, nothing is kept
+and somebody signs in after each restart.
+
+The kept sign-in ends when the account is deactivated, when the computer has
+been offline for more than seven days, or when somebody signs out. The uploader
+then notifies that it needs a person, and the tray icon says so.
 
 ---
 
 ## Running in the background
 
-The uploader's purpose is that a result entered at the bench reaches the
-programme without anybody remembering to open anything, which it cannot do
-while it is closed. So by default it keeps running when its window is closed,
-and starts with the computer, hidden.
+The uploader runs the way TransLis does: always on, in the notification area
+(the hidden icons), unless somebody switches it off there.
 
-- **Closing the window hides it.** The icon stays in the notification area,
-  where a laboratory can open the uploader, jump to whatever is waiting to be
-  uploaded, open the AMRSS website, or quit. The first time a window is closed
-  this way the uploader says where it went, once per run.
-- **Quitting is deliberate.** Only the tray menu's *Quit AMRSS Uploader* stops
-  it. A close does not, which is the point.
-- **One per computer.** A second launch hands over to the one already running
-  and exits, so there are never two watchers, two schedules, or two copies of
-  the same batch.
-- **Starting with the computer** is written as a login item on Windows and
-  macOS. Linux desktops each keep their start-up entries somewhere different,
-  so there the setting is recorded and the screen says it must be added to the
-  desktop's own start-up applications.
+- **Starts with the computer, hidden.** It is registered once as a login item,
+  started with `--hidden`, and does not appear on the taskbar. If it needs a
+  person — nobody has ever signed in here — it shows its window.
+- **Left-click or double-click the icon** opens the **live upload** window:
+  what is waiting, what has been uploaded today, when the last upload was, and
+  a running feed of what the uploader is doing — results seen, uploads sent,
+  uploads held back, connection lost and back.
+- **Right-click** opens the menu: *Open live upload*, *Open AMRSS Uploader*,
+  the platform it sends to, *Start when this computer starts*, and *Quit —
+  stops uploading*.
+- **Closing the window keeps it running.** So does *File → Close window*.
+- **Quitting asks first.** *Quit — stops uploading* explains that results
+  entered while it is closed are not uploaded until it starts again, with
+  *Keep running* as the default.
+- **Launching it from the desktop or Start menu** opens the full uploader.
+- **One per computer.** A second launch hands over to the one already running.
 
-Both settings are under Settings → Alerts & analysis → *Running in the
-background*. Turning the tray off makes the window the application again: the
-window comes back, the icon goes, and closing the window quits.
+Linux desktops each keep start-up entries somewhere different, so there the
+setting is recorded and must be added to the desktop's own start-up
+applications.
 
 ---
 
@@ -680,9 +719,11 @@ the prompt returns on the reminder interval — hourly by default — until they
 are sent or there is nothing left to send. It never takes focus, so a keystroke
 meant for WHONET lands in WHONET.
 
-Settings → Alerts & analysis → *Running in the background* carries all three:
-whether to offer at all, the quiet period, and the reminder interval. A reminder
-interval of zero reminds once and then waits for the next entry.
+With automatic uploads on, the prompt appears only when a person is needed —
+to sign in, to finish a mapping, or because uploads are manual. Settings →
+Alerts & analysis → *Running in the background* carries whether to offer at
+all, the quiet period, and the reminder interval. A reminder interval of zero
+reminds once and then waits for the next entry.
 
 ---
 

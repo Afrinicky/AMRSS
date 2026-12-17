@@ -104,6 +104,9 @@ export const ANTIBIOTICS: AntibioticEntry[] = [
   { code: "OXA", name: "Oxacillin", antimicrobialClass: "penicillin", targetKingdom: "bacteria", whoAware: "Access", displayOrder: 12 },
   { code: "AMC", name: "Amoxicillin-clavulanate", antimicrobialClass: "beta_lactam_inhibitor", targetKingdom: "bacteria", whoAware: "Access", displayOrder: 20 },
   { code: "TZP", name: "Piperacillin-tazobactam", antimicrobialClass: "beta_lactam_inhibitor", targetKingdom: "bacteria", whoAware: "Watch", displayOrder: 21 },
+  // In the default WHONET configuration (AXS_ND), and missing until 0.6:
+  // every result recorded against it was held back as an unknown code.
+  { code: "AXS", name: "Amoxicillin-sulbactam", antimicrobialClass: "beta_lactam_inhibitor", targetKingdom: "bacteria", whoAware: null, displayOrder: 22 },
   { code: "CZO", name: "Cefazolin", antimicrobialClass: "cephalosporin", targetKingdom: "bacteria", whoAware: "Access", displayOrder: 30 },
   { code: "FOX", name: "Cefoxitin", antimicrobialClass: "cephalosporin", targetKingdom: "bacteria", whoAware: "Watch", displayOrder: 31 },
   { code: "CRO", name: "Ceftriaxone", antimicrobialClass: "cephalosporin", targetKingdom: "bacteria", whoAware: "Watch", displayOrder: 32 },
@@ -115,6 +118,8 @@ export const ANTIBIOTICS: AntibioticEntry[] = [
   { code: "MEM", name: "Meropenem", antimicrobialClass: "carbapenem", targetKingdom: "bacteria", whoAware: "Watch", displayOrder: 42 },
   { code: "GEN", name: "Gentamicin", antimicrobialClass: "aminoglycoside", targetKingdom: "bacteria", whoAware: "Access", displayOrder: 50 },
   { code: "AMK", name: "Amikacin", antimicrobialClass: "aminoglycoside", targetKingdom: "bacteria", whoAware: "Access", displayOrder: 51 },
+  // High-level gentamicin, the enterococcal synergy screen (GEH_ND120).
+  { code: "GEH", name: "Gentamicin-high level", antimicrobialClass: "aminoglycoside", targetKingdom: "bacteria", whoAware: null, displayOrder: 52 },
   { code: "CIP", name: "Ciprofloxacin", antimicrobialClass: "fluoroquinolone", targetKingdom: "bacteria", whoAware: "Watch", displayOrder: 60 },
   { code: "LVX", name: "Levofloxacin", antimicrobialClass: "fluoroquinolone", targetKingdom: "bacteria", whoAware: "Watch", displayOrder: 61 },
   { code: "ERY", name: "Erythromycin", antimicrobialClass: "macrolide", targetKingdom: "bacteria", whoAware: "Watch", displayOrder: 70 },
@@ -410,6 +415,217 @@ const ORGANISM_INDEX = new Map(ORGANISMS.map((entry) => [entry.code, entry]));
 const ANTIBIOTIC_INDEX = new Map(ANTIBIOTICS.map((entry) => [entry.code, entry]));
 const SPECIMEN_INDEX = new Map(SPECIMEN_TYPES.map((entry) => [entry.code, entry]));
 
+/* ------------------------------------------------------------------ *
+ * The platform's dictionary, over the shipped copy.
+ *
+ * The copy above is what an installation knows before it has ever reached
+ * the platform. Once it has, the platform's dictionary is what counts: a
+ * code the programme added this morning is recognised at the bench this
+ * morning, a name it corrected reads corrected, and a code it retired is no
+ * longer offered as a match — because the platform would skip every record
+ * that used it. The shipped entries still supply the descriptive detail the
+ * platform does not publish (CLSI groups, mostly) for the codes both hold.
+ * ------------------------------------------------------------------ */
+
+/** `GET /api/v1/dictionary`, as it arrives. */
+export interface PlatformDictionary {
+  version: string;
+  can_edit: boolean;
+  organisms: Array<{
+    code: string;
+    name: string;
+    kingdom: string;
+    genus: string | null;
+    family: string | null;
+    gram_stain: string | null;
+    is_enterobacterales: boolean;
+    clsi_organism_groups?: string[];
+    special_importance: boolean;
+    is_active: boolean;
+  }>;
+  antibiotics: Array<{
+    code: string;
+    name: string;
+    antimicrobial_class: string;
+    target_kingdom: string;
+    who_aware_category: string | null;
+    clsi_agent_code: string | null;
+    display_order: number;
+    is_active: boolean;
+  }>;
+  specimen_types: Array<{
+    code: string;
+    name: string;
+    infection_site: string;
+    sterile_site: boolean;
+    is_active: boolean;
+  }>;
+  aliases: { organism?: Record<string, string>; specimen_type?: Record<string, string>; antibiotic?: Record<string, string> };
+  choices?: Record<string, string[]>;
+  readAt?: string;
+}
+
+const SHIPPED = {
+  organisms: ORGANISMS.map((entry) => ({ ...entry })),
+  antibiotics: ANTIBIOTICS.map((entry) => ({ ...entry })),
+  specimens: SPECIMEN_TYPES.map((entry) => ({ ...entry })),
+  organismAliases: { ...ORGANISM_ALIASES },
+  specimenAliases: { ...SPECIMEN_ALIASES },
+  antibioticAliases: { ...ANTIBIOTIC_ALIASES },
+};
+
+/** Names of codes the platform has retired, so old rows still read. */
+const RETIRED_NAMES = new Map<string, string>();
+
+let dictionarySource: { source: "platform" | "shipped"; version: string | null } = {
+  source: "shipped",
+  version: null,
+};
+
+export function dictionaryState(): { source: "platform" | "shipped"; version: string | null } {
+  return dictionarySource;
+}
+
+function replaceAll<T>(target: T[], next: T[]): void {
+  target.splice(0, target.length, ...next);
+}
+
+function replaceRecord(target: Record<string, string>, next: Record<string, string>): void {
+  for (const key of Object.keys(target)) delete target[key];
+  Object.assign(target, next);
+}
+
+/**
+ * Make the platform's dictionary the one in force, or go back to the shipped
+ * copy with null.
+ *
+ * Mutates the exported lists in place, so every module that imported them
+ * sees the change without being told.
+ */
+export function applyPlatformDictionary(dictionary: PlatformDictionary | null): void {
+  RETIRED_NAMES.clear();
+  if (!dictionary || !Array.isArray(dictionary.organisms) || dictionary.organisms.length === 0) {
+    replaceAll(ORGANISMS, SHIPPED.organisms.map((entry) => ({ ...entry })));
+    replaceAll(ANTIBIOTICS, SHIPPED.antibiotics.map((entry) => ({ ...entry })));
+    replaceAll(SPECIMEN_TYPES, SHIPPED.specimens.map((entry) => ({ ...entry })));
+    replaceRecord(ORGANISM_ALIASES, SHIPPED.organismAliases);
+    replaceRecord(SPECIMEN_ALIASES, SHIPPED.specimenAliases);
+    replaceRecord(ANTIBIOTIC_ALIASES, SHIPPED.antibioticAliases);
+    dictionarySource = { source: "shipped", version: null };
+    rebuildIndexes();
+    return;
+  }
+
+  const shippedOrganism = new Map(SHIPPED.organisms.map((entry) => [entry.code, entry]));
+  const shippedAntibiotic = new Map(SHIPPED.antibiotics.map((entry) => [entry.code, entry]));
+  const shippedSpecimen = new Map(SHIPPED.specimens.map((entry) => [entry.code, entry]));
+
+  const organisms: OrganismEntry[] = [];
+  for (const row of dictionary.organisms) {
+    const code = String(row.code).trim().toLowerCase();
+    if (!row.is_active) {
+      RETIRED_NAMES.set(`organism:${code}`, row.name);
+      continue;
+    }
+    const shipped = shippedOrganism.get(code);
+    organisms.push({
+      code,
+      name: row.name,
+      kingdom: row.kingdom === "fungi" ? "fungi" : "bacteria",
+      genus: row.genus ?? shipped?.genus ?? null,
+      family: row.family ?? shipped?.family ?? null,
+      gramStain: row.gram_stain ?? shipped?.gramStain ?? null,
+      isEnterobacterales: Boolean(row.is_enterobacterales),
+      specialImportance: Boolean(row.special_importance),
+      ...(row.clsi_organism_groups?.length
+        ? { clsiGroups: row.clsi_organism_groups }
+        : shipped?.clsiGroups
+          ? { clsiGroups: shipped.clsiGroups }
+          : {}),
+    });
+  }
+
+  const antibiotics: AntibioticEntry[] = [];
+  for (const row of dictionary.antibiotics ?? []) {
+    const code = String(row.code).trim().toUpperCase();
+    if (!row.is_active) {
+      RETIRED_NAMES.set(`antibiotic:${code}`, row.name);
+      continue;
+    }
+    const shipped = shippedAntibiotic.get(code);
+    const clsi = row.clsi_agent_code ?? shipped?.clsiAgentCode;
+    antibiotics.push({
+      code,
+      name: row.name,
+      antimicrobialClass: row.antimicrobial_class,
+      targetKingdom: row.target_kingdom === "fungi" ? "fungi" : "bacteria",
+      whoAware: row.who_aware_category ?? null,
+      displayOrder: Number(row.display_order) || shipped?.displayOrder || 999,
+      ...(clsi ? { clsiAgentCode: clsi } : {}),
+    });
+  }
+
+  const specimens: SpecimenEntry[] = [];
+  for (const row of dictionary.specimen_types ?? []) {
+    const code = String(row.code).trim().toLowerCase();
+    if (!row.is_active) {
+      RETIRED_NAMES.set(`specimen:${code}`, row.name);
+      continue;
+    }
+    const shipped = shippedSpecimen.get(code);
+    specimens.push({
+      code,
+      name: row.name,
+      infectionSite: row.infection_site || shipped?.infectionSite || "other",
+      sterileSite: Boolean(row.sterile_site),
+    });
+  }
+
+  replaceAll(ORGANISMS, organisms);
+  replaceAll(ANTIBIOTICS, antibiotics);
+  replaceAll(SPECIMEN_TYPES, specimens);
+  // The platform's aliases join the shipped ones rather than replacing them:
+  // an alias only ever names a code both sides hold, and dropping one the
+  // platform has not published yet would turn a working code into a gap.
+  replaceRecord(ORGANISM_ALIASES, { ...SHIPPED.organismAliases, ...lower(dictionary.aliases?.organism) });
+  replaceRecord(SPECIMEN_ALIASES, { ...SHIPPED.specimenAliases, ...lower(dictionary.aliases?.specimen_type) });
+  replaceRecord(ANTIBIOTIC_ALIASES, { ...SHIPPED.antibioticAliases, ...upper(dictionary.aliases?.antibiotic) });
+  dictionarySource = { source: "platform", version: dictionary.version ?? null };
+  rebuildIndexes();
+}
+
+function lower(aliases: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(aliases ?? {}).map(([from, to]) => [from.trim().toLowerCase(), to.trim().toLowerCase()]),
+  );
+}
+
+function upper(aliases: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(aliases ?? {}).map(([from, to]) => [from.trim().toUpperCase(), to.trim().toUpperCase()]),
+  );
+}
+
+function rebuildIndexes(): void {
+  ORGANISM_INDEX.clear();
+  for (const entry of ORGANISMS) ORGANISM_INDEX.set(entry.code, entry);
+  ANTIBIOTIC_INDEX.clear();
+  for (const entry of ANTIBIOTICS) ANTIBIOTIC_INDEX.set(entry.code, entry);
+  SPECIMEN_INDEX.clear();
+  for (const entry of SPECIMEN_TYPES) SPECIMEN_INDEX.set(entry.code, entry);
+}
+
+/** Organism codes the dictionary in force marks fungal. */
+export function fungalCodes(): Set<string> {
+  return new Set(ORGANISMS.filter((entry) => entry.kingdom === "fungi").map((entry) => entry.code));
+}
+
+/** The name a retired code had, for rows that still use it. */
+export function retiredName(kind: "organism" | "antibiotic" | "specimen", code: string): string | null {
+  const token = kind === "antibiotic" ? code.trim().toUpperCase() : code.trim().toLowerCase();
+  return RETIRED_NAMES.get(`${kind}:${token}`) ?? null;
+}
+
 /** The canonical code a WHONET organism code resolves to, aliases applied. */
 export function canonicalOrganismCode(code: string): string {
   const token = code.trim().toLowerCase();
@@ -442,17 +658,17 @@ export function lookupSpecimen(code: string): SpecimenEntry | null {
  * A laboratory reading its own grid needs to see what it typed. */
 export function organismLabel(code: string | null): string {
   if (!code) return "—";
-  return lookupOrganism(code)?.name ?? code;
+  return lookupOrganism(code)?.name ?? retiredName("organism", code) ?? code;
 }
 
 export function antibioticLabel(code: string | null): string {
   if (!code) return "—";
-  return lookupAntibiotic(code)?.name ?? code;
+  return lookupAntibiotic(code)?.name ?? retiredName("antibiotic", code) ?? code;
 }
 
 export function specimenLabel(code: string | null): string {
   if (!code) return "—";
-  return lookupSpecimen(code)?.name ?? code;
+  return lookupSpecimen(code)?.name ?? retiredName("specimen", code) ?? code;
 }
 
 export function infectionSite(code: string | null): string {

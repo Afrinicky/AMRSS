@@ -72,8 +72,10 @@ export async function renderHistory(host: HTMLElement, context: ViewContext): Pr
       stat("Records submitted", count(accepted.reduce((sum, entry) => sum + entry.recordCount, 0))),
       stat("Last upload", relativeTime(status.lastSyncAt)),
       stat(
-        "Next due",
-        status.daysUntilDue === null
+        status.schedule.frequency === "on_entry" ? "Waiting to upload" : "Next due",
+        status.schedule.frequency === "on_entry"
+          ? count(status.pending?.total ?? null)
+          : status.daysUntilDue === null
           ? "—"
           : status.daysUntilDue < 0
             ? `${tally(Math.abs(status.daysUntilDue), "day")} overdue`

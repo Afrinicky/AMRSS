@@ -125,15 +125,15 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
         ["Schedule", status.schedule.description],
         [
           "Next automatic run",
-          status.schedule.nextRunAt
-            ? new Date(status.schedule.nextRunAt).toLocaleString()
-            : "not scheduled",
+          status.schedule.frequency === "on_entry" && status.schedule.mode === "automatic"
+            ? "as soon as results are entered"
+            : status.schedule.nextRunAt
+              ? new Date(status.schedule.nextRunAt).toLocaleString()
+              : "not scheduled",
         ],
         ["Last upload", relativeTime(status.lastSyncAt)],
-        [
-          "Records ready",
-          count(status.workspace.validation?.recordsReady ?? status.workspace.recordCount),
-        ],
+        ["Waiting to upload", count(status.pending?.total ?? null)],
+        ["Already on the platform", count(status.pending?.alreadySent ?? null)],
       ]),
       gate.allowed
         ? notice("ok", "Everything needed to send is in place.")

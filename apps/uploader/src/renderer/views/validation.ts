@@ -91,7 +91,13 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
   host.append(
     statRow(
       stat("Records examined", count(report.recordsExamined)),
-      stat("Ready to upload", count(report.recordsReady), "records with nothing blocking them"),
+      stat(
+        "Waiting to upload",
+        count(context.status.pending?.total ?? null),
+        context.status.pending
+          ? `${count(context.status.pending.alreadySent)} already on the platform`
+          : "records the platform does not have yet",
+      ),
       stat(
         "Must fix",
         count(report.blocking),
@@ -361,7 +367,7 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
           heldBack,
           "record",
         )} ${heldBack === 1 ? "is" : "are"} held back and ${count(
-          report.recordsReady,
+          status.pending?.total ?? null,
         )} would be sent. To send those now and fix the rest later, turn off "Never send while any record has a must-fix finding" under Settings → Upload schedule.`,
       ),
     );
@@ -372,9 +378,9 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
         `${tally(report.blocking, "finding")} still outstanding. ${tally(
           heldBack,
           "record",
-        )} ${heldBack === 1 ? "stays" : "stay"} at the laboratory until fixed; approving sends the other ${count(
-          report.recordsReady,
-        )} now, and the held-back records upload on a later run once they are corrected.`,
+        )} ${heldBack === 1 ? "stays" : "stay"} at the laboratory until fixed; approving sends the ${count(
+          status.pending?.total ?? null,
+        )} waiting now, and the held-back records upload on a later run once they are corrected.`,
       ),
     );
   } else if (status.approvalCurrent && status.approval) {
@@ -400,7 +406,7 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
   body.append(
     button(
       report.blocking > 0 && !enforced
-        ? `Approve ${count(report.recordsReady)} records for upload`
+        ? `Approve ${count(status.pending?.total ?? null)} records for upload`
         : "Approve this data for upload",
       async () => {
         const result = await api.approve();

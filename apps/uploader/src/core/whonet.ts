@@ -187,6 +187,13 @@ const IDENTIFYING_HINTS = [
   "nhis",
 ];
 
+/** Whether a column's name suggests it holds something that identifies a
+ * patient. Such a column is read on this computer at most, never sent. */
+export function isIdentifyingColumn(column: string): boolean {
+  const lower = column.toLowerCase();
+  return IDENTIFYING_HINTS.some((hint) => lower.includes(hint));
+}
+
 function pick(columns: string[], candidates: readonly string[] | undefined): string | null {
   if (!candidates) return null;
   const upper = new Map(columns.map((column) => [column.toUpperCase(), column]));
@@ -355,31 +362,7 @@ export function profileFromMapping(
   const specimenType = at("specimenType");
   if (!patientIdentifier || !specimenDate || !organism || !specimenType) return null;
 
-  const reader = new Set<string>([
-    "patientIdentifier",
-    "specimenDate",
-    "specimenDateFallback",
-    "specimenNumber",
-    "sex",
-    "ageYears",
-    "dateOfBirth",
-    "careSetting",
-    "organism",
-    "specimenType",
-    "rowKey",
-    "patientType",
-    "ward",
-    "department",
-    "institution",
-    "laboratory",
-    "organismType",
-    "specimenNumericCode",
-    "specimenReason",
-    "betaLactamase",
-    "esbl",
-    "comment",
-    "clinicalDetails",
-  ]);
+  const reader = new Set<string>(READER_KEYS);
 
   const customColumns: Record<string, string> = {};
   for (const [key, column] of Object.entries(mapping)) {
@@ -417,6 +400,34 @@ export function profileFromMapping(
     ...(Object.keys(customColumns).length ? { customColumns } : {}),
   };
 }
+
+/** The headers the reader itself knows what to do with; anything else a
+ * facility maps is a programme-defined header, kept in `customColumns`. */
+export const READER_KEYS: readonly string[] = [
+  "patientIdentifier",
+  "specimenDate",
+  "specimenDateFallback",
+  "specimenNumber",
+  "sex",
+  "ageYears",
+  "dateOfBirth",
+  "careSetting",
+  "organism",
+  "specimenType",
+  "rowKey",
+  "patientType",
+  "ward",
+  "department",
+  "institution",
+  "laboratory",
+  "organismType",
+  "specimenNumericCode",
+  "specimenReason",
+  "betaLactamase",
+  "esbl",
+  "comment",
+  "clinicalDetails",
+];
 
 /** The mapping a stored profile represents, for re-opening the screen. */
 export function mappingFromProfile(profile: ColumnProfile): ColumnMapping {
@@ -1078,7 +1089,11 @@ export function toSourceIsolates(
       sex: record.sex,
       ageYears: record.ageYears,
       dateOfBirth: record.dateOfBirth,
-      careSetting: record.careSettingRaw,
+      // The care setting as this uploader resolved it — the same value the
+      // laboratory's own screens show — rather than the raw ward code, which
+      // de-identification used to resolve again with a narrower vocabulary
+      // and so sent "unknown" for an ICU or emergency specimen.
+      careSetting: record.careSetting,
       organismCode: canonicalOrganismCode(record.organismCode),
       specimenTypeCode: canonicalSpecimenCode(record.specimenTypeCode),
       ...(Object.keys(customValues).length > 0 ? { customValues } : {}),

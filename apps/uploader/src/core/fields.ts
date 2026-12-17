@@ -64,7 +64,9 @@ const SHIPPED: ReadonlyArray<{
   { key: "specimenNumber", label: "Specimen number", group: "specimen", groupLabel: "Specimen", dataType: "text", dataTypeLabel: "Text", required: true },
   { key: "specimenNumericCode", label: "Specimen code", group: "specimen", groupLabel: "Specimen", dataType: "code", dataTypeLabel: "Code" },
   { key: "specimenReason", label: "Reason for specimen", group: "specimen", groupLabel: "Specimen", dataType: "text", dataTypeLabel: "Text" },
-  { key: "careSetting", label: "Care setting", group: "specimen", groupLabel: "Specimen", dataType: "code", dataTypeLabel: "Code", required: true, transmitted: true },
+  // Not compulsory: the default WHONET configuration has no ward or patient
+  // type column, and a compulsory header with nothing to map stopped uploads.
+  { key: "careSetting", label: "Care setting", group: "specimen", groupLabel: "Specimen", dataType: "code", dataTypeLabel: "Code", transmitted: true },
   { key: "organism", label: "Organism", group: "organism", groupLabel: "Organism", dataType: "code", dataTypeLabel: "Code", required: true, essential: true, transmitted: true },
   { key: "organismType", label: "Organism type", group: "organism", groupLabel: "Organism", dataType: "code", dataTypeLabel: "Code" },
   { key: "betaLactamase", label: "Beta-lactamase", group: "result", groupLabel: "Result", dataType: "code", dataTypeLabel: "Code" },

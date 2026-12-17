@@ -98,9 +98,30 @@ export interface CodeMappings {
   antibiotic: Record<string, string>;
 }
 
+/**
+ * What this laboratory's own values mean, for the coded fields that are not
+ * dictionary codes: a WHONET configuration that records sex as "U" or the
+ * care setting as "WARD-3" says so once, here.
+ */
+export interface ValueMaps {
+  sex: Record<string, "male" | "female" | "unknown">;
+  careSetting: Record<string, "IPD" | "OPD" | "unknown">;
+}
+
+/** Who decided a mapping: the uploader on its own, or a person. */
+export type MappingOrigin = "auto" | "user";
+
 export interface CorrectionBook {
   rows: Record<string, RowCorrection>;
   mappings: CodeMappings;
+  valueMaps?: ValueMaps;
+  /** By `kind:code`. A mapping with no entry was made by a person before the
+   * uploader made any on its own. */
+  origins?: Record<string, MappingOrigin>;
+}
+
+export function emptyValueMaps(): ValueMaps {
+  return { sex: {}, careSetting: {} };
 }
 
 export const EMPTY_CORRECTIONS: CorrectionBook = {
@@ -153,7 +174,7 @@ export function applyCorrections(dataset: WhonetDataset, book: CorrectionBook): 
       ? applyToRecord(record, correction)
       : { ...record, correctedFields: [], correctedReadings: [] };
     correctionCount += applied.correctedFields.length + applied.correctedReadings.length;
-    records.push(applyMappings(applied, book.mappings));
+    records.push(applyMappings(applied, book.mappings, book.valueMaps));
   }
 
   return { ...dataset, records, excluded, correctionCount };
@@ -261,7 +282,11 @@ function applyReadingCorrections(
 
 /** Facility code mappings, applied after row corrections so an explicit
  * correction on one row always beats the blanket mapping. */
-function applyMappings(record: AppliedRecord, mappings: CodeMappings): AppliedRecord {
+function applyMappings(
+  record: AppliedRecord,
+  mappings: CodeMappings,
+  values: ValueMaps = emptyValueMaps(),
+): AppliedRecord {
   const organism = record.organismCode
     ? (mappings.organism[record.organismCode] ?? record.organismCode)
     : null;
@@ -275,10 +300,17 @@ function applyMappings(record: AppliedRecord, mappings: CodeMappings): AppliedRe
     return mapped ? { ...reading, canonicalCode: mapped.toUpperCase() } : reading;
   });
 
+  const sexToken = record.sex?.trim().toLowerCase() ?? "";
+  const careToken = record.careSettingRaw?.trim().toLowerCase() ?? "";
+  const sex = sexToken ? values.sex[sexToken] : undefined;
+  const careSetting = careToken ? values.careSetting[careToken] : undefined;
+
   return {
     ...record,
     organismCode: organism ? canonicalOrganismCode(organism) : null,
     specimenTypeCode: specimen ? canonicalSpecimenCode(specimen) : null,
+    ...(sex ? { sex } : {}),
+    ...(careSetting ? { careSetting } : {}),
     readings,
   };
 }

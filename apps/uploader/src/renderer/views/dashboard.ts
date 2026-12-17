@@ -271,13 +271,15 @@ function readinessCard(status: Status, context: ViewContext): HTMLElement {
     body.append(
       notice(
         "ok",
-        `${tally(validation.recordsReady, "record")} ${
-          validation.recordsReady === 1 ? "is" : "are"
-        } ready to send. ${
-          status.gate.allowed
-            ? "You can upload now."
-            : (status.gate.reason ?? "")
-        }`,
+        (status.pending?.total ?? 0) === 0
+          ? "Everything is on the platform."
+          : `${tally(status.pending?.total ?? 0, "record")} waiting to upload. ${
+              status.gate.allowed
+                ? status.schedule.mode === "automatic"
+                  ? "They upload automatically."
+                  : "You can upload now."
+                : (status.gate.reason ?? "")
+            }`,
       ),
       button("Go to upload", () => context.navigate("upload"), "primary"),
     );

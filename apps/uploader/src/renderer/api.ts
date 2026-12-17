@@ -138,7 +138,7 @@ export interface WorkspaceSnapshot {
 /** The schedule as it is stored. This is exactly what `settings()` returns. */
 export interface Schedule {
   mode: "manual" | "automatic";
-  frequency: "hourly" | "daily" | "weekly" | "monthly" | "interval";
+  frequency: "on_entry" | "hourly" | "daily" | "weekly" | "monthly" | "interval";
   timeOfDay: string;
   dayOfWeek: number;
   dayOfMonth: number;
@@ -146,6 +146,8 @@ export interface Schedule {
   requireValidation: boolean;
   requireValidatedSignOff: boolean;
   retryMinutes: number;
+  /** For "on_entry": how long the file must be still before sending. */
+  quietMinutes: number;
 }
 
 /**
@@ -232,6 +234,17 @@ export interface Status {
     blockingAtApproval: number;
   } | null;
   approvalCurrent: boolean;
+  /** What the platform does not have yet. Null before a file is read. */
+  pending: PendingCount | null;
+  automation: {
+    lastAttempt: AutomaticAttempt | null;
+    lastChangeAt: string;
+    retryAt: string | null;
+    running: boolean;
+  };
+  platformSync: PlatformSyncState;
+  /** Rows on the Code mapping screen that need a person. */
+  mappingAttention: number;
   gate: { allowed: boolean; reason: string | null; code: string };
   daysUntilDue: number | null;
   lastSyncAt: string | null;
@@ -239,6 +252,117 @@ export interface Status {
   logIntegrity: { valid: boolean; firstBrokenIndex: number };
   uploadCount: number;
 }
+
+/**
+ * Records the platform does not have in the form this computer holds them.
+ *
+ * `total` is the only honest "waiting to upload": Validation's clean-record
+ * count includes everything already on the platform.
+ */
+export interface PendingCount {
+  total: number;
+  fresh: number;
+  amended: number;
+  regrouped: number;
+  alreadySent: number;
+}
+
+/** The last time the uploader tried to send on its own, and how it went. */
+export interface AutomaticAttempt {
+  at: string;
+  ok: boolean;
+  code: string;
+  message: string;
+  records: number;
+}
+
+/** Where the dictionary, age groups and headers in force came from. */
+export interface PlatformSyncState {
+  contractVersion: string | null;
+  contractReadAt: string | null;
+  ageGroups: "builtin" | "platform" | "legacy";
+  dictionary: "platform" | "shipped";
+  dictionaryVersion: string | null;
+  dictionaryReadAt: string | null;
+  headersReadAt: string | null;
+  /** National authority, signed in and online: may change the platform's dictionary and headers. */
+  canEdit: boolean;
+}
+
+/* --- Code mapping ---------------------------------------------------------- */
+
+export type MappingStatus =
+  | "matched"
+  | "auto"
+  | "mapped"
+  | "needs_decision"
+  | "unresolved"
+  | "not_in_file"
+  | "kept_local"
+  | "excluded"
+  | "not_mapped";
+
+export type MappingCategoryKey =
+  | "headers"
+  | "organism"
+  | "specimen"
+  | "antibiotic"
+  | "sex"
+  | "careSetting"
+  | "ageGroups";
+
+export interface MappingSuggestion {
+  code: string;
+  name: string;
+  confidence: "high" | "medium" | "low";
+  reason: string;
+}
+
+/** One line of the three-column table: WHONET, the uploader, the platform. */
+export interface MappingRow {
+  key: string;
+  category: MappingCategoryKey;
+  group: string | null;
+  whonet: { value: string | null; detail: string | null; records: number | null; inFile: boolean };
+  uploader: {
+    value: string | null;
+    label: string | null;
+    via: "exact" | "alias" | "mapping" | "value" | "rule" | "none";
+  };
+  online: {
+    value: string | null;
+    label: string | null;
+    state: "active" | "retired" | "missing" | "sent" | "local" | "fixed";
+    detail: string | null;
+  };
+  status: MappingStatus;
+  suggestion: MappingSuggestion | null;
+  editable: boolean;
+}
+
+export interface MappingCategory {
+  key: MappingCategoryKey;
+  label: string;
+  description: string;
+  rows: MappingRow[];
+  needsDecision: number;
+  autoMapped: number;
+}
+
+export interface MappingOverview {
+  categories: MappingCategory[];
+  needsDecision: number;
+  autoMapped: number;
+  columns: string[];
+  choices: Record<"organism" | "specimen" | "antibiotic", Array<{ code: string; name: string }>>;
+}
+
+export interface MappingNotice {
+  at: string;
+  message: string;
+}
+
+export type CodeKind = "organism" | "specimen" | "antibiotic";
 
 export interface Settings {
   facilityCode: string | null;
@@ -1016,6 +1140,38 @@ export interface Bridge {
 
   exportMappings(): Promise<Outcome>;
   importMappings(): Promise<Outcome & { problems?: string[] }>;
+  /** The one Code mapping screen: every header and code, three columns. */
+  mappingOverview(): Promise<{
+    overview: MappingOverview | null;
+    notices: MappingNotice[];
+    sync: PlatformSyncState;
+    values: Record<"sex" | "careSetting", Array<{ value: string; label: string }>>;
+    dictionaryChoices: Record<string, string[]> | null;
+    headerGroups: Array<{ value: string; label: string }>;
+  }>;
+  mappingSetCode(input: { kind: CodeKind; from: string; to: string }): Promise<Outcome>;
+  mappingClearCode(input: { kind: CodeKind; from: string }): Promise<Outcome>;
+  mappingConfirm(input: { key: string }): Promise<Outcome>;
+  mappingSetValue(input: {
+    field: "sex" | "careSetting";
+    from: string;
+    to: string | null;
+  }): Promise<Outcome>;
+  mappingSetHeader(input: { key: string; column: string | null }): Promise<Outcome>;
+  mappingRescan(): Promise<Outcome>;
+  mappingSync(): Promise<Outcome>;
+  /** National authority only; the platform checks. */
+  dictionaryWrite(input: {
+    action: "create" | "update" | "retire";
+    kind: CodeKind;
+    code: string | null;
+    values?: Record<string, unknown>;
+  }): Promise<Outcome>;
+  headersWrite(input: {
+    action: "create" | "update" | "retire";
+    key: string | null;
+    values?: Record<string, unknown>;
+  }): Promise<Outcome>;
 
   prepareUpload(): Promise<{
     ok: boolean;
@@ -1188,11 +1344,40 @@ export interface Bridge {
   promptDismiss(): Promise<{ ok: boolean }>;
   promptOpen(input: { route?: string }): Promise<{ ok: boolean }>;
   onPromptRefresh(listener: (state: PromptState) => void): () => void;
+
+  liveState(): Promise<{ summary: LiveSummary; events: LiveEvent[] }>;
+  liveClear(): Promise<boolean>;
+  liveClose(): Promise<boolean>;
+  liveOpenUploader(): Promise<boolean>;
+  onLiveEvent(listener: (event: LiveEvent) => void): () => void;
+  onLiveSummary(listener: (summary: LiveSummary) => void): () => void;
+}
+
+/** One line of the live upload window. */
+export interface LiveEvent {
+  id: number;
+  at: string;
+  level: "in" | "ok" | "warn" | "err" | "info";
+  text: string;
+}
+
+/** What the live upload window keeps at its head. */
+export interface LiveSummary {
+  facility: string | null;
+  state: "uploading" | "paused" | "offline" | "signed_out" | "not_set_up";
+  stateText: string;
+  waiting: number | null;
+  lastUploadAt: string | null;
+  sentToday: number;
 }
 
 /** What the corner prompt draws itself from. */
 export interface PromptState {
   waiting: number;
+  /** Of those, how many correct a result already sent. */
+  amended: number;
+  /** Of those, how many refresh a record sent under an earlier age grouping. */
+  regrouped: number;
   facility: string | null;
   gate: { allowed: boolean; reason: string | null; code: string };
   /** The sign-off is the one obstacle the prompt can clear itself. */

@@ -9,8 +9,11 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 
+import { type AgeScheme, activeAgeScheme, bandAgeWith, LEGACY_SCHEME } from "./age";
+import { type PlatformContract, preflight } from "./contract";
 import {
   assertNoDirectIdentifiers,
+  computeContentHash,
   computeSourceRecordHash,
   type DeidentifiedIsolate,
   deidentify,
@@ -21,7 +24,7 @@ import {
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.5.7";
+export const UPLOADER_VERSION = "0.6.0";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -50,6 +53,57 @@ export interface BuildOptions extends DeidentificationOptions {
    * and the usual answer — a laboratory's first upload is the cheapest
    * baseline surveillance will ever get. */
   earliestSpecimenDate?: Date;
+  /** Groupings records may have been sent under before the one in force.
+   * See `classifySent`. */
+  previousAgeSchemes?: readonly AgeScheme[];
+  /** Most records already on the platform to refresh in one batch, so a
+   * laboratory with years of history refreshes over a few runs rather than
+   * in one enormous upload. New results and corrections are never held back
+   * by it. */
+  refreshLimit?: number;
+  /** What the platform accepts. Where given, a batch it would refuse is not
+   * built, and the reason is named instead. */
+  contract?: PlatformContract | null;
+}
+
+/** Records per batch spent on refreshing what the platform already holds. */
+export const DEFAULT_REFRESH_LIMIT = 2_000;
+
+/**
+ * What a record already sent is now, compared with what was sent.
+ *
+ * - `sent` — the platform holds exactly what the bench holds.
+ * - `amended` — the bench has changed it since: a correction.
+ * - `regrouped` — nothing changed at the bench; the record was sent under an
+ *   earlier age grouping and the platform's copy carries a band it no longer
+ *   uses (it filed those records under a band it had to guess). Sent again,
+ *   as an amendment, so the platform holds the exact band. Exact age never
+ *   leaves the laboratory, so this is the only way to repair them.
+ *
+ * `previous` is what the ledger says was sent; an empty string is a record
+ * sent before content was recorded, which was always under the old grouping.
+ */
+export function classifySent(
+  record: DeidentifiedIsolate,
+  source: SourceIsolate,
+  previous: string | undefined,
+  previousSchemes: readonly AgeScheme[] = [LEGACY_SCHEME],
+): "sent" | "amended" | "regrouped" {
+  if (previous === undefined) return "sent";
+  if (previous === "") {
+    // Unknown content, sent under the old grouping. An age that groups as
+    // unknown now grouped as unknown then, so there is nothing to repair.
+    const fallback =
+      activeAgeScheme().bands.find((band) => band.fallback)?.value ?? "unknown";
+    return record.age_band === fallback ? "sent" : "regrouped";
+  }
+  if (previous === record.content_hash) return "sent";
+  for (const scheme of previousSchemes) {
+    const band = bandAgeWith(scheme, source.ageYears, source.dateOfBirth, source.specimenDate);
+    if (band === record.age_band) continue;
+    if (computeContentHash({ ...record, age_band: band }) === previous) return "regrouped";
+  }
+  return "amended";
 }
 
 export interface BuiltBatch {
@@ -58,6 +112,12 @@ export interface BuiltBatch {
     isolateCount: number;
     /** Of those, how many correct a result the platform already holds. */
     amendedCount: number;
+    /** Of those, how many refresh a record sent under an earlier age grouping. */
+    regroupedCount: number;
+    /** Of those, how many the platform has never had. */
+    newCount: number;
+    /** Records still to refresh after this batch, held for the next. */
+    regroupedDeferred: number;
     skippedAsAlreadySent: number;
     /** Held back by the facility's own history window, not by validation. */
     skippedBeforeHistoryStart: number;
@@ -139,8 +199,14 @@ export function batchIdentifiers(
 export interface WaitingCount {
   /** Records the platform has not got in the form the bench now holds. */
   total: number;
+  /** Of those, how many it has never had. */
+  fresh: number;
   /** Of those, how many correct a result already sent. */
   amended: number;
+  /** Of those, how many refresh a record sent under an earlier age grouping. */
+  regrouped: number;
+  /** Records the platform already holds exactly as they are here. */
+  alreadySent: number;
 }
 
 export function countWaiting(
@@ -159,11 +225,11 @@ export function countWaiting(
      * the figure counts records never sent, which is what it meant before
      * corrections could be transmitted. */
     deidentification?: DeidentificationOptions;
+    previousAgeSchemes?: readonly AgeScheme[];
   },
 ): WaitingCount {
   const floor = options.earliestSpecimenDate ? toIsoDate(options.earliestSpecimenDate) : null;
-  let waiting = 0;
-  let amended = 0;
+  const counted: WaitingCount = { total: 0, fresh: 0, amended: 0, regrouped: 0, alreadySent: 0 };
 
   for (const source of sources) {
     if (floor && toIsoDate(source.specimenDate) < floor) continue;
@@ -172,7 +238,7 @@ export function countWaiting(
     if (key === undefined) {
       // No key was ever derived for this patient, so no record of theirs was
       // ever sent.
-      waiting += 1;
+      counted.fresh += 1;
       continue;
     }
     const hash = computeSourceRecordHash(
@@ -182,26 +248,34 @@ export function countWaiting(
       source.organismCode.trim().toLowerCase(),
     );
     if (!options.sent.has(hash)) {
-      waiting += 1;
+      counted.fresh += 1;
       continue;
     }
 
-    // Sent, so the only thing that could make it wait again is a correction at
-    // the bench. The linkage key is already known, so saying whether this is
-    // one costs a hash rather than a key derivation.
-    const previous = options.sentContent?.get(hash);
-    if (!previous || !options.deidentification) continue;
+    // Sent, so the only thing that could make it wait again is a change at
+    // the bench or in the grouping. The linkage key is already known, so
+    // saying which costs a hash rather than a key derivation.
+    if (!options.deidentification) {
+      counted.alreadySent += 1;
+      continue;
+    }
     const record = deidentify(source, {
       ...options.deidentification,
       linkageKeys: options.known,
     });
-    if (record.content_hash !== previous) {
-      waiting += 1;
-      amended += 1;
-    }
+    const state = classifySent(
+      record,
+      source,
+      options.sentContent?.get(hash),
+      options.previousAgeSchemes,
+    );
+    if (state === "amended") counted.amended += 1;
+    else if (state === "regrouped") counted.regrouped += 1;
+    else counted.alreadySent += 1;
   }
 
-  return { total: waiting, amended };
+  counted.total = counted.fresh + counted.amended + counted.regrouped;
+  return counted;
 }
 
 export function buildBatch(
@@ -212,7 +286,10 @@ export function buildBatch(
   const isolates: DeidentifiedIsolate[] = [];
   let skipped = 0;
   let amended = 0;
+  let regrouped = 0;
+  let deferred = 0;
   let beforeHistoryStart = 0;
+  const refreshLimit = Math.max(0, options.refreshLimit ?? DEFAULT_REFRESH_LIMIT);
 
   // The history floor is applied before de-identification rather than after:
   // an isolate the facility has not agreed to contribute should not have a
@@ -228,17 +305,30 @@ export function buildBatch(
     }
     const record = deidentify(source, options);
     if (options.alreadySent?.has(record.source_record_hash)) {
-      // An empty string is a ledger line written before content hashes
-      // existed: unknown, not blank, and unknown means "leave it alone".
-      const previous = options.sentContent?.get(record.source_record_hash);
-      if (!previous || previous === record.content_hash) {
+      const state = classifySent(
+        record,
+        source,
+        // A ledger line with no content is a record sent before content was
+        // recorded; no ledger at all is a caller that cannot say.
+        options.sentContent?.get(record.source_record_hash),
+        options.previousAgeSchemes,
+      );
+      if (state === "sent") {
         skipped += 1;
         continue;
       }
+      if (state === "regrouped") {
+        if (regrouped >= refreshLimit) {
+          deferred += 1;
+          continue;
+        }
+        regrouped += 1;
+      } else {
+        amended += 1;
+      }
       // The same bench result, saying something different from what the
-      // platform was told. It goes again, declared as the correction it is.
+      // platform holds. It goes again, declared as the amendment it is.
       record.amends_previous = true;
-      amended += 1;
     }
     isolates.push(record);
   }
@@ -251,6 +341,16 @@ export function buildBatch(
           "if earlier years should be included."
         : "Nothing new to send: every isolate in the selected period has already been " +
           "accepted. This is normal if no new results have been entered since the last upload.",
+    );
+  }
+
+  // The platform's own rules, checked here, where a mismatch costs a sentence
+  // instead of a refused upload. See contract.ts.
+  const problems = preflight(isolates, options.contract ?? null, UPLOADER_VERSION);
+  if (problems.length > 0) {
+    throw new Error(
+      `Not sent: the platform would refuse this batch. ${problems.join(" ")} ` +
+        "Sign in again to read the platform's current rules; if this persists, update the uploader.",
     );
   }
 
@@ -288,6 +388,9 @@ export function buildBatch(
     summary: {
       isolateCount: isolates.length,
       amendedCount: amended,
+      regroupedCount: regrouped,
+      newCount: isolates.length - amended - regrouped,
+      regroupedDeferred: deferred,
       skippedAsAlreadySent: skipped,
       skippedBeforeHistoryStart: beforeHistoryStart,
       coverageStart: document.coverage_start,

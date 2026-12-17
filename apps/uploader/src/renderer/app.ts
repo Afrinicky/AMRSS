@@ -381,8 +381,8 @@ api.onData(({ trigger }) => {
 api.onSchedule((event) => {
   toast(
     event.ran
-      ? `Scheduled upload: ${event.reason ?? "completed"}`
-      : `Scheduled upload held back: ${event.reason ?? "not ready"}`,
+      ? `Automatic upload: ${event.reason ?? "completed"}`
+      : `Automatic upload held back: ${event.reason ?? "not ready"}`,
     event.ran ? "ok" : "warn",
   );
   void refresh();

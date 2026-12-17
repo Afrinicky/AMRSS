@@ -1,23 +1,30 @@
 /**
  * When the uploader sends, if nobody clicks anything.
  *
- * Two modes, and the choice belongs to the facility:
+ * The point of AMRSS is that a result entered in WHONET reaches the national
+ * platform without anybody doing anything more, so the default is
+ * **automatic, as results are entered** (`on_entry`): once WHONET has been
+ * quiet for a couple of minutes — long enough that a specimen being typed in
+ * is finished — whatever is waiting is sent. A facility may still choose a
+ * clock schedule, or manual sending.
  *
- * - **Manual.** Nothing leaves without someone pressing send. The default, and
- *   the right answer for a laboratory that reviews every batch.
- * - **Automatic.** The uploader sends on a schedule the facility configures —
- *   the same shape as a scheduled backup: how often, at what time, on which day.
- *
- * Automatic is not unattended. An automatic run still refuses to send a batch
- * that has not passed validation, and — where the facility asks for it — one
- * that a person has not signed off since the data last changed. That is the
- * point of `requireValidatedSignOff`: WHONET is still being typed into while
- * this software watches the file, and a schedule that fires mid-entry would
- * otherwise upload a half-entered specimen. What the schedule automates is the
- * *sending*, never the *checking*.
+ * Automatic is not careless. Every run builds its batch from the records that
+ * passed validation, so a record with a must-fix finding stays at the
+ * laboratory until it is fixed while the rest go; the payload is checked
+ * against the platform's published contract before it leaves; and a refusal
+ * is reported rather than retried silently. The sign-off a facility may still
+ * ask for (`requireValidatedSignOff`) is off by default, because a sign-off
+ * that is voided by every WHONET write is a sign-off that stops every
+ * automatic upload — which is exactly what happened.
  */
 
-export type ScheduleFrequency = "hourly" | "daily" | "weekly" | "monthly" | "interval";
+export type ScheduleFrequency =
+  | "on_entry"
+  | "hourly"
+  | "daily"
+  | "weekly"
+  | "monthly"
+  | "interval";
 
 export interface SyncSchedule {
   mode: "manual" | "automatic";
@@ -37,19 +44,47 @@ export interface SyncSchedule {
   requireValidatedSignOff: boolean;
   /** How long to wait before trying again after a failed automatic run. */
   retryMinutes: number;
+  /** On entry: how long WHONET must have been quiet before a send, so a
+   * specimen half-way through being typed in is not sent half-entered. */
+  quietMinutes: number;
 }
 
 export const DEFAULT_SCHEDULE: SyncSchedule = {
-  mode: "manual",
-  frequency: "weekly",
+  mode: "automatic",
+  frequency: "on_entry",
   timeOfDay: "18:00",
   dayOfWeek: 5,
   dayOfMonth: 1,
   intervalHours: 6,
-  requireValidation: true,
-  requireValidatedSignOff: true,
-  retryMinutes: 30,
+  requireValidation: false,
+  requireValidatedSignOff: false,
+  retryMinutes: 15,
+  quietMinutes: 2,
 };
+
+/**
+ * Whether an on-entry upload should go now.
+ *
+ * Due when something is waiting, WHONET has been quiet for the quiet period,
+ * and the last refused attempt is not still within its back-off. The quiet
+ * period is counted from the last change this machine saw — including the
+ * moment the uploader started, so results entered while it was closed go as
+ * soon as it is running.
+ */
+export function onEntryDue(input: {
+  schedule: SyncSchedule;
+  waiting: number;
+  lastChangeAt: number | null;
+  retryAfter: number | null;
+  now: number;
+}): boolean {
+  const { schedule } = input;
+  if (schedule.mode !== "automatic" || schedule.frequency !== "on_entry") return false;
+  if (input.waiting <= 0) return false;
+  if (input.retryAfter !== null && input.now < input.retryAfter) return false;
+  const quiet = Math.max(0, schedule.quietMinutes) * 60_000;
+  return input.lastChangeAt === null || input.now - input.lastChangeAt >= quiet;
+}
 
 const DAY_NAMES = [
   "Sunday",
@@ -81,6 +116,8 @@ export function nextRunAt(
   now: Date = new Date(),
 ): Date | null {
   if (schedule.mode !== "automatic") return null;
+  // Driven by the data, not the clock: there is no "next run" to state.
+  if (schedule.frequency === "on_entry") return null;
 
   const last = lastRunAt ? new Date(lastRunAt) : null;
   const { hours, minutes } = parseTimeOfDay(schedule.timeOfDay);
@@ -175,7 +212,7 @@ export function isDue(
   lastRunAt: string | null,
   now: Date = new Date(),
 ): boolean {
-  if (schedule.mode !== "automatic") return false;
+  if (schedule.mode !== "automatic" || schedule.frequency === "on_entry") return false;
   const next = nextRunAt(schedule, lastRunAt, now);
   return next !== null && next.getTime() <= now.getTime();
 }
@@ -187,6 +224,11 @@ export function describeSchedule(schedule: SyncSchedule): string {
 
   const time = schedule.timeOfDay;
   switch (schedule.frequency) {
+    case "on_entry":
+      return `Automatic — as results are entered (once WHONET has been quiet for ${Math.max(
+        0,
+        schedule.quietMinutes,
+      )} minute${schedule.quietMinutes === 1 ? "" : "s"}).`;
     case "hourly":
       return "Automatic — every hour.";
     case "interval":
@@ -250,11 +292,15 @@ export function evaluateUploadGate(input: {
    * is the point of marking one. */
   mappingComplete?: boolean;
   blockingFindings: number;
+  /** Records the platform has not got in the form the bench now holds: new
+   * results, corrections and refreshes. Not the validation screen's count of
+   * clean records, most of which have usually been sent already. */
   recordsReady: number;
   requireValidation: boolean;
   requireSignOff: boolean;
   approvalCurrent: boolean;
-  /** Records in this batch that correct a result already sent. */
+  /** Records in this batch that correct a result already sent. Reported for
+   * the message only: a correction is sent like any other record. */
   amendments?: number;
 }): UploadGate {
   if (!input.setupComplete) {
@@ -297,20 +343,16 @@ export function evaluateUploadGate(input: {
       reason: `${input.blockingFindings} record problem(s) must be fixed before uploading. Open Validation.`,
     };
   }
-  // A correction replaces a figure the platform has already published. A
-  // facility may waive the sign-off for new results; it may not waive it for
-  // rewriting what it has already told the programme, so an amendment carries
-  // the requirement with it whatever the setting says.
-  const amendments = input.amendments ?? 0;
-  if ((input.requireSignOff || amendments > 0) && !input.approvalCurrent) {
+  // A correction goes like a new result. The platform keeps the record it
+  // replaces, marks it superseded and says so on the batch, so nothing is
+  // lost by sending it without a separate sign-off — and requiring one for
+  // every correction was one of the things that stopped uploads entirely.
+  if (input.requireSignOff && !input.approvalCurrent) {
     return {
       allowed: false,
       code: "not_approved",
       reason:
-        amendments > 0 && !input.requireSignOff
-          ? `${amendments} result(s) have changed since this facility sent them. A correction ` +
-            "replaces what the platform holds, so it is approved in Validation before it is sent."
-          : "The data has changed since it was last approved. Review it in Validation and approve it for upload.",
+        "The data has changed since it was last approved. Review it in Validation and approve it for upload.",
     };
   }
   return { allowed: true, code: "ok", reason: null };

@@ -118,7 +118,7 @@ export const NAV: NavGroup[] = [
         route: "submissions",
         label: "Submissions",
         icon: "inbox",
-        needs: ["batch:review", "mapping:review"],
+        needs: ["batch:review"],
       },
       // Both halves of the same screen: a laboratory proposes a correction to
       // its own entry, an administrator rules on what the laboratories it
