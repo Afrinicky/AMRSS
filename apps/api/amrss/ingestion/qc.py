@@ -83,6 +83,7 @@ def run(payload: UploadPayload, context: QcContext) -> QcOutcome:
         )
 
     findings.extend(_check_unmapped_codes(payload, context))
+    findings.extend(_check_legacy_age_bands(payload))
     findings.extend(_check_dates(payload, context))
     findings.extend(_check_duplicates(payload, context))
     findings.extend(_check_missing_ast(payload, context))
@@ -171,6 +172,32 @@ def _check_unmapped_codes(payload: UploadPayload, context: QcContext) -> list[Fi
             )
         )
     return findings
+
+
+def _check_legacy_age_bands(payload: UploadPayload) -> list[Finding]:
+    """Isolates that arrived in the retired age grouping.
+
+    Informational, never a hold: the data is good, only its age precision is
+    not, and an administrator can do nothing about that except wait for the
+    laboratory's uploader to be updated — at which point the records come
+    again in the current grouping and supersede these.
+    """
+    count = payload.legacy_age_band_count
+    if count == 0:
+        return []
+    return [
+        Finding(
+            code="LEGACY_AGE_GROUPING",
+            severity=QcFindingSeverity.INFO,
+            message=(
+                f"{count} record(s) arrived in the age grouping the platform used before the "
+                f"Ghana Health Service bands (uploader {payload.uploader_version}). They were "
+                "accepted with the age group recorded as not known. Updating the AMRSS uploader "
+                "resends them in the current grouping automatically."
+            ),
+            affected_record_count=count,
+        )
+    ]
 
 
 def _check_dates(payload: UploadPayload, context: QcContext) -> list[Finding]:

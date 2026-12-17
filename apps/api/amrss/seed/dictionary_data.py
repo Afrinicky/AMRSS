@@ -618,6 +618,16 @@ ANTIBIOTICS: list[AntibioticSeed] = [
         "who_aware_category": "Watch",
         "display_order": 21,
     },
+    # In the default WHONET configuration (AXS_ND) and absent from the
+    # dictionary until it was compared column by column against one.
+    {
+        "code": "AXS",
+        "name": "Amoxicillin-sulbactam",
+        "antimicrobial_class": AntimicrobialClass.BETA_LACTAM_INHIBITOR,
+        "target_kingdom": OrganismKingdom.BACTERIA,
+        "who_aware_category": None,
+        "display_order": 22,
+    },
     {
         "code": "CZO",
         "name": "Cefazolin",
@@ -705,6 +715,17 @@ ANTIBIOTICS: list[AntibioticSeed] = [
         "target_kingdom": OrganismKingdom.BACTERIA,
         "who_aware_category": "Access",
         "display_order": 51,
+    },
+    # WHONET's high-level gentamicin screen (GEH_ND120, the 120 µg disk used
+    # for enterococcal synergy). A separate agent from GEN, because a high-level
+    # screen and a therapeutic gentamicin result answer different questions.
+    {
+        "code": "GEH",
+        "name": "Gentamicin-high level",
+        "antimicrobial_class": AntimicrobialClass.AMINOGLYCOSIDE,
+        "target_kingdom": OrganismKingdom.BACTERIA,
+        "who_aware_category": None,
+        "display_order": 52,
     },
     {
         "code": "CIP",

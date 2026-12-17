@@ -181,7 +181,11 @@ BUILTIN_FIELDS: list[FieldSeed] = [
         group=FieldGroup.SPECIMEN,
         data_type=FieldType.CODE,
         aliases=["WARD_TYPE", "PAT_TYPE", "LOCATION_TYPE", "INOUT", "CARE_SETTING"],
-        required=True,
+        # Not compulsory. WHONET's default configuration has no ward or
+        # patient-type column at all, and making this compulsory refused every
+        # upload from a laboratory running that configuration — over a field
+        # that uploads perfectly well as "not recorded". A laboratory that has a
+        # column for it maps it; one that does not still contributes.
         transmission=FieldTransmission.SURVEILLANCE,
     ),
     # ---- Organism ------------------------------------------------------

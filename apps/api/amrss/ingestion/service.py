@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -114,8 +115,44 @@ def decode_envelope(body: bytes, declared_checksum: str, max_bytes: int) -> Uplo
 
     try:
         return UploadPayload.model_validate(document)
+    except ValidationError as exc:
+        raise IngestionError(
+            f"Payload does not match the expected schema: {describe_schema_errors(exc)}"
+        ) from exc
     except ValueError as exc:
         raise IngestionError(f"Payload does not match the expected schema: {exc}") from exc
+
+
+def describe_schema_errors(error: ValidationError, *, limit: int = 6) -> str:
+    """The schema's complaint, once per kind of problem rather than once per row.
+
+    Pydantic reports every failing isolate separately, so a batch of five
+    hundred with one wrong vocabulary produced five hundred near-identical
+    paragraphs, and the screen that showed them to a laboratory was unreadable
+    — the one thing anybody needed to know, which field and which value, was
+    buried at the end of each. Grouped by field path (with the isolate index
+    taken out) and by the value sent, the same failure reads as one line that
+    names how many records it affected.
+    """
+    groups: dict[tuple[str, str], dict[str, object]] = {}
+    for item in error.errors():
+        path = ".".join("*" if isinstance(part, int) else str(part) for part in item.get("loc", ()))
+        sent = item.get("input")
+        shown = repr(sent) if isinstance(sent, (str, int, float, bool)) else ""
+        key = (path, shown)
+        group = groups.setdefault(key, {"count": 0, "message": item.get("msg", "")})
+        group["count"] = int(group["count"]) + 1  # type: ignore[call-overload]
+
+    lines: list[str] = []
+    for (path, shown), group in list(groups.items())[:limit]:
+        value = f" (sent {shown})" if shown else ""
+        count = int(group["count"])  # type: ignore[call-overload]
+        records = f" — {count} record(s)" if count > 1 or path.startswith("isolates") else ""
+        lines.append(f"{path}{value}: {group['message']}{records}")
+    remaining = len(groups) - limit
+    if remaining > 0:
+        lines.append(f"and {remaining} other problem(s)")
+    return "; ".join(lines)
 
 
 def transmissible_fields(db: Session) -> dict[str, PlatformField]:

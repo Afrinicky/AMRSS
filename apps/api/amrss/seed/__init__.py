@@ -41,8 +41,14 @@ from amrss.seed.methodology_defaults import DEFAULTS, PROVISIONAL_FROM
 def seed_reference_data(db: Session) -> dict[str, int]:
     """Load the canonical dictionary and methodology defaults.
 
-    Idempotent by code. Existing entries are updated rather than duplicated, so
-    running this after a dictionary addition is safe.
+    Idempotent by code, and additive. A new code is created with everything
+    the release says about it; an entry that already exists keeps what the
+    database holds. The dictionary is edited online by national authority, and
+    this runs on every start of a deployment that bootstraps reference data —
+    so a seed that rewrote existing entries would quietly undo a superadmin's
+    rename or reclassification at the next restart. A release that has to
+    correct an existing entry does it in a migration, where the change is
+    deliberate and recorded.
     """
     counts = {"organisms": 0, "antibiotics": 0, "specimen_types": 0, "methodology": 0}
 
@@ -55,12 +61,13 @@ def seed_reference_data(db: Session) -> dict[str, int]:
             organism = CanonicalOrganism(code=entry["code"])
             db.add(organism)
             counts["organisms"] += 1
-        organism.name = entry["name"]
-        organism.kingdom = entry["kingdom"]
-        organism.genus = entry["genus"]
-        organism.family = entry["family"]
-        organism.gram_stain = entry["gram_stain"]
-        organism.is_enterobacterales = entry["is_enterobacterales"]
+        if is_new:
+            organism.name = entry["name"]
+            organism.kingdom = entry["kingdom"]
+            organism.genus = entry["genus"]
+            organism.family = entry["family"]
+            organism.gram_stain = entry["gram_stain"]
+            organism.is_enterobacterales = entry["is_enterobacterales"]
         # Seeded as a starting point only. Once an administrator edits the alert
         # list (SDD 5.2, 13.5) their choice is the operational one, so re-seeding
         # must not silently revert it.
@@ -82,10 +89,11 @@ def seed_reference_data(db: Session) -> dict[str, int]:
         antibiotic = db.scalar(
             select(CanonicalAntibiotic).where(CanonicalAntibiotic.code == antibiotic_entry["code"])
         )
-        if antibiotic is None:
-            antibiotic = CanonicalAntibiotic(code=antibiotic_entry["code"])
-            db.add(antibiotic)
-            counts["antibiotics"] += 1
+        if antibiotic is not None:
+            continue
+        antibiotic = CanonicalAntibiotic(code=antibiotic_entry["code"])
+        db.add(antibiotic)
+        counts["antibiotics"] += 1
         antibiotic.name = antibiotic_entry["name"]
         antibiotic.clsi_agent_code = antibiotic_entry.get("clsi_agent_code")
         antibiotic.antimicrobial_class = antibiotic_entry["antimicrobial_class"]
@@ -99,10 +107,11 @@ def seed_reference_data(db: Session) -> dict[str, int]:
                 CanonicalSpecimenType.code == specimen_entry["code"]
             )
         )
-        if specimen is None:
-            specimen = CanonicalSpecimenType(code=specimen_entry["code"])
-            db.add(specimen)
-            counts["specimen_types"] += 1
+        if specimen is not None:
+            continue
+        specimen = CanonicalSpecimenType(code=specimen_entry["code"])
+        db.add(specimen)
+        counts["specimen_types"] += 1
         specimen.name = specimen_entry["name"]
         specimen.infection_site = specimen_entry["infection_site"]
         specimen.is_sterile_site = specimen_entry["is_sterile_site"]
