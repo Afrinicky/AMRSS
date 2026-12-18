@@ -190,6 +190,7 @@ DEFAULTS: list[MethodologySeed] = [
             "max_duplicate_rate_percent": 5.0,
             "max_missing_ast_rate_percent": 20.0,
             "volume_change_warning_ratio": 3.0,
+            "volume_check_minimum_isolates": 200,
             "implausible_uniform_result_min_batch_size": 30,
         },
         "open_question": None,

@@ -198,11 +198,36 @@ def test_whonet_config_mismatch_is_flagged_not_rejected():
 def test_sudden_volume_change_is_flagged_for_review():
     outcome = qc.run(
         payload([isolate(i, day_offset=i % 7) for i in range(60)]),
-        context(recent_mean_isolate_count=10.0, rules={"volume_change_warning_ratio": 3.0}),
+        context(
+            recent_mean_isolate_count=10.0,
+            rules={"volume_change_warning_ratio": 3.0, "volume_check_minimum_isolates": 50},
+        ),
     )
 
     finding = next(f for f in outcome.findings if f.code == "UNUSUAL_BATCH_VOLUME")
     assert finding.severity is QcFindingSeverity.WARNING
+
+
+def test_a_small_live_batch_is_not_held_for_volume():
+    """Uploading on entry sends one or two results at a time, against an average
+    set by the laboratory's first, full-history upload. Holding each of those
+    as a suspicious drop kept every new result out of the platform's figures."""
+    outcome = qc.run(
+        payload([isolate(1), isolate(2), isolate(3)]),
+        context(recent_mean_isolate_count=520.0, rules={"volume_change_warning_ratio": 3.0}),
+    )
+
+    assert "UNUSUAL_BATCH_VOLUME" not in codes(outcome)
+    assert not outcome.has_warning
+
+
+def test_a_batch_under_the_floor_is_not_held_however_it_compares():
+    outcome = qc.run(
+        payload([isolate(i, day_offset=i % 7) for i in range(60)]),
+        context(recent_mean_isolate_count=3.0, rules={"volume_change_warning_ratio": 3.0}),
+    )
+
+    assert "UNUSUAL_BATCH_VOLUME" not in codes(outcome)
 
 
 def test_payload_rejects_a_direct_patient_identifier():

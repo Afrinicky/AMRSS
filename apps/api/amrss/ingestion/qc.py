@@ -414,13 +414,28 @@ def _check_whonet_config(payload: UploadPayload, context: QcContext) -> list[Fin
 
 
 def _check_volume_change(payload: UploadPayload, context: QcContext) -> list[Finding]:
+    """A batch far larger than this facility usually sends.
+
+    Only larger. An uploader that sends each result as it is entered sends
+    batches of one or two, against an average dominated by the first upload of
+    the laboratory's history, and treating every one of them as a suspicious
+    drop held each new result for review: the uploader said "uploaded" and the
+    platform's figures never moved. How much a laboratory reports is measured
+    by coverage and reporting status, over time; one batch's size says nothing
+    about it. A batch that is suddenly enormous still says something — a wrong
+    file, a whole archive re-sent — so that, above a floor, is still held.
+    """
     baseline = context.recent_mean_isolate_count
     if baseline is None or baseline < 1:
         return []
 
+    minimum = int(context.rules.get("volume_check_minimum_isolates", 200))
+    if len(payload.isolates) < minimum:
+        return []
+
     ratio = len(payload.isolates) / baseline
     threshold = float(context.rules.get("volume_change_warning_ratio", 3.0))
-    if 1 / threshold <= ratio <= threshold:
+    if ratio <= threshold:
         return []
 
     return [

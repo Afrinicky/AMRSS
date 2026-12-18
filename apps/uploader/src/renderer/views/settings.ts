@@ -242,7 +242,7 @@ function whonetFileTable(sources: WhonetSource[], context: ViewContext): HTMLEle
               ? "—"
               : "no dated isolates",
       },
-      { label: "Isolates", numeric: true, value: (source) => (source.problem ? "—" : count(source.recordCount)) },
+      { label: "Rows", numeric: true, value: (source) => (source.problem ? "—" : count(source.recordCount)) },
       {
         label: "",
         value: (source) =>
@@ -368,7 +368,13 @@ function whonetPanel(
     whonetFileTable(status.workspace.sources, context),
     definitionList([
       ["Last read", relativeTime(status.workspace.readAt)],
-      ["Isolates loaded", count(status.workspace.recordCount)],
+      ["Rows read", count(status.workspace.recordCount)],
+      [
+        "Isolates",
+        status.workspace.isolates && status.workspace.isolates.repeatedRows > 0
+          ? `${count(status.workspace.isolates.isolates)} (${count(status.workspace.isolates.repeatedRows)} repeated rows counted once)`
+          : count(status.workspace.isolates?.isolates ?? status.workspace.recordCount),
+      ],
       [
         "Rows held out",
         `${count(status.workspace.excludedCount)} (no organism isolated, no susceptibility results, or held out by you)`,

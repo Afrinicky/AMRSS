@@ -28,6 +28,7 @@ import {
   isNoOrganism,
 } from "./dictionary";
 import type { AppliedDataset, AppliedRecord, CorrectableField } from "./corrections";
+import { collapseRepeats, newestCopyFirst, sourceOfKey } from "./identity";
 import {
   BreakpointIndex,
   MAX_PLAUSIBLE_ZONE_MM,
@@ -190,7 +191,6 @@ export function validate(
   const breakpoints = options.breakpoints;
 
   const issues: ValidationIssue[] = [];
-  const seenSignatures = new Map<string, string>();
   const flagged = new Map<string, AppliedRecord>();
 
   for (const record of dataset.records) {
@@ -222,31 +222,49 @@ export function validate(
     checkOrganism(record, add);
     checkDemographics(record, add);
     checkReadings(record, breakpoints, add);
+  }
 
-    // Deduplication signature. Uses the same four facts the source record hash
-    // is built from, so a duplicate here is exactly a duplicate there.
-    const signature = [
-      record.patientIdentifier?.trim().toUpperCase() ?? "",
-      record.specimenNumber?.trim().toUpperCase() ?? "",
-      record.specimenDate ? record.specimenDate.toISOString().slice(0, 10) : "",
-      record.organismCode ?? "",
-    ].join("|");
-    if (record.patientIdentifier && record.specimenDate) {
-      const earlier = seenSignatures.get(signature);
-      if (earlier) {
-        add(
-          "duplicate_record",
-          signature,
-          null,
-          `${ISSUE_TITLES.duplicate_record} The first is row ${earlier}. Only one will be counted.`,
-        );
-      } else {
-        seenSignatures.set(signature, String(record.rowIndex));
-      }
+  // Repeats last, because which copy counts depends on the rest: a copy that
+  // can upload is preferred to one held back, and among those the same rule
+  // the upload applies (see identity.ts), so the row this names as counted is
+  // the row that is sent.
+  const blocked = new Set(
+    issues.filter((issue) => issue.severity === "blocking").map((issue) => issue.rowKey),
+  );
+  const newest = newestCopyFirst<AppliedRecord>(dataset.sources);
+  const { repeats } = collapseRepeats(dataset.records, (record) => [
+    blocked.has(record.key) ? 0 : 1,
+    ...newest(record),
+  ]);
+  for (const group of repeats) {
+    const where = describeRow(group.kept, dataset.sources);
+    for (const other of group.others) {
+      flagged.set(other.key, other);
+      issues.push({
+        rowKey: other.key,
+        rowIndex: other.rowIndex,
+        severity: LABELS.duplicate_record.severity,
+        code: "duplicate_record",
+        field: LABELS.duplicate_record.field,
+        message: group.differ
+          ? `The same isolate as ${where}, with different results. Only ${where} is counted and uploaded. Correct or delete the copy that is wrong in WHONET.`
+          : `The same isolate as ${where}. Counted once, from that row.`,
+        readingColumn: null,
+        currentValue: group.identity,
+        suggestion: null,
+      });
     }
   }
 
   return summarise(issues, dataset.records.length, flagged);
+}
+
+/** "row 12 of WHO-SECH-2026.sqlite", or just "row 12" with only one file. */
+function describeRow(record: AppliedRecord, sources: AppliedDataset["sources"]): string {
+  const readable = sources.filter((source) => source.problem === null);
+  if (readable.length <= 1) return `row ${record.rowIndex}`;
+  const source = sourceOfKey(record.key, sources);
+  return source ? `row ${record.rowIndex} of ${source.label}` : `row ${record.rowIndex}`;
 }
 
 function checkDate(
@@ -506,4 +524,57 @@ export function uploadableRecords(
 ): AppliedRecord[] {
   const blocked = new Set(report.blockedRowKeys);
   return dataset.records.filter((record) => !blocked.has(record.key));
+}
+
+/**
+ * What is counted and sent: the uploadable rows, one per isolate.
+ *
+ * Everything that counts or transmits reads through this — the waiting
+ * figure, the batch, the laboratory's own analysis — so a repeated row is
+ * counted once everywhere, and always the same copy of it.
+ */
+export function distinctUploadable(
+  dataset: AppliedDataset,
+  report: ValidationReport,
+): AppliedRecord[] {
+  return collapseRepeats(uploadableRecords(dataset, report), newestCopyFirst(dataset.sources))
+    .kept;
+}
+
+/**
+ * How the rows in WHONET become the isolates the platform counts.
+ *
+ * `rows` is every isolate row the files hold. Repeated copies of one isolate
+ * collapse to `isolates`, which divide without remainder into those that can
+ * go (`ready`, at least one copy clean) and those held here until a person
+ * fixes them (`keptHere`). These are the figures a laboratory compares with
+ * the platform's, and they add up by construction.
+ */
+export interface IsolateCounts {
+  rows: number;
+  /** Rows that are another copy of an isolate already counted. */
+  repeatedRows: number;
+  /** Of those isolates held more than once, how many copies disagree. */
+  conflicting: number;
+  isolates: number;
+  ready: number;
+  keptHere: number;
+}
+
+export function isolateCounts(dataset: AppliedDataset, report: ValidationReport): IsolateCounts {
+  const blocked = new Set(report.blockedRowKeys);
+  const { kept, repeats } = collapseRepeats(dataset.records, (record) => [
+    blocked.has(record.key) ? 0 : 1,
+  ]);
+  // A group is ready if any copy is clean; the rank puts a clean copy first,
+  // so the kept row is clean exactly when one exists.
+  const keptHere = kept.filter((record) => blocked.has(record.key)).length;
+  return {
+    rows: dataset.records.length,
+    repeatedRows: dataset.records.length - kept.length,
+    conflicting: repeats.filter((group) => group.differ).length,
+    isolates: kept.length,
+    ready: kept.length - keptHere,
+    keptHere,
+  };
 }

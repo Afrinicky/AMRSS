@@ -40,7 +40,13 @@ import { applyCorrections, type AppliedDataset, type CorrectionBook } from "../c
 import { BreakpointIndex, coverageReport, type CoverageReport } from "../core/interpret";
 import type { LocalStore, UploaderState } from "../core/store";
 import { analysisOptions, setupComplete } from "../core/store";
-import { type ValidationReport, validate } from "../core/validation";
+import {
+  distinctUploadable,
+  type IsolateCounts,
+  isolateCounts,
+  type ValidationReport,
+  validate,
+} from "../core/validation";
 import { readDatasets, type WhonetDataset, type WhonetSource } from "../core/whonet";
 
 export interface WorkspaceSnapshot {
@@ -53,6 +59,8 @@ export interface WorkspaceSnapshot {
   readAt: string | null;
   fileModifiedMs: number | null;
   recordCount: number;
+  /** Rows become isolates: see `isolateCounts`. Null until a file is read. */
+  isolates: IsolateCounts | null;
   excludedCount: number;
   excludedByReason: Record<string, number>;
   correctionCount: number;
@@ -74,6 +82,7 @@ export class Workspace {
   private applied: AppliedDataset | null = null;
   private isolates: AnalysedIsolate[] = [];
   private report: ValidationReport | null = null;
+  private counts: IsolateCounts | null = null;
   private coverage: CoverageReport | null = null;
   private index = new BreakpointIndex({
     version: null,
@@ -158,7 +167,13 @@ export class Workspace {
     const corrections: CorrectionBook = this.store.readCorrections();
     this.applied = applyCorrections(this.dataset, corrections);
     this.report = validate(this.applied, { breakpoints: this.index });
-    this.isolates = analyse(this.applied.records, this.index);
+    // The laboratory's own figures are computed over what the platform's are:
+    // one copy of each isolate, and only those that cleared the checks. A row
+    // still to be fixed is not yet a result anyone can count — a specimen
+    // dated 1945 is a typing error, not the start of the laboratory's period —
+    // and once it is fixed it joins both counts at the same moment.
+    this.isolates = analyse(distinctUploadable(this.applied, this.report), this.index);
+    this.counts = isolateCounts(this.applied, this.report);
     this.coverage = coverageReport(this.applied.records, this.index);
     this.fingerprintValue = computeFingerprint(this.applied, corrections);
 
@@ -170,6 +185,7 @@ export class Workspace {
     this.applied = null;
     this.isolates = [];
     this.report = null;
+    this.counts = null;
     this.coverage = null;
     this.problem = problem;
     this.fingerprintValue = "empty";
@@ -206,6 +222,7 @@ export class Workspace {
       readAt: this.dataset?.readAt ?? null,
       fileModifiedMs: this.dataset?.fileModifiedMs ?? null,
       recordCount: this.applied?.records.length ?? 0,
+      isolates: this.counts,
       excludedCount: this.applied?.excluded.length ?? 0,
       excludedByReason,
       correctionCount: this.applied?.correctionCount ?? 0,

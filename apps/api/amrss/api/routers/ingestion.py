@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from amrss.api.deps import ClientContext, CurrentPrincipal, DbSession
 from amrss.api.scope_resolution import assert_facility_in_scope
 from amrss.config import get_settings
-from amrss.ingestion import service
+from amrss.ingestion import service, standing
 from amrss.ingestion.contract import build_contract
 from amrss.models import Facility, UploadBatch, UploadQcFinding
 from amrss.models.enums import BatchStatus, FacilityStatus, QcFindingSeverity
@@ -73,6 +73,70 @@ def _resolve_upload_facility(
             detail="That facility is outside the scope you may submit for.",
         )
     return facility
+
+
+class FacilityStandingResponse(BaseModel):
+    facility_code: str
+    facility_name: str
+    facility_status: str
+    whonet_config_version: str | None
+    in_figures: int
+    held_new: int
+    held_corrections: int
+    batches_awaiting_review: int
+    coverage_start: str | None
+    coverage_end: str | None
+    last_accepted_upload_at: str | None
+
+
+@router.get(
+    "/facility-standing",
+    response_model=FacilityStandingResponse,
+    summary="What the platform holds and counts for one laboratory",
+)
+def read_facility_standing(
+    db: DbSession,
+    principal: CurrentPrincipal,
+    facility_code: str | None = None,
+) -> FacilityStandingResponse:
+    """The uploader's answer to "what does the platform have of ours?".
+
+    Counts only, for the one facility the caller uploads for, resolved exactly
+    as a submitted batch is: a laboratory account reads its own laboratory, an
+    authority uploading on a laboratory's behalf names it.
+    """
+    if not principal.has(Permission.UPLOAD_SUBMIT):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Requires permission: upload:submit",
+        )
+    if principal.home_facility_id is None and not facility_code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Name the facility: facility_code is required for an account not tied to one.",
+        )
+    if principal.home_facility_id is not None and not facility_code:
+        own = db.get(Facility, principal.facility_id)
+        if own is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+        facility_code = own.code
+    facility = _resolve_upload_facility(db, principal, facility_code or "")
+    found = standing.facility_standing(db, facility)
+    return FacilityStandingResponse(
+        facility_code=found.facility_code,
+        facility_name=found.facility_name,
+        facility_status=found.facility_status,
+        whonet_config_version=found.whonet_config_version,
+        in_figures=found.in_figures,
+        held_new=found.held_new,
+        held_corrections=found.held_corrections,
+        batches_awaiting_review=found.batches_awaiting_review,
+        coverage_start=found.coverage_start.isoformat() if found.coverage_start else None,
+        coverage_end=found.coverage_end.isoformat() if found.coverage_end else None,
+        last_accepted_upload_at=(
+            found.last_accepted_upload_at.isoformat() if found.last_accepted_upload_at else None
+        ),
+    )
 
 
 class FindingResponse(BaseModel):

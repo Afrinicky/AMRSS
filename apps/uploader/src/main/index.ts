@@ -156,7 +156,7 @@ import {
   type UploaderState,
   verifyLog,
 } from "../core/store";
-import { uploadableRecords } from "../core/validation";
+import { distinctUploadable } from "../core/validation";
 import {
   mappingProblems,
   shippedHeaders,
@@ -521,7 +521,7 @@ function waitingCount(): WaitingCount | null {
   if (waitingCache?.key === key) return waitingCache.value;
 
   try {
-    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
+    const sources = toSourceIsolates(distinctUploadable(dataset, report), state.profile);
     const floor = historyFloor(state);
     // Counting must not mint a salt. A facility that has never transmitted has
     // none, and no keyring either, so every record it holds is waiting.
@@ -705,19 +705,16 @@ function liveSummary(): {
   stateText: string;
   waiting: number | null;
   lastUploadAt: string | null;
-  sentToday: number;
+  /** The platform's own count for this laboratory, as Home shows it. */
+  onPlatform: number | null;
 } {
   const state = store.read();
-  const today = new Date().toISOString().slice(0, 10);
-  const sentToday = state.log
-    .filter((entry) => entry.timestamp.slice(0, 10) === today && entry.status !== "failed")
-    .reduce((total, entry) => total + entry.recordCount, 0);
   const waiting = waitingCount()?.total ?? null;
   const summary = {
     facility: state.facilityName ?? state.facilityCode,
     waiting,
     lastUploadAt: state.lastSyncAt,
-    sentToday,
+    onPlatform: currentStanding(state)?.inFigures ?? null,
   };
   if (!setupComplete(state)) return { ...summary, state: "not_set_up", stateText: "Not set up" };
   if (!session.current) return { ...summary, state: "signed_out", stateText: "Sign-in needed" };
@@ -1198,6 +1195,14 @@ function startConnectivityMonitor(): void {
     // for as long as it runs.
     if (result.online) await session.keepAlive(state.apiUrl);
 
+    if (
+      result.online &&
+      session.isOnline &&
+      (Date.now() - lastStandingAt > STANDING_REFRESH_MS || !currentStanding(store.read()))
+    ) {
+      await refreshStanding();
+    }
+
     // The platform's dictionary, age groups and headers, asked for again on
     // a timer: a change made online takes effect here without anybody
     // signing in again.
@@ -1658,6 +1663,7 @@ function statusPayload(state: UploaderState) {
     // to "how many are ready to upload": the clean records Validation counts
     // are mostly on the platform already.
     pending: waitingCount(),
+    platformStanding: currentStanding(state),
     automation: {
       lastAttempt: state.lastAutomaticAttempt,
       lastChangeAt: new Date(lastDataChangeAt).toISOString(),
@@ -1728,6 +1734,11 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     reloadAndNotify("settings");
   }
   if (patch.connectivity !== undefined || patch.apiUrl !== undefined) startConnectivityMonitor();
+  // Another laboratory's count is not this one's: ask for the new one now,
+  // rather than show "not read yet" until the next connectivity tick.
+  if (patch.facilityCode !== undefined && patch.facilityCode !== previous.facilityCode) {
+    void refreshStanding();
+  }
 
   if (patch.prompt !== undefined) {
     // A prompt turned off should go away now, not at the end of its own
@@ -1802,6 +1813,82 @@ async function refreshReportingThreshold(): Promise<boolean> {
     reportingThreshold: { ...result.data, readAt: new Date().toISOString() },
   });
   return before !== result.data.minimumIsolates;
+}
+
+/** How often the platform's count for this laboratory is asked for again. */
+const STANDING_REFRESH_MS = 2 * 60 * 1000;
+let lastStandingAt = 0;
+
+/**
+ * Ask the platform what it holds and counts for this laboratory.
+ *
+ * The only honest source for "on the platform". What this computer sent is
+ * not what the platform counts: a batch held for review is not counted until
+ * somebody accepts it, and a correction waits beside the figure it replaces.
+ * The website reads the same count, so the two cannot disagree.
+ *
+ * Quiet on failure, like every other platform read: the last answer stays on
+ * screen, dated.
+ */
+async function refreshStanding(): Promise<void> {
+  const state = store.read();
+  // Only a question actually asked starts the interval: a call made before
+  // the facility was known must not hold the answer back for two minutes.
+  if (!session.isOnline || !state.facilityCode) return;
+  lastStandingAt = Date.now();
+  const result = await platform.facilityStanding(state.facilityCode);
+  if (!result.ok) return;
+  const latest = store.read();
+  store.write({
+    ...latest,
+    platformStanding: { ...result.data, readAt: new Date().toISOString() },
+    // The configuration every batch is checked against. An account tied to no
+    // single laboratory gets no facility at sign-in, so without this its
+    // batches declared none and were all held as a configuration mismatch.
+    // Same rule as at sign-in: only when the platform states one.
+    whonetConfigVersion: result.data.whonetConfigVersion ?? latest.whonetConfigVersion,
+  });
+  await refreshBatchOutcomes();
+  send("amrss:status", statusPayload(store.read()));
+  refreshLive();
+}
+
+/** Platform states an upload can still move out of. */
+const UNDECIDED = new Set(["staged", "qc_hold", "quarantined"]);
+
+/**
+ * Ask what became of uploads that were held when they were sent.
+ *
+ * Without this the history said "Held for review" for ever, beside an "on the
+ * platform" figure that already counted the batch once a reviewer accepted
+ * it: the same upload described two ways on one screen. Only the few still
+ * undecided are asked about, newest first.
+ */
+async function refreshBatchOutcomes(): Promise<void> {
+  const state = store.read();
+  const outcomes = state.batchOutcomes ?? {};
+  const open = state.log
+    .filter((entry) => entry.batchId && UNDECIDED.has(outcomes[entry.batchId] ?? entry.status))
+    .slice(-20)
+    .reverse();
+  if (open.length === 0) return;
+  const next = { ...outcomes };
+  let changed = false;
+  for (const entry of open) {
+    const result = await platform.batch(entry.batchId!);
+    if (!result.ok) continue;
+    if (next[entry.batchId!] !== result.data.status) {
+      next[entry.batchId!] = result.data.status;
+      changed = true;
+    }
+  }
+  if (changed) store.write({ ...store.read(), batchOutcomes: next });
+}
+
+/** The cached standing, where it is about the facility now configured. */
+function currentStanding(state: UploaderState) {
+  const standing = state.platformStanding;
+  return standing && standing.facilityCode === state.facilityCode ? standing : null;
 }
 
 /** How often the platform's dictionary, contract and headers are re-read. */
@@ -2131,6 +2218,7 @@ async function afterSignIn(online: boolean): Promise<void> {
     await syncPlatformVocabulary();
   }
   if (profile) adoptFacilityIdentity(profile.facility);
+  if (online) await refreshStanding();
   reloadAndNotify("sign-in");
 }
 
@@ -3698,7 +3786,7 @@ async function prepareBatch(
   try {
     // Only records that cleared validation. A blocked row stays at the
     // laboratory until it is fixed, and uploads on a later run.
-    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
+    const sources = toSourceIsolates(distinctUploadable(dataset, report), state.profile);
     const floor = historyFloor(state);
 
     const keyring = store.openKeyring(salt);
@@ -3815,6 +3903,9 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   }
   store.write(state);
   pending = null;
+  // The platform's own count, now that it has the batch: what the screens
+  // show as "on the platform" is the figure the website shows.
+  if (result.ok) await refreshStanding();
   // What is waiting now is the baseline for the next change WHONET makes.
   // Left at its pre-upload figure, results entered after this upload would
   // count as fewer than before: never announced, and never arming the prompt.

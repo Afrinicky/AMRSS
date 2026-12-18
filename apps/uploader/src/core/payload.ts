@@ -24,7 +24,7 @@ import {
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.7.0";
+export const UPLOADER_VERSION = "0.7.1";
 
 export interface QcAttestationInput {
   periodStart: Date;
@@ -119,6 +119,8 @@ export interface BuiltBatch {
     /** Records still to refresh after this batch, held for the next. */
     regroupedDeferred: number;
     skippedAsAlreadySent: number;
+    /** Another copy of a record already in this batch. */
+    skippedAsRepeated: number;
     /** Held back by the facility's own history window, not by validation. */
     skippedBeforeHistoryStart: number;
     coverageStart: string;
@@ -207,6 +209,8 @@ export interface WaitingCount {
   regrouped: number;
   /** Records the platform already holds exactly as they are here. */
   alreadySent: number;
+  /** Dated before the history this facility contributes, so never sent. */
+  beforeHistoryStart: number;
 }
 
 export function countWaiting(
@@ -229,10 +233,31 @@ export function countWaiting(
   },
 ): WaitingCount {
   const floor = options.earliestSpecimenDate ? toIsoDate(options.earliestSpecimenDate) : null;
-  const counted: WaitingCount = { total: 0, fresh: 0, amended: 0, regrouped: 0, alreadySent: 0 };
+  const counted: WaitingCount = {
+    total: 0,
+    fresh: 0,
+    amended: 0,
+    regrouped: 0,
+    alreadySent: 0,
+    beforeHistoryStart: 0,
+  };
+
+  // The same guarantee as `buildBatch`: one count per record, the first copy.
+  const seen = new Set<string>();
 
   for (const source of sources) {
-    if (floor && toIsoDate(source.specimenDate) < floor) continue;
+    if (floor && toIsoDate(source.specimenDate) < floor) {
+      counted.beforeHistoryStart += 1;
+      continue;
+    }
+    const identity = [
+      normaliseIdentifier(source.patientIdentifier),
+      source.specimenNumber?.trim().toUpperCase() ?? "",
+      toIsoDate(source.specimenDate),
+      source.organismCode.trim().toLowerCase(),
+    ].join("|");
+    if (seen.has(identity)) continue;
+    seen.add(identity);
 
     const key = options.known.get(normaliseIdentifier(source.patientIdentifier));
     if (key === undefined) {
@@ -298,12 +323,27 @@ export function buildBatch(
     ? toIsoDate(options.earliestSpecimenDate)
     : null;
 
+  // One record per identity, whatever the caller passed. The callers collapse
+  // repeated rows before this (see identity.ts); this is the guarantee behind
+  // it, because two copies of one record in a batch are what made the sent
+  // ledger alternate between them and resend one on every run.
+  const included = new Set<string>();
+  let repeated = 0;
+
   for (const source of sources) {
     if (floor && toIsoDate(source.specimenDate) < floor) {
       beforeHistoryStart += 1;
       continue;
     }
     const record = deidentify(source, options);
+    // Registered before the sent check, not after it: a copy the platform
+    // already holds is still the copy, and a second copy of the same record
+    // that disagrees with it is a repeat, not a correction.
+    if (included.has(record.source_record_hash)) {
+      repeated += 1;
+      continue;
+    }
+    included.add(record.source_record_hash);
     if (options.alreadySent?.has(record.source_record_hash)) {
       const state = classifySent(
         record,
@@ -392,6 +432,7 @@ export function buildBatch(
       newCount: isolates.length - amended - regrouped,
       regroupedDeferred: deferred,
       skippedAsAlreadySent: skipped,
+      skippedAsRepeated: repeated,
       skippedBeforeHistoryStart: beforeHistoryStart,
       coverageStart: document.coverage_start,
       coverageEnd: document.coverage_end,

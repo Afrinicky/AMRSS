@@ -119,6 +119,7 @@ export interface WorkspaceSnapshot {
   readAt: string | null;
   fileModifiedMs: number | null;
   recordCount: number;
+  isolates: IsolateCounts | null;
   excludedCount: number;
   excludedByReason: Record<string, number>;
   correctionCount: number;
@@ -236,6 +237,8 @@ export interface Status {
   approvalCurrent: boolean;
   /** What the platform does not have yet. Null before a file is read. */
   pending: PendingCount | null;
+  /** Null until the platform has been asked, or for another facility. */
+  platformStanding: PlatformStanding | null;
   automation: {
     lastAttempt: AutomaticAttempt | null;
     lastChangeAt: string;
@@ -265,6 +268,33 @@ export interface PendingCount {
   amended: number;
   regrouped: number;
   alreadySent: number;
+  beforeHistoryStart: number;
+}
+
+/** What the platform holds and counts for this laboratory, as it last said. */
+export interface PlatformStanding {
+  facilityCode: string;
+  facilityName: string;
+  facilityStatus: string;
+  whonetConfigVersion?: string | null;
+  inFigures: number;
+  heldNew: number;
+  heldCorrections: number;
+  batchesAwaitingReview: number;
+  coverageStart: string | null;
+  coverageEnd: string | null;
+  lastAcceptedUploadAt: string | null;
+  readAt: string;
+}
+
+/** How WHONET's rows become the isolates the platform counts. */
+export interface IsolateCounts {
+  rows: number;
+  repeatedRows: number;
+  conflicting: number;
+  isolates: number;
+  ready: number;
+  keptHere: number;
 }
 
 /** The last time the uploader tried to send on its own, and how it went. */
@@ -384,6 +414,8 @@ export interface Settings {
   offlineGraceDays: number;
   includeUntestedIsolates: boolean;
   log: UploadLogEntry[];
+  /** Where a batch stands now, by batch id, where it has moved since sending. */
+  batchOutcomes: Record<string, string>;
   hasSalt: boolean;
   stateDirectory: string;
   profile: Record<string, unknown> | null;
@@ -1370,7 +1402,7 @@ export interface LiveSummary {
   stateText: string;
   waiting: number | null;
   lastUploadAt: string | null;
-  sentToday: number;
+  onPlatform: number | null;
 }
 
 /** What the corner prompt draws itself from. */

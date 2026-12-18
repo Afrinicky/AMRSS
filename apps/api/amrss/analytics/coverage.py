@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from amrss.analytics.query import latest_accepted_revision
 from amrss.models import District, Facility, Isolate, UploadBatch
 from amrss.models.enums import BatchStatus, FacilityStatus, UploadSchedule
 
@@ -190,7 +191,7 @@ def summarise_coverage(
             .join(District, District.id == Facility.district_id)
             .where(
                 UploadBatch.status == BatchStatus.ACCEPTED,
-                Isolate.superseded_at.is_(None),
+                latest_accepted_revision(),
                 Isolate.specimen_date >= month_start,
                 *(
                     [District.regional_block_id == regional_block_id]

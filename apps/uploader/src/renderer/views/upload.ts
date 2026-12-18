@@ -9,7 +9,7 @@
  * send is the facility's consent to contribute what is listed.
  */
 
-import { api, type UploadLogEntry } from "../api.js";
+import { api, type Status, type UploadLogEntry } from "../api.js";
 import type { ViewContext } from "../app.js";
 import {
   badge,
@@ -229,7 +229,7 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
           className: "facts",
           children: [
             fact("Waiting", count(waiting)),
-            fact("Already on the platform", count(status.pending?.alreadySent ?? null)),
+            fact("On the platform", status.platformStanding ? count(status.platformStanding.inFigures) : "—"),
             fact("Last upload", status.lastSyncAt ? relativeTime(status.lastSyncAt) : "Not yet"),
             fact("Facility", status.facility.code ?? "—"),
           ],
@@ -244,6 +244,9 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
   );
   drawOutcome();
 
+  const ledger = reconciliation(status);
+  if (ledger) host.append(ledger);
+
   host.append(
     card(
       "History",
@@ -253,22 +256,123 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
           { label: "Sent", value: (entry) => dateTime(entry.timestamp) },
           { label: "Results", value: (entry) => count(entry.recordCount), numeric: true },
           { label: "Period", value: (entry) => `${entry.coverageStart} – ${entry.coverageEnd}` },
-          { label: "Outcome", value: (entry) => outcomeBadge(entry.status) },
+          {
+            label: "Outcome",
+            value: (entry) =>
+              outcomeBadge((entry.batchId && settings.batchOutcomes?.[entry.batchId]) || entry.status),
+          },
           { label: "How", value: (entry) => (entry.trigger === "automatic" ? "Automatic" : "Manual") },
           {
             label: "Detail",
-            value: (entry) =>
-              el("span", {
-                className: "clamp",
-                text: entry.message,
-                title: entry.message,
-              }),
+            value: (entry) => {
+              const now = entry.batchId ? settings.batchOutcomes?.[entry.batchId] : undefined;
+              const text = now && now !== entry.status ? `${LATER[now] ?? ""} ${entry.message}`.trim() : entry.message;
+              return el("span", { className: "clamp", text, title: text });
+            },
           },
         ],
         log,
         "Nothing has been uploaded from this computer yet.",
       ),
     ),
+  );
+}
+
+/**
+ * How the rows in WHONET become the platform's figure, line by line.
+ *
+ * Every subtraction is named, and each subtotal is the sum of the lines under
+ * it, so a laboratory comparing this computer with the website can see where
+ * every result is. Where the platform's count and this computer's do not
+ * agree, the difference is stated, not hidden.
+ */
+function reconciliation(status: Status): HTMLElement | null {
+  const isolates = status.workspace.isolates;
+  const pending = status.pending;
+  if (!isolates || !pending) return null;
+  const standing = status.platformStanding;
+
+  type Line = { label: string; value: number; sign?: "−"; tone?: "total" | "sub" };
+  const lines: Line[] = [{ label: "Rows in WHONET", value: isolates.rows }];
+  if (isolates.repeatedRows > 0) {
+    lines.push({ label: "Repeated rows, counted once", value: isolates.repeatedRows, sign: "−" });
+  }
+  lines.push({ label: "Isolates", value: isolates.isolates, tone: "total" });
+  if (isolates.keptHere > 0) {
+    lines.push({ label: "Kept here until fixed", value: isolates.keptHere, sign: "−" });
+  }
+  if (pending.beforeHistoryStart > 0) {
+    lines.push({ label: "Before the history start date", value: pending.beforeHistoryStart, sign: "−" });
+  }
+  const outgoing = pending.alreadySent + pending.total;
+  lines.push({ label: "For the platform", value: outgoing, tone: "total" });
+  // Three parts that sum to the total: a record is up to date on the
+  // platform, uploaded and since corrected, or not uploaded at all.
+  lines.push({ label: "Up to date on the platform", value: pending.alreadySent, tone: "sub" });
+  if (pending.amended + pending.regrouped > 0) {
+    lines.push({ label: "Corrected since, waiting", value: pending.amended + pending.regrouped, tone: "sub" });
+  }
+  lines.push({ label: "New, waiting to upload", value: pending.fresh, tone: "sub" });
+
+  const rows = lines.map((line) =>
+    el("div", {
+      className: `ledger-row${line.tone ? ` ${line.tone}` : ""}`,
+      children: [
+        el("span", { className: "ledger-label", text: line.label }),
+        el("span", { className: "ledger-value", text: `${line.sign ? `${line.sign} ` : ""}${count(line.value)}` }),
+      ],
+    }),
+  );
+
+  const platformRows: HTMLElement[] = [];
+  let difference: HTMLElement | null = null;
+  if (standing) {
+    const held = standing.heldNew + standing.heldCorrections;
+    const platformLines: Line[] = [{ label: "In the platform's figures", value: standing.inFigures, tone: "total" }];
+    if (held > 0) platformLines.push({ label: "Held for review", value: held, tone: "sub" });
+    for (const line of platformLines) {
+      platformRows.push(
+        el("div", {
+          className: `ledger-row${line.tone ? ` ${line.tone}` : ""}`,
+          children: [
+            el("span", { className: "ledger-label", text: line.label }),
+            el("span", { className: "ledger-value", text: count(line.value) }),
+          ],
+        }),
+      );
+    }
+    const uploaded = pending.alreadySent + pending.amended + pending.regrouped;
+    const holds = standing.inFigures + standing.heldNew;
+    if (holds !== uploaded) {
+      const gap = Math.abs(holds - uploaded);
+      difference = notice(
+        "warn",
+        holds > uploaded
+          ? `The platform holds ${tally(gap, "record")} more than these WHONET files have uploaded: results uploaded earlier and since removed from WHONET, or sent from another computer.`
+          : `The platform holds ${tally(gap, "record")} fewer than these WHONET files have uploaded: a batch was rejected or retracted on the platform. Ask your Regional AMR administrator.`,
+      );
+    }
+  }
+
+  return card(
+    "How the numbers add up",
+    undefined,
+    el("div", {
+      className: "ledger",
+      children: [
+        el("div", { className: "ledger-col", children: [el("div", { className: "ledger-head", text: "This computer" }), ...rows] }),
+        el("div", {
+          className: "ledger-col",
+          children: [
+            el("div", { className: "ledger-head", text: "AMRSS platform" }),
+            ...(standing
+              ? [...platformRows, el("div", { className: "ledger-note", text: `Read ${relativeTime(standing.readAt)}` })]
+              : [el("div", { className: "ledger-note", text: "Not read yet. It is read when this computer is online." })]),
+          ],
+        }),
+      ],
+    }),
+    difference,
   );
 }
 
@@ -282,9 +386,21 @@ function fact(label: string, value: string): HTMLElement {
 function outcomeBadge(status: string): HTMLElement {
   if (status === "failed") return badge("bad", "Not sent");
   if (status === "qc_hold") return badge("warn", "Held for review");
+  if (status === "staged") return badge("warn", "Being checked");
+  if (status === "quarantined") return badge("warn", "Quarantined");
   if (status === "rejected") return badge("bad", "Rejected");
+  if (status === "retracted") return badge("bad", "Retracted");
   return badge("ok", status === "accepted" ? "Accepted" : status.replaceAll("_", " "));
 }
+
+/** What a reviewer did after the upload was logged, said before the message
+ * the platform gave at the time. */
+const LATER: Record<string, string> = {
+  accepted: "Accepted on review.",
+  rejected: "Rejected on review.",
+  retracted: "Retracted on the platform.",
+  quarantined: "Quarantined on the platform.",
+};
 
 /**
  * The way out of a refusal.

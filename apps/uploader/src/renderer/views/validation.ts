@@ -74,20 +74,29 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
     return;
   }
 
+  const isolates = context.status.workspace.isolates;
   host.append(
     statRow(
-      stat("Records examined", count(report.recordsExamined)),
+      stat(
+        "Rows checked",
+        count(report.recordsExamined),
+        isolates && isolates.repeatedRows > 0
+          ? `${count(isolates.isolates)} isolates · ${count(isolates.repeatedRows)} repeated`
+          : undefined,
+      ),
       stat(
         "Waiting to upload",
         count(context.status.pending?.total ?? null),
         context.status.pending
-          ? `${count(context.status.pending.alreadySent)} already on the platform`
-          : "records the platform does not have yet",
+          ? `${count(context.status.pending.alreadySent)} up to date on the platform`
+          : undefined,
       ),
+      // Rows, as on Home and on the menu badge: the number a person works
+      // down. One row can carry several findings, which is the detail.
       stat(
         "Must fix",
-        count(report.blocking),
-        `${tally(report.blockedRowKeys.length, "record")} held back`,
+        count(report.blockedRowKeys.length),
+        `${tally(report.blocking, "finding")}`,
       ),
       stat("Advisory", count(report.advisory), "uploads as recorded"),
     ),

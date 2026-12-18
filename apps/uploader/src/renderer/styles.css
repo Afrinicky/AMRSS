@@ -4246,6 +4246,54 @@ button.map-chip:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
+/* How the numbers add up: two columns, this computer beside the platform,
+   each a short ledger whose subtotals are the sum of the lines under them. */
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px 40px;
+}
+
+.ledger-head {
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ink-muted);
+}
+
+.ledger-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.ledger-row.total {
+  font-weight: 640;
+}
+
+.ledger-row.sub .ledger-label {
+  padding-left: 16px;
+  color: var(--ink-muted);
+}
+
+.ledger-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ledger-note {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.ledger + .notice {
+  margin-top: 14px;
+}
+
 .upload-summary > .notice,
 .upload-summary > button,
 .preview {
