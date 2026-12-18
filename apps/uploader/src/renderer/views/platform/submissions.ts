@@ -43,7 +43,6 @@ export async function renderSubmissions(host: HTMLElement, context: ViewContext)
         el("div", {
           children: [
             el("h2", { text: "Submissions" }),
-            el("p", { text: "What laboratories have sent, and what is waiting on your decision." }),
           ],
         }),
       ],

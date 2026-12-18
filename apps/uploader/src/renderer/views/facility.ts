@@ -75,11 +75,6 @@ export async function renderFacility(host: HTMLElement, context: ViewContext): P
         el("div", {
           children: [
             el("h2", { text: "Facility register" }),
-            el("p", {
-              text: mayApprove
-                ? "What the platform holds about the laboratories you oversee, and the corrections they have proposed."
-                : "What the platform holds about this laboratory. Corrections are sent for approval.",
-            }),
           ],
         }),
       ],
@@ -94,7 +89,7 @@ export async function renderFacility(host: HTMLElement, context: ViewContext): P
     host.append(
       card(
         "This laboratory",
-        "Held by the platform. The uploader takes these from it at every sign-in.",
+        undefined,
         definitionList([
           ["Facility code", status.facility.code],
           ["Facility name", status.facility.name],

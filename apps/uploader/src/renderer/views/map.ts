@@ -151,10 +151,6 @@ function heading(): HTMLElement {
       el("div", {
         children: [
           el("h2", { text: "Surveillance map" }),
-          el("p", {
-            text: "Where the results are coming from and what they show. Point at a place for "
-              + "the figures behind its colour; click it to go in.",
-          }),
         ],
       }),
     ],

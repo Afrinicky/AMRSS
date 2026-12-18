@@ -1349,6 +1349,8 @@ export interface Bridge {
   liveClear(): Promise<boolean>;
   liveClose(): Promise<boolean>;
   liveOpenUploader(): Promise<boolean>;
+  /** Open the live upload window, as the tray icon does. */
+  liveOpen(): Promise<boolean>;
   onLiveEvent(listener: (event: LiveEvent) => void): () => void;
   onLiveSummary(listener: (summary: LiveSummary) => void): () => void;
 }

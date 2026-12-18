@@ -187,6 +187,7 @@ contextBridge.exposeInMainWorld("amrss", {
   liveClear: () => ipcRenderer.invoke("live:clear"),
   liveClose: () => ipcRenderer.invoke("live:close"),
   liveOpenUploader: () => ipcRenderer.invoke("live:openUploader"),
+  liveOpen: () => ipcRenderer.invoke("live:open"),
   onLiveEvent: (listener: Listener) => subscribe("live:event", listener),
   onLiveSummary: (listener: Listener) => subscribe("live:summary", listener),
 });

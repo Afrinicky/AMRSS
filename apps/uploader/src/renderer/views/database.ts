@@ -53,10 +53,7 @@ export async function renderDatabase(host: HTMLElement, context: ViewContext): P
       children: [
         el("div", {
           children: [
-            el("h2", { text: "Database" }),
-            el("p", {
-              text: "Your WHONET data, read live from the file. Interpretations are computed here from the loaded breakpoint table; switch to the recorded values to see exactly what was typed at the bench.",
-            }),
+            el("h2", { text: "Records" }),
           ],
         }),
         el("div", {

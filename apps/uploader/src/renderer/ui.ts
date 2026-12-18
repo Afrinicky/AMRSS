@@ -239,19 +239,90 @@ export function sirCell(category: string | null, title?: string): HTMLElement {
 
 /* --- Inputs ------------------------------------------------------------- */
 
+let fieldSequence = 0;
+
+/**
+ * A labelled control.
+ *
+ * The label is tied to its control with `for`, so clicking the words focuses
+ * the box and a screen reader announces what the box is for. Without it every
+ * input in the application was anonymous to assistive technology.
+ */
 export function field(
   label: string,
   input: HTMLElement,
   help?: string,
 ): HTMLElement {
+  const labelNode = el("label", { text: label });
+  linkLabel(labelNode, input);
   return el("div", {
     className: "field",
+    children: [labelNode, input, help ? el("div", { className: "help", text: help }) : null],
+  });
+}
+
+/** Point a label at the first form control in `input`, giving it an id if it
+ * has none. Exported for the screens that build their fields by hand. */
+export function linkLabel(label: HTMLLabelElement, input: HTMLElement): void {
+  const control =
+    input instanceof HTMLInputElement ||
+    input instanceof HTMLSelectElement ||
+    input instanceof HTMLTextAreaElement
+      ? input
+      : input.querySelector<HTMLElement>("input, select, textarea");
+  if (!control) return;
+  if (!control.id) control.id = `field-${++fieldSequence}`;
+  label.htmlFor = control.id;
+}
+
+/** A screen's title and its actions, primary last. No description: what a
+ * screen is for is said by its title and by what is on it. */
+export function pageHead(title: string, ...actions: Array<HTMLElement | null>): HTMLElement {
+  return el("div", {
+    className: "page-head",
     children: [
-      el("label", { text: label }),
-      input,
-      help ? el("div", { className: "help", text: help }) : null,
+      el("h2", { text: title }),
+      el("div", { className: "page-actions", children: actions }),
     ],
   });
+}
+
+/**
+ * The AMRSS mark: an antimicrobial disk, its zone of inhibition, and colonies
+ * growing beyond it. The same drawing as the website's, so the two share a
+ * face.
+ */
+export function cultureMark(): SVGElement {
+  const node = svg("svg", { viewBox: "0 0 32 32", role: "img", "aria-label": "AMRSS" });
+  node.append(
+    svg("circle", { cx: 16, cy: 16, r: 14, fill: "currentColor", opacity: 0.14 }),
+    svg("circle", { cx: 16, cy: 16, r: 14, fill: "none", stroke: "currentColor", "stroke-width": 1.5, opacity: 0.55 }),
+    svg("circle", { cx: 16, cy: 16, r: 6.5, fill: "none", stroke: "var(--accent)", "stroke-width": 1, "stroke-dasharray": "2 2", opacity: 0.85 }),
+    svg("circle", { cx: 16, cy: 16, r: 2.6, fill: "var(--accent)" }),
+    svg("circle", { cx: 8.4, cy: 10.5, r: 1.5, fill: "currentColor", opacity: 0.75 }),
+    svg("circle", { cx: 24, cy: 11.5, r: 1.2, fill: "currentColor", opacity: 0.6 }),
+    svg("circle", { cx: 9.5, cy: 22.5, r: 1.3, fill: "currentColor", opacity: 0.65 }),
+    svg("circle", { cx: 23, cy: 22, r: 1.6, fill: "currentColor", opacity: 0.7 }),
+  );
+  return node;
+}
+
+/* --- Theme -------------------------------------------------------------- */
+
+export type Theme = "light" | "dark";
+const THEME_KEY = "amrss.theme";
+
+/** Light unless somebody chose dark on this computer. Not the operating
+ * system's setting: the figures here are compared with printed antibiograms
+ * and with the website, and both are light. */
+export function currentTheme(): Theme {
+  return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+}
+
+export function applyTheme(theme: Theme = currentTheme()): void {
+  localStorage.setItem(THEME_KEY, theme);
+  if (theme === "dark") document.documentElement.dataset.theme = "dark";
+  else delete document.documentElement.dataset.theme;
 }
 
 export function textInput(

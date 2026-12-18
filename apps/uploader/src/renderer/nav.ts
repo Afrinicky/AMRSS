@@ -53,6 +53,10 @@ export interface NavItem {
    * pictogram of a laboratory means nothing at 18 pixels, whereas a consistent
    * set of simple shapes gives each module a position the eye learns. */
   icon: string;
+  /** Other routes that are part of this entry: the analysis tabs, and the
+   * upload history that now lives on the Uploads screen. The entry is marked
+   * as current on any of them. */
+  also?: string[];
   /** Shown when any of these is held. Absent means everyone. */
   needs?: Permission[];
   /** Shown only when this machine is set up as a laboratory workstation. */
@@ -69,32 +73,47 @@ export interface NavItem {
 }
 
 export interface NavGroup {
-  group: string;
+  /** Null for the laboratory's own group, which leads and needs no heading. */
+  group: string | null;
   items: NavItem[];
 }
 
+/** The five analysis views, shown as tabs of one screen. */
+export const ANALYSIS_TABS: Array<{ route: string; label: string }> = [
+  { route: "antibiogram", label: "Antibiogram" },
+  { route: "organisms", label: "Organisms" },
+  { route: "antibiotics", label: "Antimicrobials" },
+  { route: "specimens", label: "Specimens & sites" },
+  { route: "trends", label: "Trends" },
+];
+
+/**
+ * The menu.
+ *
+ * A laboratory's day is five places — what is happening, the records, what
+ * needs fixing, what has gone up, and what the data says — so those five lead
+ * and carry no heading. Everything else is somebody else's work or something
+ * opened rarely, and is grouped below them.
+ */
 export const NAV: NavGroup[] = [
   {
-    group: "Laboratory",
+    group: null,
     items: [
-      { route: "dashboard", label: "Dashboard", icon: "grid", laboratory: true },
-      { route: "database", label: "Isolates", icon: "rows", laboratory: true },
-      { route: "validation", label: "Validation", icon: "check", laboratory: true },
-      { route: "upload", label: "Submit", icon: "upload", laboratory: true },
+      { route: "dashboard", label: "Home", icon: "home", laboratory: true },
+      { route: "database", label: "Records", icon: "rows", laboratory: true },
+      { route: "validation", label: "Checks", icon: "check", laboratory: true },
+      { route: "upload", label: "Uploads", icon: "upload", laboratory: true, also: ["history"] },
+      {
+        route: "antibiogram",
+        label: "Analysis",
+        icon: "matrix",
+        laboratory: true,
+        also: ANALYSIS_TABS.map((tab) => tab.route),
+      },
     ],
   },
   {
-    group: "Analysis",
-    items: [
-      { route: "antibiogram", label: "Antibiogram", icon: "matrix", laboratory: true },
-      { route: "organisms", label: "Organisms", icon: "cell", laboratory: true },
-      { route: "antibiotics", label: "Antimicrobials", icon: "flask", laboratory: true },
-      { route: "specimens", label: "Specimens & sites", icon: "drop", laboratory: true },
-      { route: "trends", label: "Trends", icon: "trend", laboratory: true },
-    ],
-  },
-  {
-    group: "Surveillance platform",
+    group: "Platform",
     items: [
       // Ungated, and the only entry here that is. The map is the platform's
       // own drawing of whatever this account may read: a national account sees
@@ -141,21 +160,25 @@ export const NAV: NavGroup[] = [
     ],
   },
   {
-    group: "Reference",
+    group: "Tools",
     items: [
       // Its own module, not a settings panel: this is the table a laboratory
       // reads while it works, consulted far more often than it is configured.
       { route: "breakpoints", label: "Breakpoints", icon: "table" },
-    ],
-  },
-  {
-    group: "This computer",
-    items: [
-      { route: "history", label: "Upload history", icon: "clock", laboratory: true },
       { route: "settings", label: "Settings", icon: "sliders" },
     ],
   },
 ];
+
+/** The entry a route belongs to, for marking the menu. */
+export function navOwner(route: string): string {
+  for (const group of NAV) {
+    for (const item of group.items) {
+      if (item.route === route || item.also?.includes(route)) return item.route;
+    }
+  }
+  return route;
+}
 
 /**
  * Whether this installation is a laboratory workstation.
@@ -192,7 +215,7 @@ export function visibleNav(status: Status): NavGroup[] {
  * not their job and not their machine's purpose. */
 export function defaultRoute(status: Status): string {
   const groups = visibleNav(status);
-  if (isLaboratoryWorkstation(status)) return "dashboard";
+  if (isLaboratoryWorkstation(status)) return status.setupComplete ? "dashboard" : "setup";
   return groups[0]?.items[0]?.route ?? "settings";
 }
 
@@ -206,6 +229,7 @@ export function defaultRoute(status: Status): string {
  * this application is one more thing to vouch for.
  */
 export const ICONS: Record<string, string> = {
+  home: "M4 10.5L12 4l8 6.5V20a1 1 0 01-1 1h-4.5v-6h-5v6H5a1 1 0 01-1-1z",
   grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   rows: "M3 6h18M3 12h18M3 18h18",
   check: "M4 12.5l5 5L20 6.5",
@@ -226,4 +250,12 @@ export const ICONS: Record<string, string> = {
   compass: "M12 3a9 9 0 100 18 9 9 0 000-18zM15.3 8.7l-1.8 4.8-4.8 1.8 1.8-4.8z",
   clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2",
   sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M7 14.5v5",
+  file: "M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8zM14 3v5h5M9 13h6M9 17h4",
+  link: "M10 14a4.5 4.5 0 006.4 0l3-3a4.5 4.5 0 00-6.4-6.4l-1 1M14 10a4.5 4.5 0 00-6.4 0l-3 3a4.5 4.5 0 006.4 6.4l1-1",
+  alert: "M12 4l9 16H3zM12 10v4M12 17.2v.1",
+  out: "M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 16l-4-4 4-4M6 12h10",
+  external: "M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h4",
+  chevron: "M8 10l4 4 4-4",
+  live: "M12 12h.01M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M5.6 18.4a9 9 0 010-12.8M18.4 5.6a9 9 0 010 12.8",
+  sun: "M12 7a5 5 0 100 10 5 5 0 000-10zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
 };

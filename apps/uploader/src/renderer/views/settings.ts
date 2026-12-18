@@ -24,6 +24,10 @@ import {
   el,
   modal,
   notice,
+  pageHead,
+  segmented,
+  applyTheme,
+  currentTheme,
   relativeTime,
   select,
   subtabs,
@@ -33,54 +37,32 @@ import {
   toast,
 } from "../ui.js";
 
-let panel = "facility";
+let panel = "whonet";
+
+/** Open Settings at a given tab — Home's "map the codes" lands on Code
+ * mapping rather than on whichever tab was open last. */
+export function setSettingsPanel(value: string): void {
+  panel = value;
+}
 
 export async function renderSettings(host: HTMLElement, context: ViewContext): Promise<void> {
   const settings = await api.settings();
 
   host.replaceChildren(
-    el("div", {
-      className: "page-head",
-      children: [
-        el("div", {
-          children: [
-            el("h2", { text: "Settings" }),
-            el("p", {
-              text: "Everything this uploader needs to know about your laboratory, in one place.",
-            }),
-          ],
-        }),
-        el("div", {
-          className: "page-actions",
-          children: [
-            button("Open data folder", async () => {
-              const result = await api.openStateFolder();
-              toast(result.message, result.ok ? "ok" : "warn");
-            }),
-          ],
-        }),
-      ],
-    }),
+    pageHead(
+      "Settings",
+      button("Open data folder", async () => {
+        const result = await api.openStateFolder();
+        toast(result.message, result.ok ? "ok" : "warn");
+      }),
+    ),
   );
-
-  if (!context.status.setupComplete) {
-    host.append(
-      notice(
-        "info",
-        "Setup is not finished. Enter your facility code, then choose your WHONET database — those two steps are the whole setup, and you only do them once.",
-      ),
-    );
-  }
 
   const body = el("div");
   host.append(
     subtabs(
       [
-        { value: "facility", label: "Facility" },
         { value: "whonet", label: "WHONET data" },
-        { value: "schedule", label: "Upload schedule" },
-        { value: "behaviour", label: "Alerts & analysis" },
-        { value: "breakpoints", label: "Breakpoints" },
         {
           value: "mapping",
           label:
@@ -88,6 +70,10 @@ export async function renderSettings(host: HTMLElement, context: ViewContext): P
               ? `Code mapping (${count(context.status.mappingAttention)})`
               : "Code mapping",
         },
+        { value: "schedule", label: "Uploads" },
+        { value: "facility", label: "Facility" },
+        { value: "behaviour", label: "Display & alerts" },
+        { value: "breakpoints", label: "Breakpoints" },
         { value: "connection", label: "Connection (IT)" },
         { value: "about", label: "About" },
       ],
@@ -150,7 +136,7 @@ function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
   if (enrolled) {
     return card(
       "Your facility",
-      "Held by the platform, and taken from it at every sign-in.",
+      undefined,
       definitionList([
         ["Facility code", settings.facilityCode ?? "—"],
         ["Facility name", settings.facilityName ?? "—"],
@@ -178,9 +164,7 @@ function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
 
   return card(
     "Your facility",
-    "How this laboratory is identified on the surveillance platform. Your regional administrator "
-      + "issues the code when the facility is enrolled; a batch declaring a different one is "
-      + "refused. Both are replaced by the platform's own answer at the first sign-in.",
+    "Issued by your regional administrator.",
     el("div", {
       className: "inline-fields",
       children: [
@@ -299,7 +283,7 @@ function historyPanel(settings: Settings, context: ViewContext): HTMLElement {
 
   return card(
     "History contributed",
-    "How much of your WHONET history this laboratory sends. Your own screens always show everything in your files; this is only what is contributed to surveillance.",
+    undefined,
     el("div", {
       className: "field",
       children: [
@@ -368,7 +352,7 @@ function whonetPanel(
 
   return card(
     "WHONET data",
-    "Point this at your WHONET data once. It stays pointed there: every time WHONET records a result, this software sees it. WHONET usually keeps a data file for each year — add every year this laboratory should contribute, and they are read together as one body of data.",
+    undefined,
     // A header the programme has made compulsory since this laboratory last
     // mapped its columns stops uploads, so it is said here rather than left
     // to be discovered as a refusal.
@@ -672,7 +656,7 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
 
   return card(
     "Upload schedule",
-    "Automatic uploads send on their own, but they never skip the checks: an automatic run refuses the same batch the send button would refuse, and says why.",
+    undefined,
     mode,
     fields,
     el("div", {
@@ -762,9 +746,25 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
     () => undefined,
   );
 
-  return card(
+  const appearance = card(
+    "Appearance",
+    undefined,
+    segmented(
+      [
+        { value: "light", label: "Light" },
+        { value: "dark", label: "Dark" },
+      ],
+      currentTheme(),
+      (value) => {
+        applyTheme(value === "dark" ? "dark" : "light");
+        void context.refresh();
+      },
+    ),
+  );
+
+  const alerts = card(
     "Alerts and analysis",
-    "How closely the uploader follows the file, how loudly it says it is offline, and the counting rules behind every percentage it shows.",
+    undefined,
     el("div", {
       className: "inline-fields",
       children: [
@@ -817,6 +817,8 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
       "primary",
     ),
   );
+
+  return el("div", { children: [appearance, alerts] });
 }
 
 /**
@@ -857,7 +859,7 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
 
   return card(
     "Running in the background",
-    "The uploader runs in the hidden icons and uploads WHONET results as they are entered. Closing the window keeps it running; quit it from the tray icon.",
+    "Closing the window keeps uploading from the hidden icons.",
     el("div", { children }),
     el("div", { children: [promptEnabled] }),
     el("div", {
@@ -928,7 +930,7 @@ function connectionPanel(settings: Settings, context: ViewContext): HTMLElement 
 
   return card(
     "Connection",
-    "Set once, when this computer is installed. Laboratory staff never need these.",
+    "Set once at installation.",
     el("div", {
       className: "inline-fields",
       children: [
@@ -1039,7 +1041,7 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
   panel.append(
     card(
       "What this laboratory tests with",
-      "Disk diffusion reads a zone in millimetres; an MIC reads a concentration. Choosing here decides which half of the breakpoint table opens first, what an import keeps, and what the coverage figure below is measured against — a laboratory on an automated MIC panel should not be shown a table of zone diameters.",
+      undefined,
       el("div", {
         className: "field",
         children: [
@@ -1066,7 +1068,7 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
   panel.append(
     card(
       "The table in use",
-      "Nothing here is a fixed threshold: this table is data, and it is what every S, I and R on this computer is decided by.",
+      undefined,
       definitionList([
         ["Loaded", breakpoints.loaded ? "yes" : "no"],
         ["Edition", breakpoints.label ?? breakpoints.version ?? "—"],
@@ -1120,7 +1122,7 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
     panel.append(
       card(
         "Combinations this table does not cover",
-        "Most frequent first — worth working through by impact rather than alphabetically. A result with no criterion reads as PI, pending interpretation: measured, counted as tested, and left out of the susceptibility rates until a criterion covers it.",
+        "Most frequent first. Results with no criterion read as PI.",
         table(
           [
             { label: "Organism / agent / method", value: (row) => row.combination },

@@ -143,10 +143,6 @@ function heading(): HTMLElement {
       el("div", {
         children: [
           el("h2", { text: "National oversight" }),
-          el("p", {
-            text: "Every region at once: who is reporting, who has gone quiet, and where "
-              + "quality needs following up.",
-          }),
         ],
       }),
     ],

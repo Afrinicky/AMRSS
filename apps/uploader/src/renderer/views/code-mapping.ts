@@ -193,10 +193,6 @@ function summary(reply: Reply, redraw: () => Promise<void>): HTMLElement {
         "default",
         { title: "Read the platform's dictionary, age groups and headers now, rather than at the next automatic sync." },
       ),
-      el("span", {
-        className: "small muted",
-        text: "While online, changes made on the platform reach this uploader within ten minutes and take effect at once.",
-      }),
     ],
   });
 
@@ -206,7 +202,7 @@ function summary(reply: Reply, redraw: () => Promise<void>): HTMLElement {
       attention > 0
         ? notice(
             "warn",
-            `${tally(attention, "item")} in your file ${attention === 1 ? "has" : "have"} no match on the platform. Records using ${attention === 1 ? "it" : "them"} are held back until each is mapped. Rows marked "Needs a decision" are listed first, with the uploader's best suggestion.`,
+            `${tally(attention, "code")} in your file ${attention === 1 ? "has" : "have"} no match. Records using ${attention === 1 ? "it" : "them"} wait until ${attention === 1 ? "it is" : "they are"} mapped.`,
           )
         : null,
       stats,
@@ -344,7 +340,6 @@ function categoryView(
           el("div", {
             children: [
               el("h3", { text: category.label }),
-              el("p", { className: "card-note", text: category.description }),
             ],
           }),
         ],
@@ -352,7 +347,7 @@ function categoryView(
       category.key === "ageGroups"
         ? notice(
             "info",
-            "Age groups are set on the platform and cannot be changed here. The uploader reads each patient's age or date of birth on this computer and sends only the group they fall in.",
+            "Set on the platform. Only the age group leaves this computer.",
           )
         : null,
       category.key === "ageGroups" ? null : tools,
@@ -1188,7 +1183,7 @@ function recent(notices: MappingNotice[]): HTMLElement | null {
   if (notices.length === 0) return null;
   return card(
     "Recent automatic changes",
-    "What the uploader matched or followed on its own. Each one is on its row above, marked “Matched automatically”, where it can be confirmed, changed or undone.",
+    "Marked “Matched automatically” on their rows above.",
     el("ul", {
       className: "cm-notices",
       children: notices.map((item) =>
@@ -1208,7 +1203,7 @@ function recent(notices: MappingNotice[]): HTMLElement | null {
 function workbook(redraw: () => Promise<void>): HTMLElement {
   return card(
     "Work on it in Excel",
-    "Export writes every code AMRSS holds (organisms, specimen types and antimicrobials, one sheet each), with the codes your file uses that have no match waiting beside a blank column. Fill it in with your microbiologist and import it back.",
+    undefined,
     el("div", {
       className: "toolbar",
       children: [

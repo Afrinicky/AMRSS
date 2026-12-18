@@ -2256,6 +2256,12 @@ ipcMain.handle("live:openUploader", () => {
   return true;
 });
 
+// The account menu's "Live upload window": the same window the tray icon opens.
+ipcMain.handle("live:open", () => {
+  openLiveWindow();
+  return true;
+});
+
 ipcMain.handle("auth:openWebConsole", async () => {
   const state = store.read();
   if (!state.webUrl.trim()) {

@@ -19,7 +19,7 @@
 
 import { api, type Status } from "../api.js";
 import { culturePlate } from "../culture-plate.js";
-import { button, el, modal, notice, textInput, toast } from "../ui.js";
+import { button, cultureMark, el, linkLabel, modal, notice, textInput, toast } from "../ui.js";
 
 export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>): void {
   host.replaceChildren();
@@ -30,15 +30,19 @@ export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>)
       el("div", {
         className: "signin-brand-head",
         children: [
-          el("h1", {
+          el("div", {
+            className: "signin-logo",
             children: [
-              document.createTextNode("AMR"),
-              el("span", { className: "accent", text: "SS" }),
+              el("span", { className: "brand-mark", children: [cultureMark()] }),
+              el("h1", {
+                children: [
+                  document.createTextNode("AMR"),
+                  el("span", { className: "accent", text: "SS" }),
+                ],
+              }),
             ],
           }),
-          el("p", {
-            text: "Antimicrobial Resistance Surveillance System — laboratory uploader",
-          }),
+          el("p", { text: "Antimicrobial Resistance Surveillance System" }),
         ],
       }),
       // The disk-diffusion plate: what this software measures, shown rather
@@ -54,13 +58,27 @@ export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>)
   const form = el("form");
   const feedback = el("div");
 
-  const identifier = textInput(null, { placeholder: "e.g. your work email" });
+  const identifier = textInput(null);
   identifier.autocomplete = "username";
   identifier.autocapitalize = "none";
   identifier.spellcheck = false;
 
   const password = textInput(null, { type: "password" });
   password.autocomplete = "current-password";
+  const reveal = el("button", { className: "password-reveal", text: "Show" });
+  reveal.type = "button";
+  reveal.setAttribute("aria-label", "Show password");
+  reveal.addEventListener("click", () => {
+    const hidden = password.type === "password";
+    password.type = hidden ? "text" : "password";
+    reveal.textContent = hidden ? "Hide" : "Show";
+    reveal.setAttribute("aria-label", hidden ? "Hide password" : "Show password");
+    password.focus();
+  });
+  const identifierLabel = el("label", { text: "Username or email" });
+  const passwordLabel = el("label", { text: "Password" });
+  linkLabel(identifierLabel, identifier);
+  linkLabel(passwordLabel, password);
 
   const submit = el("button", { className: "primary", text: "Sign in" });
   submit.type = "submit";
@@ -85,43 +103,46 @@ export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>)
       feedback.replaceChildren(
         notice(
           "info",
-          "This computer has not been connected to AMRSS yet. Your IT support can do it in one step — see Connection settings below.",
+          "This computer is not connected to AMRSS yet. Ask your IT support to open Connection settings below.",
         ),
       );
     }
     identifier.focus();
   });
 
+  form.className = "signin-card";
   form.append(
-    el("h2", { text: "Sign in" }),
-    el("p", {
-      className: "muted small",
-      text: "Use the same username and password as the AMRSS website.",
+    el("div", {
+      className: "signin-title",
+      children: [
+        el("h2", { text: "Sign in" }),
+        el("p", { text: "Use your AMRSS website account." }),
+      ],
     }),
     el("div", {
       className: "field",
-      children: [el("label", { text: "Username or email" }), identifier],
+      children: [identifierLabel, identifier],
     }),
     el("div", {
       className: "field",
-      children: [el("label", { text: "Password" }), password],
+      children: [
+        passwordLabel,
+        el("div", { className: "password-wrap", children: [password, reveal] }),
+      ],
     }),
     submit,
     feedback,
-    el("p", {
-      className: "small muted",
-      text: "No internet? Sign in as usual — your data, the checks and the analysis all work offline, and uploading resumes on its own when the connection returns.",
-    }),
-    el("div", {
-      className: "signin-footer",
-      children: [
-        button("Connection settings", () => openConnectionSettings(), "ghost", {
-          small: true,
-          title: "For IT support — the address this computer sends data to",
-        }),
-      ],
-    }),
   );
+  const footer = el("div", {
+    className: "signin-footer",
+    children: [
+      el("span", { text: "Works offline. Uploads resume when you reconnect." }),
+      button("Connection settings", () => openConnectionSettings(), "ghost", {
+        small: true,
+        title: "For IT support",
+      }),
+    ],
+  });
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -173,7 +194,7 @@ export function renderSignIn(host: HTMLElement, onSignedIn: () => Promise<void>)
   host.append(
     el("div", {
       className: "signin",
-      children: [brand, el("div", { className: "signin-form", children: [form] })],
+      children: [brand, el("div", { className: "signin-form", children: [form, footer] })],
     }),
   );
 }
