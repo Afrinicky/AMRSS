@@ -134,11 +134,6 @@ function heading(national: boolean, redraw: () => void): HTMLElement {
       el("div", {
         children: [
           el("h2", { text: "Network" }),
-          el("p", {
-            text: national
-              ? "Every region in the programme, and the laboratories inside them."
-              : "Your region, its districts and the laboratories enrolled in them.",
-          }),
         ],
       }),
       el("div", {

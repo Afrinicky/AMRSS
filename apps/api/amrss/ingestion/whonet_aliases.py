@@ -45,3 +45,17 @@ def whonet_alias(entity_type: DictionaryEntityType, code: str) -> str | None:
 def aliased_codes(entity_type: DictionaryEntityType) -> frozenset[str]:
     """Every WHONET code this layer resolves for an entity, for the QC known-set."""
     return frozenset(_BY_ENTITY.get(entity_type, {}))
+
+
+def all_aliases() -> dict[str, dict[str, str]]:
+    """Every built-in alias, by entity, for a client to apply the same way.
+
+    The uploader reads these with the dictionary so that a code the platform
+    resolves by alias is one the bench resolves by alias too, rather than a
+    code one side knows and the other flags.
+    """
+    return {
+        "organism": dict(_ORGANISM_ALIASES),
+        "specimen_type": dict(_SPECIMEN_ALIASES),
+        "antibiotic": dict(_ANTIBIOTIC_ALIASES),
+    }

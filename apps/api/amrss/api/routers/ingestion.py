@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel
@@ -8,12 +9,25 @@ from amrss.api.deps import ClientContext, CurrentPrincipal, DbSession
 from amrss.api.scope_resolution import assert_facility_in_scope
 from amrss.config import get_settings
 from amrss.ingestion import service
+from amrss.ingestion.contract import build_contract
 from amrss.models import Facility, UploadBatch, UploadQcFinding
 from amrss.models.enums import BatchStatus, FacilityStatus, QcFindingSeverity
 from amrss.security.permissions import Permission
 from amrss.security.scope import Principal, facility_in_scope, scope_facility_ids
 
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
+
+
+@router.get("/contract", summary="What an uploader's payload may contain")
+def read_contract(principal: CurrentPrincipal) -> dict[str, Any]:
+    """The vocabulary the ingestion schema accepts, for a client to read first.
+
+    Any signed-in account may read it: it is the same list the schema enforces,
+    and an uploader needs it before its first upload. See
+    ``amrss.ingestion.contract`` for why it is published at all.
+    """
+    del principal
+    return build_contract(get_settings().minimum_uploader_version)
 
 
 def _resolve_upload_facility(

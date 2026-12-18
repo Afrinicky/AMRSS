@@ -16,8 +16,9 @@
  */
 
 import { api, type Status } from "./api.js";
-import { beep, button, el, icon, tally, toast } from "./ui.js";
-import { defaultRoute, ICONS, visibleNav } from "./nav.js";
+import { applyTheme, beep, cultureMark, el, icon, tally, toast } from "./ui.js";
+import { ANALYSIS_TABS, defaultRoute, ICONS, navOwner, visibleNav } from "./nav.js";
+import { renderSetup } from "./views/setup.js";
 import { openConnectionSettings, renderSignIn } from "./views/signin.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderDatabase } from "./views/database.js";
@@ -32,7 +33,6 @@ import {
 } from "./views/analysis.js";
 import { renderBreakpoints } from "./views/breakpoints.js";
 import { renderFacility } from "./views/facility.js";
-import { renderHistory } from "./views/history.js";
 import { renderMap } from "./views/map.js";
 import { renderSettings } from "./views/settings.js";
 import { renderAccounts } from "./views/platform/accounts.js";
@@ -54,6 +54,7 @@ type View = (host: HTMLElement, context: ViewContext) => void | Promise<void>;
  * reached some other way — a deep link from a notice, a redirect after setup —
  * still resolves even when the menu entry for it is hidden. */
 const VIEWS: Record<string, View> = {
+  setup: renderSetup,
   dashboard: renderDashboard,
   database: renderDatabase,
   validation: renderValidation,
@@ -72,7 +73,9 @@ const VIEWS: Record<string, View> = {
   audit: renderAudit,
   breakpoints: renderBreakpoints,
   facility: renderFacility,
-  history: renderHistory,
+  // Upload history is part of the Uploads screen now; the route stays so the
+  // tray and old notices still land somewhere sensible.
+  history: renderUpload,
   settings: renderSettings,
 };
 
@@ -104,125 +107,247 @@ function context(): ViewContext {
 
 function render(): void {
   if (!status) return;
+  closeMenu();
   root.replaceChildren();
 
   if (!status.session) {
     renderSignIn(root, async () => {
       await refresh();
       // A laboratory that has not chosen its WHONET file yet has one job, and
-      // it is not looking at an empty dashboard. An administrator on a machine
-      // that will never hold one is sent to their own work instead.
-      if (status && !status.setupComplete && status.session?.facilityId) navigate("settings");
+      // it is the setup screen. An administrator on a machine that will never
+      // hold one is sent to their own work instead.
+      if (status && !status.setupComplete && status.session?.facilityId) navigate("setup");
     });
     return;
   }
 
   if (route === null || !reachable(route)) route = defaultRoute(status);
+  if (ANALYSIS_TABS.some((tab) => tab.route === route)) lastAnalysis = route;
 
-  const shell = el("div", { className: "shell" });
-  shell.append(topbar(), body());
-  root.append(shell);
+  const content = el("main", { className: "content", attrs: { id: "main" } });
+  root.append(el("div", { className: "shell", children: [sidebar(), content] }));
+  const view = VIEWS[route ?? ""] ?? VIEWS.settings!;
+  void view(content, context());
 }
+
+/** The analysis tab somebody last had open, so Analysis reopens where they
+ * left it. */
+let lastAnalysis = "antibiogram";
 
 /** Whether a route is one this account can still get to. Guards the case where
  * somebody is looking at a console and their role changes underneath them. */
 function reachable(candidate: string): boolean {
   if (!status) return false;
   if (!(candidate in VIEWS)) return false;
-  return visibleNav(status).some((group) =>
-    group.items.some((item) => item.route === candidate),
-  );
+  if (candidate === "setup") return status.session?.facilityId !== null || status.setupComplete;
+  const owner = navOwner(candidate);
+  return visibleNav(status).some((group) => group.items.some((item) => item.route === owner));
 }
 
 /* --- Chrome --------------------------------------------------------------- */
 
-function topbar(): HTMLElement {
+function sidebar(): HTMLElement {
   const state = status!;
-  const online = state.connectivity.online && state.session?.mode === "online";
+  const current = navOwner(route ?? "");
 
-  const light = el("button", {
-    className: `link-light ${online ? "online" : "offline"}`,
+  const nav = el("nav", { className: "side-nav", attrs: { "aria-label": "Main" } });
+  for (const group of visibleNav(state)) {
+    if (group.group) nav.append(el("div", { className: "side-group", text: group.group }));
+    for (const item of group.items) {
+      const target = item.route === "antibiogram" ? lastAnalysis : item.route;
+      const active = current === item.route;
+      const node = el("button", {
+        className: `nav-item${active ? " active" : ""}`,
+        attrs: active ? { "aria-current": "page" } : {},
+        onClick: () => navigate(target),
+        children: [
+          icon(ICONS[item.icon] ?? ICONS.grid!, 20),
+          el("span", { className: "nav-label", text: item.label }),
+        ],
+      });
+      const count = navCount(item.route, state);
+      if (count) node.append(count);
+      nav.append(node);
+    }
+  }
+
+  return el("aside", {
+    className: "sidebar",
+    children: [
+      el("div", {
+        className: "side-brand",
+        children: [
+          el("div", { className: "brand-mark", children: [cultureMark()] }),
+          el("div", {
+            className: "brand-text",
+            children: [
+              el("div", {
+                className: "wordmark",
+                children: [document.createTextNode("AMR"), el("span", { className: "accent", text: "SS" })],
+              }),
+              el("div", { className: "brand-sub", text: whereAmI(state) }),
+            ],
+          }),
+        ],
+      }),
+      nav,
+      el("div", { className: "side-foot", children: [statusLight(state), accountButton(state)] }),
+    ],
+  });
+}
+
+/** The figure beside a menu entry: only where something needs a person. */
+function navCount(item: string, state: Status): HTMLElement | null {
+  if (item === "validation") {
+    const blocking = state.workspace.validation?.blockedRowKeys.length ?? 0;
+    return blocking > 0
+      ? el("span", { className: "nav-count bad", text: String(blocking), title: `${tally(blocking, "record")} to fix` })
+      : null;
+  }
+  if (item === "settings" && state.mappingAttention > 0) {
+    return el("span", {
+      className: "nav-count warn",
+      text: String(state.mappingAttention),
+      title: `${tally(state.mappingAttention, "code")} to map`,
+    });
+  }
+  if (item === "breakpoints" && state.session?.facilityId && !state.workspace.breakpoints.loaded) {
+    return el("span", { className: "nav-count warn", text: "!", title: "No breakpoint table loaded" });
+  }
+  return null;
+}
+
+/**
+ * Is the line up, and is it sending — one control, at the foot of the menu.
+ * Pressing it re-reads WHONET and re-checks the connection.
+ */
+function statusLight(state: Status): HTMLElement {
+  const online = state.connectivity.online && state.session?.mode === "online";
+  const waiting = state.pending?.total ?? 0;
+  const automatic = state.schedule.mode === "automatic";
+  let sub: string;
+  if (!online) sub = "Uploads resume when back online";
+  else if (!state.setupComplete) sub = state.session?.facilityId ? "Setup not finished" : "Signed in";
+  else if (state.automation.running) sub = "Uploading now…";
+  else if (waiting > 0) sub = automatic ? `${waiting.toLocaleString()} waiting · uploads automatically` : `${waiting.toLocaleString()} waiting`;
+  else sub = automatic ? "Uploading automatically" : "Everything uploaded";
+
+  return el("button", {
+    className: `side-status ${online ? "online" : "offline"}`,
     title: online
-      ? `${state.connectivity.detail}${
-          state.connectivity.latencyMs ? ` (${state.connectivity.latencyMs} ms)` : ""
-        }`
-      : `${state.connectivity.detail} Working offline: everything on this computer still works, and uploads resume when the connection does.`,
+      ? `${state.connectivity.detail}${state.connectivity.latencyMs ? ` (${state.connectivity.latencyMs} ms)` : ""}`
+      : state.connectivity.detail,
     onClick: () => {
       void api.reload().then(refresh);
     },
     children: [
       el("span", { className: "dot" }),
-      el("span", { text: online ? "Online" : "Offline" }),
-    ],
-  });
-
-  const session = state.session!;
-  const identity = el("div", {
-    className: "identity",
-    children: [
-      el("div", {
-        className: "identity-text",
+      el("span", {
+        className: "side-status-text",
         children: [
-          el("div", { className: "name", text: session.fullName }),
-          el("div", {
-            className: "role",
-            text:
-              session.mode === "offline"
-                ? `${session.roleLabel} · offline${
-                    session.offlineDaysRemaining !== null
-                      ? `, ${tally(session.offlineDaysRemaining, "day")} left`
-                      : ""
-                  }`
-                : session.roleLabel,
-          }),
+          el("div", { className: "side-status-title", text: online ? "Online" : "Offline" }),
+          el("div", { className: "side-status-sub", text: sub }),
         ],
       }),
-      el("div", { className: "avatar", text: initials(session.fullName) }),
-    ],
-  });
-
-  return el("header", {
-    className: "topbar",
-    children: [
-      el("div", {
-        className: "brand",
-        children: [
-          el("div", {
-            className: "wordmark",
-            children: [
-              document.createTextNode("AMR"),
-              el("span", { className: "accent", text: "SS" }),
-            ],
-          }),
-          el("div", { className: "brand-sub", text: whereAmI(state) }),
-        ],
-      }),
-      el("div", { className: "topbar-spacer" }),
-      light,
-      button("Web console", openConsole, "ghost", { small: true }),
-      button("Sign out", signOut, "ghost", { small: true }),
-      identity,
     ],
   });
 }
+
+let openMenu: HTMLElement | null = null;
+
+function closeMenu(): void {
+  openMenu?.remove();
+  openMenu = null;
+  document.querySelector(".side-account")?.setAttribute("aria-expanded", "false");
+}
+
+function accountButton(state: Status): HTMLElement {
+  const session = state.session!;
+  const role =
+    session.mode === "offline"
+      ? `${session.roleLabel} · offline${
+          session.offlineDaysRemaining !== null ? `, ${tally(session.offlineDaysRemaining, "day")} left` : ""
+        }`
+      : session.roleLabel;
+
+  const trigger = el("button", {
+    className: "side-account",
+    attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+    children: [
+      el("div", { className: "avatar", text: initials(session.fullName) }),
+      el("div", {
+        className: "who",
+        children: [
+          el("div", { className: "name", text: session.fullName }),
+          el("div", { className: "role", text: role }),
+        ],
+      }),
+      icon(ICONS.chevron!, 16),
+    ],
+  });
+  trigger.querySelector("svg")?.classList.add("chevron");
+
+  trigger.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (openMenu) {
+      closeMenu();
+      return;
+    }
+    const item = (label: string, glyph: string, action: () => void): HTMLElement =>
+      el("button", {
+        attrs: { role: "menuitem" },
+        onClick: () => {
+          closeMenu();
+          action();
+        },
+        children: [icon(ICONS[glyph]!, 18), el("span", { text: label })],
+      });
+    const menu = el("div", {
+      className: "menu",
+      attrs: { role: "menu" },
+      children: [
+        item("Live upload window", "live", () => void api.liveOpen()),
+        item("Open the AMRSS website", "external", () => void openConsole()),
+        item("Settings", "sliders", () => navigate("settings")),
+        el("hr"),
+        item("Sign out", "out", () => void signOut()),
+      ],
+    });
+    document.body.append(menu);
+    const box = trigger.getBoundingClientRect();
+    menu.style.left = `${box.left}px`;
+    menu.style.width = `${box.width}px`;
+    menu.style.bottom = `${window.innerHeight - box.top + 6}px`;
+    openMenu = menu;
+    trigger.setAttribute("aria-expanded", "true");
+    (menu.querySelector("button") as HTMLButtonElement | null)?.focus();
+  });
+  return trigger;
+}
+
+document.addEventListener("click", (event) => {
+  if (openMenu && !openMenu.contains(event.target as Node)) closeMenu();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && openMenu) {
+    closeMenu();
+    (document.querySelector(".side-account") as HTMLElement | null)?.focus();
+  }
+});
 
 /**
  * The line under the wordmark.
  *
  * Says what this window is looking at, which differs by who is signed in. A
  * facility user's answer is their laboratory; a regional administrator's is
- * their region; the national authority's is the programme. Showing "No facility
- * configured" to a superadmin — as the header used to — describes a
- * misconfiguration that is not one.
+ * their region; the national authority's is the programme.
  */
 function whereAmI(state: Status): string {
   const session = state.session;
   if (session?.role === "superadmin") return "National programme";
-  if (state.facility.code) {
-    return `${state.facility.name ?? "Facility"} · ${state.facility.code}`;
-  }
+  if (state.facility.code) return state.facility.name ?? state.facility.code;
   if (session?.regionalBlockId) return "Regional programme";
-  return "No facility configured";
+  return "Laboratory uploader";
 }
 
 function initials(name: string): string {
@@ -242,71 +367,6 @@ async function signOut(): Promise<void> {
   status = await api.signOut();
   route = null;
   render();
-}
-
-function body(): HTMLElement {
-  const state = status!;
-  const sidebar = el("nav", { className: "sidebar" });
-
-  for (const group of visibleNav(state)) {
-    sidebar.append(el("div", { className: "group", text: group.group }));
-    for (const item of group.items) {
-      const node = el("button", {
-        className: `nav-item ${route === item.route ? "active" : ""}`.trim(),
-        onClick: () => navigate(item.route),
-        children: [
-          icon(ICONS[item.icon] ?? ICONS.grid!),
-          el("span", { className: "nav-label", text: item.label }),
-        ],
-      });
-
-      const blocking = state.workspace.validation?.blocking ?? 0;
-      if (item.route === "validation" && blocking > 0) {
-        node.append(el("span", { className: "badge bad", text: String(blocking) }));
-      }
-      if (item.route === "upload" && state.gate.allowed) {
-        node.append(el("span", { className: "badge ok", text: "ready" }));
-      }
-      // With no table loaded every measurement reads as pending, and the
-      // dashboard flag alone has not been enough to say where to go about it.
-      if (item.route === "breakpoints" && !state.workspace.breakpoints.loaded) {
-        node.append(el("span", { className: "badge warn", text: "none" }));
-      }
-      sidebar.append(node);
-    }
-  }
-
-  sidebar.append(footer(state));
-
-  const content = el("main", { className: "content" });
-  const view = VIEWS[route ?? ""] ?? VIEWS.settings!;
-  void view(content, context());
-
-  return el("div", { className: "shell-body", children: [sidebar, content] });
-}
-
-/** The state of this machine, at the foot of the sidebar. Only meaningful where
- * there is a WHONET file to be in a state about. */
-function footer(state: Status): HTMLElement {
-  if (!state.workspace.loaded && !state.setupComplete) {
-    return el("div", { className: "sidebar-foot" });
-  }
-  return el("div", {
-    className: "sidebar-foot",
-    children: [
-      el("div", {
-        className: "foot-line",
-        text: state.workspace.loaded
-          ? `${state.workspace.recordCount.toLocaleString()} isolates loaded`
-          : "No WHONET file loaded",
-      }),
-      el("div", {
-        className: "foot-line muted",
-        text: state.realtime.enabled ? "Watching the WHONET file" : "Manual refresh only",
-      }),
-      el("div", { className: "foot-line muted", text: state.schedule.description }),
-    ],
-  });
 }
 
 /**
@@ -361,9 +421,9 @@ api.onStatus((next) => {
 
 function refreshChrome(): void {
   const shell = root.querySelector(".shell");
-  const header = root.querySelector(".topbar");
-  if (!shell || !header) return;
-  shell.replaceChild(topbar(), header);
+  const side = root.querySelector(".sidebar");
+  if (!shell || !side || openMenu) return;
+  shell.replaceChild(sidebar(), side);
 }
 
 api.onData(({ trigger }) => {
@@ -381,11 +441,12 @@ api.onData(({ trigger }) => {
 api.onSchedule((event) => {
   toast(
     event.ran
-      ? `Scheduled upload: ${event.reason ?? "completed"}`
-      : `Scheduled upload held back: ${event.reason ?? "not ready"}`,
+      ? `Automatic upload: ${event.reason ?? "completed"}`
+      : `Automatic upload held back: ${event.reason ?? "not ready"}`,
     event.ran ? "ok" : "warn",
   );
-  void refresh();
+  applyTheme();
+void refresh();
 });
 
 // The tray asking for a screen — "manage outstanding uploads" and the like.
@@ -398,4 +459,5 @@ api.onOpenConnectionSettings(() => {
   void openConnectionSettings(() => void refresh());
 });
 
+applyTheme();
 void refresh();

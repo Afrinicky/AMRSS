@@ -21,8 +21,10 @@ import {
   definitionList,
   el,
   notice,
+  pageHead,
   relativeTime,
   table,
+  tally,
   toast,
 } from "../ui.js";
 
@@ -76,76 +78,33 @@ api.onPrepareProgress((next) => {
 
 export async function renderUpload(host: HTMLElement, context: ViewContext): Promise<void> {
   const status = context.status;
+  const settings = await api.settings();
+  const log = [...settings.log].reverse();
 
   host.replaceChildren(
-    el("div", {
-      className: "page-head",
-      children: [
-        el("div", {
-          children: [
-            el("h2", { text: "Upload" }),
-            el("p", {
-              text: "Prepare a batch, review exactly what it contains, and send it to the surveillance platform.",
-            }),
-          ],
-        }),
-        el("div", {
-          className: "page-actions",
-          children: [
-            button("Open web console", async () => {
-              const result = await api.openWebConsole();
-              toast(result.message, result.ok ? "ok" : "warn");
-            }),
-          ],
-        }),
-      ],
-    }),
-  );
-
-  const gate = status.gate;
-  host.append(
-    card(
-      "Status",
-      undefined,
-      definitionList([
-        ["Facility", status.facility.code ?? "not set"],
-        ["Server", status.apiUrl || "not set"],
-        [
-          "Connection",
-          status.connectivity.online
-            ? `online${status.connectivity.latencyMs ? ` · ${status.connectivity.latencyMs} ms` : ""}`
-            : `offline — ${status.connectivity.detail}`,
-        ],
-        [
-          "Signed in",
-          status.session
-            ? `${status.session.fullName} (${status.session.mode})`
-            : "no",
-        ],
-        ["Schedule", status.schedule.description],
-        [
-          "Next automatic run",
-          status.schedule.nextRunAt
-            ? new Date(status.schedule.nextRunAt).toLocaleString()
-            : "not scheduled",
-        ],
-        ["Last upload", relativeTime(status.lastSyncAt)],
-        [
-          "Records ready",
-          count(status.workspace.validation?.recordsReady ?? status.workspace.recordCount),
-        ],
-      ]),
-      gate.allowed
-        ? notice("ok", "Everything needed to send is in place.")
-        : notice("warn", gate.reason ?? "Not ready to send."),
-      gateAction(gate, context),
+    pageHead(
+      "Uploads",
+      button("Download history", async () => {
+        const result = await api.exportHistory();
+        toast(result.message, result.ok ? "ok" : "warn");
+      }),
     ),
   );
 
-  const summaryHost = el("div");
+  if (!status.logIntegrity.valid) {
+    host.append(
+      notice(
+        "bad",
+        `The upload log has been altered at entry ${status.logIntegrity.firstBrokenIndex + 1}. Report this to your AMR administrator before uploading anything further.`,
+      ),
+    );
+  }
+
+  const gate = status.gate;
+  const waiting = status.pending?.total ?? 0;
+  const previewHost = el("div");
   const resultHost = el("div");
   const progressHost = el("div");
-  const prepareButton = button("Prepare batch", () => refreshSummary(), "primary");
   liveProgressHost = progressHost;
   drawProgress();
 
@@ -156,207 +115,175 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
     }
     resultHost.replaceChildren(notice(lastOutcome.tone, lastOutcome.message));
     if (lastOutcome.findings.length > 0) {
-      const list = el("ul");
+      const list = el("ul", { className: "small" });
       for (const line of lastOutcome.findings) list.append(el("li", { text: line }));
       resultHost.append(list);
     }
   };
 
-  const sendButton = button(
-    "Confirm and send",
-    async () => {
-      sendButton.disabled = true;
-      resultHost.replaceChildren(
-        el("div", { className: "empty", text: "Sending. This can take a minute…" }),
-      );
+  const send = async (trigger: HTMLButtonElement): Promise<void> => {
+    trigger.disabled = true;
+    const label = trigger.textContent;
+    trigger.textContent = "Uploading…";
+    try {
+      const result = await api.sendUpload();
+      lastOutcome = {
+        tone: result.ok ? (result.batchStatus === "qc_hold" ? "warn" : "ok") : "bad",
+        message: result.message,
+        findings: (result.findings ?? []).map((finding) => `${finding.code}: ${finding.message}`),
+      };
+    } catch (error) {
+      // The last thing a laboratory sees before it assumes the data is in. It
+      // must never fall silent here.
+      lastOutcome = {
+        tone: "bad",
+        message: `The upload could not be completed: ${
+          error instanceof Error ? error.message : String(error)
+        }. Nothing was sent. Try again.`,
+        findings: [],
+      };
+    } finally {
+      trigger.disabled = false;
+      trigger.textContent = label;
+      drawOutcome();
+      await context.refresh();
+    }
+  };
 
-      try {
-        const result = await api.sendUpload();
-        lastOutcome = {
-          tone: result.ok ? (result.batchStatus === "qc_hold" ? "warn" : "ok") : "bad",
-          message: result.message,
-          findings: (result.findings ?? []).map(
-            (finding) => `${finding.severity.toUpperCase()} · ${finding.code}: ${finding.message}`,
-          ),
-        };
-      } catch (error) {
-        // The send screen is the last thing a facility sees before it assumes
-        // the data is in. It must never fall silent here.
-        lastOutcome = {
-          tone: "bad",
-          message: `The upload could not be completed: ${
-            error instanceof Error ? error.message : String(error)
-          }. Nothing was sent. Try again, and if it keeps failing report this message.`,
-          findings: [],
-        };
-      } finally {
-        // In a finally block because a dead button with no message was exactly
-        // the symptom that made a failed upload look like a stuck application.
-        sendButton.disabled = false;
-        drawOutcome();
-        await context.refresh();
-      }
-    },
-    "primary",
-    {
-      disabled: true,
-      title: "Press “Prepare batch” first, so you can see exactly what will be sent.",
-    },
-  );
+  const uploadNow: HTMLButtonElement = button("Upload now", () => send(uploadNow), "primary", {
+    disabled: !gate.allowed || waiting === 0,
+    title: gate.allowed ? "" : (gate.reason ?? ""),
+  });
 
-  /**
-   * Build the batch and show what is in it.
-   *
-   * Run on arrival, not only when a button is pressed. Preparing is local work —
-   * nothing is transmitted by it — and leaving it until a button is pressed left
-   * "Confirm and send" disabled underneath a card that said everything needed to
-   * send was in place. A dead button with no stated reason is the one thing this
-   * screen cannot afford.
-   */
-  const refreshSummary = async (): Promise<void> => {
-    prepareButton.disabled = true;
-    summaryHost.replaceChildren(el("div", { className: "empty", text: "Preparing…" }));
+  /** What would go, before it goes. Local work only: nothing is transmitted
+   * by previewing. */
+  const preview: HTMLButtonElement = button("Preview batch", async () => {
+    preview.disabled = true;
+    previewHost.replaceChildren(el("div", { className: "empty", text: "Preparing…" }));
     let prepared;
     try {
       prepared = await api.prepareUpload();
     } finally {
-      prepareButton.disabled = false;
+      preview.disabled = false;
     }
-
     if (!prepared.ok || !prepared.summary) {
-      summaryHost.replaceChildren(
-        notice("warn", prepared.message ?? "There is nothing new to send."),
-      );
-      sendButton.disabled = true;
+      previewHost.replaceChildren(notice("warn", prepared.message ?? "There is nothing new to send."));
       return;
     }
-
     const summary = prepared.summary;
-    summaryHost.replaceChildren(
-      definitionList([
-        ["Isolates to send", count(summary.isolateCount)],
-        // Shown only when there are some: an amendment replaces a figure the
-        // platform has already published, which is a different act from
-        // adding one, and a line reading "0" on every upload is a line
-        // nobody reads.
-        ...(summary.amendedCount > 0
-          ? ([
-              ["Of those, corrections to results already sent", count(summary.amendedCount)],
-            ] as Array<[string, string]>)
-          : []),
-        ["Already accepted, skipped", count(summary.skippedAsAlreadySent)],
-        // Only shown when it held something back. A line reading "0" on every
-        // upload trains people to stop reading the list.
-        ...(summary.skippedBeforeHistoryStart > 0
-          ? ([
-              [
-                "Before your history start, not sent",
-                count(summary.skippedBeforeHistoryStart),
-              ],
-            ] as Array<[string, string]>)
-          : []),
-        ["Coverage period", `${summary.coverageStart} – ${summary.coverageEnd}`],
-        ["Distinct organisms", count(summary.organismCount)],
-        ["Susceptibility results", count(summary.resultCount)],
-        ["QC attestation", summary.qcStatus],
-        ["Compressed size", bytes(summary.compressedBytes)],
-        ["Checksum", prepared.checksum ?? "—"],
-      ]),
-      ...(summary.amendedCount > 0
-        ? [
-            notice(
-              "warn",
-              `${summary.amendedCount.toLocaleString()} of these results have changed since this ` +
-                "facility sent them. Sending replaces what the platform holds; the version it " +
-                "replaces is retained there and the correction is recorded against this batch.",
-            ),
-          ]
-        : []),
-      notice(
-        "info",
-        "This batch contains no patient names, hospital numbers, dates of birth, wards or free-text comments. Each isolate carries an irreversible linkage key derived from a salt that never leaves this computer, so repeat isolates from one patient can be recognised without the patient being identifiable. Sending confirms your facility's agreement to contribute this de-identified data.",
-      ),
+    const sendThis: HTMLButtonElement = button("Upload this batch", () => send(sendThis), "primary", {
+      disabled: !prepared.gate.allowed,
+      title: prepared.gate.allowed ? "" : (prepared.gate.reason ?? ""),
+    });
+    previewHost.replaceChildren(
+      el("div", {
+        className: "preview",
+        children: [
+          definitionList([
+            ["Results", count(summary.isolateCount)],
+            ...(summary.amendedCount > 0
+              ? ([["Corrections to results already sent", count(summary.amendedCount)]] as Array<[string, string]>)
+              : []),
+            ["Already on the platform, skipped", count(summary.skippedAsAlreadySent)],
+            ...(summary.skippedBeforeHistoryStart > 0
+              ? ([["Before your history start", count(summary.skippedBeforeHistoryStart)]] as Array<[string, string]>)
+              : []),
+            ["Period", `${summary.coverageStart} – ${summary.coverageEnd}`],
+            ["Organisms", count(summary.organismCount)],
+            ["Susceptibility results", count(summary.resultCount)],
+            ["Size", bytes(summary.compressedBytes)],
+          ]),
+          notice(
+            "info",
+            "No names, hospital numbers, dates of birth, wards or comments leave this computer. Each patient is represented by an irreversible key.",
+          ),
+          prepared.gate.allowed ? null : notice("warn", prepared.gate.reason ?? "Not ready to send."),
+          el("div", { className: "toolbar", children: [sendThis, gateAction(prepared.gate, context)] }),
+        ],
+      }),
     );
+  });
 
-    sendButton.disabled = !prepared.gate.allowed;
-    sendButton.title = prepared.gate.allowed ? "" : (prepared.gate.reason ?? "");
-    if (!prepared.gate.allowed) {
-      summaryHost.append(
-        notice("warn", prepared.gate.reason ?? "Not ready to send."),
-        gateAction(prepared.gate, context) ?? el("span"),
-      );
-    }
-  };
+  const state =
+    waiting === 0
+      ? "Everything is on the platform"
+      : `${tally(waiting, "result")} waiting to upload`;
 
   host.append(
-    card(
-      "Prepare and review",
-      "Only records that are not yet accepted and that passed validation are included. Nothing is transmitted until you confirm.",
-      prepareButton,
-      progressHost,
-      summaryHost,
-      sendButton,
-      resultHost,
-    ),
+    el("section", {
+      className: "card upload-summary",
+      children: [
+        el("div", {
+          className: "upload-summary-top",
+          children: [
+            el("div", {
+              children: [
+                el("h3", { className: "upload-state", text: state }),
+                el("div", { className: "upload-schedule", text: status.schedule.description }),
+              ],
+            }),
+            el("div", { className: "page-actions", children: [preview, uploadNow] }),
+          ],
+        }),
+        el("div", {
+          className: "facts",
+          children: [
+            fact("Waiting", count(waiting)),
+            fact("Already on the platform", count(status.pending?.alreadySent ?? null)),
+            fact("Last upload", status.lastSyncAt ? relativeTime(status.lastSyncAt) : "Not yet"),
+            fact("Facility", status.facility.code ?? "—"),
+          ],
+        }),
+        gate.allowed || gate.code === "nothing_to_send" ? null : notice("warn", gate.reason ?? "Not ready to send."),
+        gate.allowed ? null : gateAction(gate, context),
+        progressHost,
+        resultHost,
+        previewHost,
+      ],
+    }),
   );
-
   drawOutcome();
 
-  // Deliberately not prepared on arrival. The derivation no longer blocks the
-  // window, but on a laboratory's first prepare it is still real work, and
-  // spending it because somebody opened a screen to read it is not a trade
-  // worth making. The button above says plainly that it comes first.
-
-  await appendRecentAttempts(host, context);
-
-  if (!status.logIntegrity.valid) {
-    host.append(
-      notice(
-        "bad",
-        `The local upload log has been altered at entry ${status.logIntegrity.firstBrokenIndex + 1}. Report this to your regional Platform Administrator.`,
-      ),
-    );
-  }
-}
-
-/**
- * The last few attempts, successful or not.
- *
- * A facility that presses send and sees nothing happen has no way to tell a
- * failed upload from one that never left, and "Last upload: never" is true of
- * both. Every attempt is recorded locally, so the record is shown here — on the
- * screen that made it — and not only in Upload history.
- */
-async function appendRecentAttempts(host: HTMLElement, context: ViewContext): Promise<void> {
-  const settings = await api.settings();
-  const recent = [...settings.log].reverse().slice(0, 5);
-  if (recent.length === 0) return;
-
   host.append(
     card(
-      "Recent attempts",
-      "What this computer has sent, and what the platform said.",
+      "History",
+      undefined,
       table<UploadLogEntry>(
         [
-          { label: "When", value: (entry) => dateTime(entry.timestamp) },
-          { label: "Records", value: (entry) => count(entry.recordCount), numeric: true },
+          { label: "Sent", value: (entry) => dateTime(entry.timestamp) },
+          { label: "Results", value: (entry) => count(entry.recordCount), numeric: true },
+          { label: "Period", value: (entry) => `${entry.coverageStart} – ${entry.coverageEnd}` },
           { label: "Outcome", value: (entry) => outcomeBadge(entry.status) },
-          { label: "Detail", value: (entry) => entry.message },
+          { label: "How", value: (entry) => (entry.trigger === "automatic" ? "Automatic" : "Manual") },
+          {
+            label: "Detail",
+            value: (entry) =>
+              el("span", {
+                className: "clamp",
+                text: entry.message,
+                title: entry.message,
+              }),
+          },
         ],
-        recent,
+        log,
+        "Nothing has been uploaded from this computer yet.",
       ),
-      recent.some((entry) => entry.status === "failed")
-        ? button("Open upload history", () => context.navigate("history"))
-        : null,
     ),
   );
+}
+
+function fact(label: string, value: string): HTMLElement {
+  return el("div", {
+    className: "fact",
+    children: [el("div", { className: "fact-label", text: label }), el("div", { className: "fact-value", text: value })],
+  });
 }
 
 function outcomeBadge(status: string): HTMLElement {
   if (status === "failed") return badge("bad", "Not sent");
   if (status === "qc_hold") return badge("warn", "Held for review");
   if (status === "rejected") return badge("bad", "Rejected");
-  return badge("ok", status === "accepted" ? "Accepted" : status);
+  return badge("ok", status === "accepted" ? "Accepted" : status.replaceAll("_", " "));
 }
 
 /**
@@ -373,7 +300,7 @@ function gateAction(
   if (gate.allowed) return null;
   if (gate.code !== "blocking_findings" && gate.code !== "not_approved") return null;
   return button(
-    gate.code === "blocking_findings" ? "Open Validation and fix them" : "Open Validation and approve",
+    gate.code === "blocking_findings" ? "Fix records" : "Review and approve",
     () => context.navigate("validation"),
     "primary",
   );

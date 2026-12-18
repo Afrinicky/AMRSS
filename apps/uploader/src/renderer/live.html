@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'"
+    />
+    <title>AMRSS — live upload</title>
+    <link rel="stylesheet" href="live.css" />
+  </head>
+  <body>
+    <header class="live-head">
+      <div class="live-brand">
+        <span class="live-mark" aria-hidden="true"></span>
+        <h1 id="title">Live upload</h1>
+      </div>
+      <span class="live-state" id="state" role="status"></span>
+      <span class="live-spacer"></span>
+      <button type="button" id="open">Open uploader</button>
+      <button type="button" id="clear">Clear</button>
+      <button type="button" id="close">Close</button>
+    </header>
+    <section class="live-figures" aria-label="Summary">
+      <div><span class="live-label">Waiting</span><span class="live-value" id="waiting">—</span></div>
+      <div><span class="live-label">Uploaded today</span><span class="live-value" id="today">—</span></div>
+      <div><span class="live-label">Last upload</span><span class="live-value" id="last">—</span></div>
+    </section>
+    <main class="live-main">
+      <ul id="feed" class="live-feed" aria-live="polite"></ul>
+      <p class="live-note" id="note">Connecting…</p>
+    </main>
+    <script type="module" src="live.js"></script>
+  </body>
+</html>

@@ -19,6 +19,7 @@ import {
   badge,
   button,
   el,
+  linkLabel,
   modal,
   notice,
   select,
@@ -105,6 +106,11 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
       input = select(
         [
           { value: "", label: "not recorded" },
+          // A code the dictionary does not hold is still what was typed, and
+          // the person fixing it needs to see it rather than a blank.
+          ...(current && !detail.specimenOptions.some((option) => option.code === current)
+            ? [{ value: current, label: `${current} (not in the dictionary)` }]
+            : []),
           ...detail.specimenOptions.map((option) => ({
             value: option.code,
             label: `${option.name} (${option.code})`,
@@ -117,6 +123,11 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
       input = select(
         [
           { value: "", label: "not recorded" },
+          // A code the dictionary does not hold is still what was typed, and
+          // the person fixing it needs to see it rather than a blank.
+          ...(current && !detail.organismOptions.some((option) => option.code === current)
+            ? [{ value: current, label: `${current} (not in the dictionary)` }]
+            : []),
           ...detail.organismOptions.map((option) => ({
             value: option.code,
             label: `${option.name} (${option.code})`,
@@ -145,10 +156,12 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
     // The field a finding names is marked, so a record with eight fields and
     // one gap does not have to be read through to find the gap.
     const flagged = detail.issues.some((issue) => issue.field === field);
+    const label = el("label", { text: FIELD_LABELS[field]! }) as HTMLLabelElement;
+    linkLabel(label, input);
     const wrapper = el("div", {
       className: flagged ? "field flagged" : "field",
       children: [
-        el("label", { text: FIELD_LABELS[field]! }),
+        label,
         input,
         help.length > 0 ? el("div", { className: "help", text: help.join(" ") }) : null,
       ],
@@ -196,7 +209,7 @@ export async function openRowEditor(rowKey: string, context: ViewContext): Promi
   body.append(
     el("p", {
       className: "small muted",
-      text: "Corrections are stored in AMRSS on this computer and applied every time the file is read. Your WHONET database is never written to.",
+      text: "Corrections stay on this computer. Your WHONET file is never changed.",
     }),
   );
 

@@ -139,6 +139,49 @@ AGE_BAND_LABELS: dict[AgeBand, str] = {
 }
 
 
+#: Each band as a range, so a client can band an age the platform's way
+#: without knowing the bands in advance.
+#:
+#: This is what the ingestion contract publishes, and the reason it exists: an
+#: uploader that hardcoded the bands stopped uploading the day they changed.
+#: An uploader that reads them from here bands the way the platform it is
+#: talking to expects, whichever release either side is on.
+#:
+#: ``precision`` says which kind of age a band can be computed from.
+#: ``date_of_birth`` bands need days, which only a date of birth gives;
+#: ``years`` is the band for an age recorded only in whole years where that
+#: cannot be resolved further; ``any`` works from either. Bounds are inclusive.
+#: A band with no bounds is the fallback.
+AGE_BAND_RANGES: dict[AgeBand, dict[str, int | str | None]] = {
+    AgeBand.UNDER_28_DAYS: {"min_days": 0, "max_days": 27, "precision": "date_of_birth"},
+    AgeBand.FROM_1_TO_11_MONTHS: {"min_days": 28, "max_years": 0, "precision": "date_of_birth"},
+    AgeBand.UNDER_1_UNSPECIFIED: {"min_years": 0, "max_years": 0, "precision": "years"},
+    AgeBand.FROM_1_TO_4: {"min_years": 1, "max_years": 4, "precision": "any"},
+    **{
+        band: {"min_years": low, "max_years": low + 4, "precision": "any"}
+        for band, low in (
+            (AgeBand.FROM_5_TO_9, 5),
+            (AgeBand.FROM_10_TO_14, 10),
+            (AgeBand.FROM_15_TO_19, 15),
+            (AgeBand.FROM_20_TO_24, 20),
+            (AgeBand.FROM_25_TO_29, 25),
+            (AgeBand.FROM_30_TO_34, 30),
+            (AgeBand.FROM_35_TO_39, 35),
+            (AgeBand.FROM_40_TO_44, 40),
+            (AgeBand.FROM_45_TO_49, 45),
+            (AgeBand.FROM_50_TO_54, 50),
+            (AgeBand.FROM_55_TO_59, 55),
+            (AgeBand.FROM_60_TO_64, 60),
+            (AgeBand.FROM_65_TO_69, 65),
+            (AgeBand.FROM_70_TO_74, 70),
+            (AgeBand.FROM_75_TO_79, 75),
+        )
+    },
+    AgeBand.FROM_80: {"min_years": 80, "max_years": None, "precision": "any"},
+    AgeBand.UNKNOWN: {"precision": "any"},
+}
+
+
 class Sex(StrEnum):
     MALE = "male"
     FEMALE = "female"

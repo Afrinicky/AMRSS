@@ -21,6 +21,7 @@ import {
   type Overview,
 } from "../api.js";
 import type { ViewContext } from "../app.js";
+import { ANALYSIS_TABS } from "../nav.js";
 import {
   badge,
   barList,
@@ -32,10 +33,12 @@ import {
   empty,
   lineChart,
   notice,
+  pageHead,
   percent,
   select,
   stat,
   statRow,
+  subtabs,
   table,
   tally,
   textInput,
@@ -58,17 +61,17 @@ async function shell(
   actions: HTMLElement[],
   render: (body: HTMLElement, overview: Overview) => Promise<void> | void,
 ): Promise<void> {
-  host.replaceChildren(
-    el("div", {
-      className: "page-head",
-      children: [
-        el("div", {
-          children: [el("h2", { text: title }), el("p", { text: description })],
-        }),
-        el("div", { className: "page-actions", children: actions }),
-      ],
-    }),
+  // One screen, five tabs. The module's own description is kept in the code
+  // that calls this, as documentation; the screen says what it is with its tab.
+  void description;
+  const active = ANALYSIS_TABS.find((tab) => tab.label === title)?.route ?? "antibiogram";
+  const tabs = subtabs(
+    ANALYSIS_TABS.map((tab) => ({ value: tab.route, label: tab.label })),
+    active,
+    (value) => context.navigate(value),
   );
+  tabs.classList.add("view-tabs");
+  host.replaceChildren(pageHead("Analysis", ...actions), tabs);
 
   if (!context.status.workspace.loaded) {
     host.append(
@@ -354,7 +357,7 @@ export const renderOrganisms: Renderer = (host, context) =>
             ),
             card(
               "Resistance markers",
-              "Screening indicators, each needing laboratory confirmation before it is reported as a phenotype.",
+              "Screening indicators. Confirm in the laboratory before reporting a phenotype.",
               table(
                 [
                   { label: "Marker", value: (row) => row.label },
@@ -483,7 +486,7 @@ export const renderSpecimens: Renderer = (host, context) =>
           children: [
             card(
               "Care setting",
-              "Inpatient and outpatient populations differ in what they carry; a rate pooled across both is hard to act on.",
+              undefined,
               barList(overview.demographics.careSetting),
             ),
             card("Age bands", undefined, barList(overview.demographics.ageBands)),

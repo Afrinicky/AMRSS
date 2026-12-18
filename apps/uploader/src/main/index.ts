@@ -14,6 +14,7 @@
  * trades on.
  */
 
+import { createHash } from "node:crypto";
 import {
   app,
   BrowserWindow,
@@ -25,10 +26,20 @@ import {
   Notification,
   screen,
   protocol,
+  safeStorage,
   shell,
   Tray,
 } from "electron";
-import { readFileSync, statSync, watch, type FSWatcher, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  watch,
+  type FSWatcher,
+  writeFileSync,
+} from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,19 +52,41 @@ import {
 import { blueprintFiles, readDeploymentDefaults, suppliedBreakpointPath } from "../core/deployment";
 import { redeemEnrollmentCode } from "../core/discovery";
 import {
+  ANTIBIOTICS,
   antibioticLabel,
+  applyPlatformDictionary,
+  dictionaryState,
+  fungalCodes,
   ORGANISMS,
   organismLabel,
+  type PlatformDictionary,
   SPECIMEN_TYPES,
   specimenLabel,
 } from "../core/dictionary";
+import {
+  activeAgeScheme,
+  type AgeScheme,
+  BUILTIN_SCHEME,
+  LEGACY_SCHEME,
+  setAgeScheme,
+} from "../core/age";
+import { schemeFromContract } from "../core/contract";
+import { repairHeaders } from "../core/automap";
+import {
+  automaticCodeMappings,
+  buildMappingOverview,
+  type MappingOverview,
+} from "../core/mapping-overview";
 import {
   clearCorrection,
   clearReadingCorrection,
   correct,
   type CorrectableField,
+  type CorrectionBook,
   correctReading,
+  emptyValueMaps,
   excludeRow,
+  recordsAsCorrected,
   mapCode,
   restoreRow,
   unmapCode,
@@ -102,6 +135,7 @@ import {
   evaluateUploadGate,
   isDue,
   nextRunAt,
+  onEntryDue,
 } from "../core/schedule";
 import {
   apiUrlProblem,
@@ -110,6 +144,7 @@ import {
   probeConnectivity,
   roleLabel,
   SessionManager,
+  type TokenVault,
 } from "../core/session";
 import { PlatformClient } from "../core/platform";
 import type { PlatformResult } from "../core/session";
@@ -134,6 +169,7 @@ import {
   detectProfile,
   mappingFromProfile,
   profileFromMapping,
+  READER_KEYS,
   toSourceIsolates,
   type WhonetRecord,
 } from "../core/whonet";
@@ -181,7 +217,53 @@ const SUPPLIED_BREAKPOINTS_LABEL = "CLSI M100 36th edition (2026), supplied with
 
 const store = new LocalStore(join(app.getPath("userData"), "amrss"), deployment);
 const credentials = new CredentialStore(join(app.getPath("userData"), "amrss"));
-const session = new SessionManager(credentials);
+
+/**
+ * The saved sign-in, encrypted by the operating system for this Windows user.
+ *
+ * What lets the uploader the computer starts at login upload with nobody at
+ * the keyboard. Where the system cannot encrypt (a Linux desktop with no
+ * keyring), nothing is kept and the uploader asks for a sign-in after each
+ * restart instead: a renewal token in plain text is not worth the convenience.
+ */
+function tokenVault(directory: string): TokenVault {
+  const file = join(directory, "signin.bin");
+  const usable = (): boolean => {
+    try {
+      return safeStorage.isEncryptionAvailable();
+    } catch {
+      return false;
+    }
+  };
+  return {
+    save(token) {
+      if (!usable()) return;
+      try {
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(file, safeStorage.encryptString(token), { mode: 0o600 });
+      } catch {
+        // Not being able to keep it costs a sign-in after a restart, nothing more.
+      }
+    },
+    load() {
+      if (!usable() || !existsSync(file)) return null;
+      try {
+        return safeStorage.decryptString(readFileSync(file));
+      } catch {
+        return null;
+      }
+    },
+    clear() {
+      try {
+        rmSync(file, { force: true });
+      } catch {
+        // Already gone.
+      }
+    },
+  };
+}
+
+const session = new SessionManager(credentials, tokenVault(join(app.getPath("userData"), "amrss")));
 const workspace = new Workspace(store);
 
 /**
@@ -193,11 +275,29 @@ const workspace = new Workspace(store);
  */
 const platform = new PlatformClient(session, () => store.read().apiUrl);
 
-/** Organism codes the dictionary marks fungal, so the batch can label kingdom
- * without asking the renderer to carry a list that would go stale. */
-const FUNGAL_CODES = new Set(
-  ORGANISMS.filter((organism) => organism.kingdom === "fungi").map((organism) => organism.code),
-);
+/**
+ * Put the platform's dictionary and age grouping in force, from the copies
+ * cached at the last sync. Called at start-up, before the first read, and
+ * after every sync that changed either.
+ */
+function applyPlatformState(): void {
+  const state = store.read();
+  applyPlatformDictionary(state.dictionary);
+  setAgeScheme(schemeFromContract(state.contract));
+}
+
+/** Groupings records may have been sent under, newest first. The legacy one
+ * is always among them: it is what every uploader before 0.5.6 sent. */
+function previousAgeSchemes(state: UploaderState = store.read()): AgeScheme[] {
+  const current = activeAgeScheme().version;
+  const schemes = [...state.previousAgeSchemes, BUILTIN_SCHEME, LEGACY_SCHEME];
+  const seen = new Set<string>([current]);
+  return schemes.filter((scheme) => {
+    if (seen.has(scheme.version)) return false;
+    seen.add(scheme.version);
+    return true;
+  });
+}
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -213,10 +313,6 @@ let lastWaiting = 0;
 /** Set once the user has actually asked to quit, so the close handler knows the
  * difference between "put it away" and "stop". */
 let quitting = false;
-/** Said once per run, the first time the window is closed to the tray. A
- * laboratory that closes the window and finds the application gone from the
- * taskbar needs to be told where it went — once, not every time. */
-let explainedTheTray = false;
 let connectivity = {
   online: false,
   checkedAt: null as string | null,
@@ -233,6 +329,18 @@ let pending: ReturnType<typeof buildBatch> | null = null;
  * interval rather than once a minute. Held in memory: a restart is a reasonable
  * moment to try again. */
 let retryAfterMs: number | null = null;
+/** When this machine last saw the WHONET data change, for the quiet period
+ * an on-entry upload waits. Start-up counts: results entered while the
+ * uploader was closed go as soon as it has been running for the quiet
+ * period. */
+let lastDataChangeAt: number = Date.now();
+/** The last refusal reported to the window, so a held-back automatic upload
+ * is announced once rather than every tick. */
+let lastReportedRefusal: string | null = null;
+/** Set while an automatic upload is running, so two cannot overlap. */
+let automaticRunning = false;
+/** When the platform's dictionary, contract and headers were last asked for. */
+let lastPlatformSyncAt = 0;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -254,6 +362,12 @@ function createWindow(): void {
     title: `AMRSS Uploader ${UPLOADER_VERSION}`,
     backgroundColor: "#eef4f0",
     show: false,
+    // The menu (Close window, Quit, zoom, Help) stays one Alt press away; the
+    // sidebar is the way round the application.
+    autoHideMenuBar: true,
+    // Started by the computer rather than by a person: out of the taskbar as
+    // well as off the screen, until somebody opens it from the tray.
+    skipTaskbar: startedHidden(),
     webPreferences: {
       preload: join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -265,25 +379,25 @@ function createWindow(): void {
   // Started by the login item, the window stays hidden: the point of starting
   // with the computer is to be watching, not to put a window in front of
   // somebody who was opening something else.
-  const hidden = startedHidden();
   mainWindow.once("ready-to-show", () => {
-    if (!hidden) mainWindow?.show();
+    if (startedHidden() && !needsAPerson()) return;
+    mainWindow?.setSkipTaskbar(false);
+    mainWindow?.show();
   });
   void mainWindow.loadURL("amrss://app/index.html");
 
+  // Closing the window leaves the uploader running. WHONET results are
+  // entered when they are entered, and somebody shutting the window at the end
+  // of a shift must not be the reason the evening's results went nowhere. The
+  // way out is the tray's own Quit, which says what it stops.
   mainWindow.on("close", (event) => {
-    if (quitting || !store.read().background.runInTray) return;
+    if (quitting) return;
     event.preventDefault();
     mainWindow?.hide();
-    if (!explainedTheTray) {
-      explainedTheTray = true;
-      notify(
-        "AMRSS is still running",
-        "It is in the notification area, watching for new WHONET results. " +
-          "Quit it from there when you want it stopped.",
-      );
-    }
     refreshTray();
+  });
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 
   // Nothing in this application should open a second window or navigate away
@@ -316,22 +430,29 @@ function notify(title: string, body: string): void {
 /* ------------------------------------------------------------------ *
  * The notification area.
  *
- * What a laboratory expects of something that runs all day: an icon it can
- * click to bring the window back, a right-click menu with the two or three
- * things it would open the window to do anyway, and a quit that means quit.
+ * The same arrangement as TransLis. The uploader lives in the tray and keeps
+ * watching WHONET until the computer is shut down: closing the window hides
+ * it, the computer starting starts it (hidden, and off the taskbar), and a
+ * press of the icon opens the live upload window rather than the whole
+ * application. Everything else is a right-click away, and Quit says what it
+ * stops.
  * ------------------------------------------------------------------ */
 
-/** Whether this run was started by the login item rather than by a person. */
+/** Was this launch the computer starting up, rather than somebody opening it? */
 function startedHidden(): boolean {
-  // A hidden window with no tray icon is an application nobody can reach, so
-  // the two settings are read together however they were last left.
-  if (!store.read().background.runInTray) return false;
   if (process.argv.includes("--hidden")) return true;
   try {
     return app.getLoginItemSettings().wasOpenedAsHidden === true;
   } catch {
     return false;
   }
+}
+
+/** Nothing can upload until somebody signs in or chooses the file, so a run
+ * the computer started in that state shows itself rather than sitting in the
+ * tray doing nothing. */
+function needsAPerson(): boolean {
+  return !session.current && !session.hasSavedSignIn;
 }
 
 function trayIcon(): Electron.NativeImage {
@@ -356,10 +477,16 @@ function showWindow(route?: string): void {
     if (route) {
       mainWindow?.webContents.once("did-finish-load", () => send("amrss:navigate", { route }));
     }
-    mainWindow?.once("ready-to-show", () => mainWindow?.show());
+    mainWindow?.once("ready-to-show", () => {
+      mainWindow?.setSkipTaskbar(false);
+      mainWindow?.show();
+    });
     return;
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
+  // Kept out of the taskbar when the computer started it; asked for by a
+  // person it belongs there like any other window.
+  mainWindow.setSkipTaskbar(false);
   mainWindow.show();
   mainWindow.focus();
   if (route) send("amrss:navigate", { route });
@@ -385,7 +512,12 @@ function waitingCount(): WaitingCount | null {
   // The two things that can change it are the data and the last transmission,
   // and both are already summarised, so the figure is computed once per
   // combination rather than once per question.
-  const key = `${workspace.snapshot().fingerprint}|${state.lastSyncAt ?? ""}`;
+  const key = [
+    workspace.snapshot().fingerprint,
+    state.lastSyncAt ?? "",
+    activeAgeScheme().version,
+    dictionaryState().version ?? "shipped",
+  ].join("|");
   if (waitingCache?.key === key) return waitingCache.value;
 
   try {
@@ -405,9 +537,10 @@ function waitingCount(): WaitingCount | null {
       deidentification: {
         salt: Buffer.alloc(0),
         facilityCode: state.facilityCode ?? "",
-        fungalOrganismCodes: FUNGAL_CODES,
+        fungalOrganismCodes: fungalCodes(),
         transmittedCustomFields: transmittedCustomKeys(),
       },
+      previousAgeSchemes: previousAgeSchemes(state),
     });
     waitingCache = { key, value: counted };
     return counted;
@@ -419,13 +552,17 @@ function waitingCount(): WaitingCount | null {
 
 function buildTray(): void {
   if (tray) return;
-  tray = new Tray(trayIcon());
-  tray.setToolTip("AMRSS Uploader");
-  // Windows raises "click"; on macOS and most Linux shells the menu is the
-  // primary gesture and a click may not arrive at all, which is why the menu
-  // repeats everything a click would do.
-  tray.on("click", () => showWindow());
-  tray.on("double-click", () => showWindow());
+  try {
+    tray = new Tray(trayIcon());
+  } catch {
+    // A desktop with no notification area still runs the uploader.
+    return;
+  }
+  // A press of the icon opens the live upload window, not the application:
+  // the only question anybody asks of the tray is whether results are going.
+  // The application is a right-click away, with everything else.
+  tray.on("click", () => openLiveWindow());
+  tray.on("double-click", () => openLiveWindow());
   refreshTray();
 }
 
@@ -433,85 +570,201 @@ function refreshTray(): void {
   if (!tray) return;
   const state = store.read();
   const waiting = waitingCount()?.total ?? null;
-  const outstanding =
-    waiting === null
-      ? "Outstanding uploads"
-      : waiting === 0
-        ? "Nothing waiting to be uploaded"
-        : `Manage ${waiting.toLocaleString()} outstanding ${waiting === 1 ? "result" : "results"}`;
-
   tray.setToolTip(
-    waiting === null || waiting === 0
-      ? "AMRSS Uploader"
-      : `AMRSS Uploader — ${waiting.toLocaleString()} waiting`,
+    !session.current
+      ? "AMRSS Uploader — sign in to upload"
+      : waiting
+        ? `AMRSS Uploader — ${waiting.toLocaleString()} waiting to upload`
+        : "AMRSS Uploader — uploading WHONET results",
   );
+
+  let platform = "Platform: not set";
+  try {
+    if (state.apiUrl) platform = `Platform: ${new URL(state.apiUrl).host}`;
+  } catch {
+    platform = `Platform: ${state.apiUrl}`;
+  }
 
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Open the uploader", click: () => showWindow() },
+      { label: "Open live upload", click: () => openLiveWindow() },
+      { label: "Open AMRSS Uploader", click: () => showWindow() },
+      { type: "separator" },
+      { label: platform, enabled: false },
       {
-        label: outstanding,
-        enabled: waiting !== 0,
-        click: () => showWindow("upload"),
-      },
-      {
-        label: "Open the AMRSS platform",
-        enabled: Boolean(state.webUrl),
-        click: () => {
-          if (state.webUrl) void shell.openExternal(state.webUrl);
+        label: "Start when this computer starts",
+        type: "checkbox",
+        checked: loginItemState().openAtLogin,
+        enabled: loginItemState().supported,
+        click: (item) => {
+          setStartAtLogin(item.checked);
+          refreshTray();
         },
       },
       { type: "separator" },
-      {
-        label: "Quit AMRSS Uploader",
-        click: () => {
-          quitting = true;
-          app.quit();
-        },
-      },
+      { label: "Quit — stops uploading", click: () => confirmQuit() },
     ]),
   );
 }
 
-function destroyTray(): void {
-  tray?.destroy();
-  tray = null;
+/** Quit, after saying what it costs. The only way the uploader stops. */
+function confirmQuit(): void {
+  const answer = dialog.showMessageBoxSync({
+    type: "warning",
+    buttons: ["Keep running", "Quit"],
+    defaultId: 0,
+    cancelId: 0,
+    title: "Quit AMRSS Uploader?",
+    message: "Quitting stops AMRSS Uploader uploading your WHONET results.",
+    detail:
+      "Results entered in WHONET while it is closed are not uploaded until it is started again. " +
+      "Closing the window instead leaves it running in the background.",
+  });
+  if (answer === 1) {
+    quitting = true;
+    app.quit();
+  }
 }
 
-/**
- * Start with the computer, or stop doing so.
+/* --- Starting with the computer ---------------------------------------- *
  *
- * Electron writes the login item itself on Windows and macOS. Linux has no
- * single answer — every desktop keeps its autostart entries somewhere
- * different — so the setting is recorded and honoured where the platform
- * supports it, and the screen says so rather than claiming something untrue.
- */
-function applyLoginItem(): void {
+ * Registered once, the first time the uploader runs, for the signed-in user
+ * (no administrator rights needed), and not again: somebody who turns it off
+ * does not find it turned back on tomorrow. Started that way it opens straight
+ * to the tray. Linux has no single answer, so there the setting is recorded
+ * and the screen says it is not applied.
+ * --------------------------------------------------------------------- */
+
+const LOGIN_ITEM_ARGS = ["--hidden"];
+
+function setStartAtLogin(enabled: boolean): void {
+  store.write({
+    ...store.read(),
+    background: { ...store.read().background, startAtLogin: enabled, autostartDecided: true },
+  });
   if (process.platform === "linux") return;
-  const wanted = store.read().background.startAtLogin;
   try {
-    app.setLoginItemSettings({
-      openAtLogin: wanted,
-      openAsHidden: true,
-      args: ["--hidden"],
-    });
+    app.setLoginItemSettings({ openAtLogin: enabled, openAsHidden: true, args: LOGIN_ITEM_ARGS });
   } catch {
-    // A locked-down workstation may refuse. The uploader still runs; it just
-    // will not start on its own, and the settings screen reads back what the
-    // system actually did.
+    // A locked-down workstation may refuse; the menu reads back what it did.
   }
+}
+
+function registerStartAtLoginOnce(): void {
+  const state = store.read();
+  if (state.background.autostartDecided) return;
+  setStartAtLogin(true);
 }
 
 /** What the system says, not what was asked for. */
 function loginItemState(): { supported: boolean; openAtLogin: boolean } {
   if (process.platform === "linux") return { supported: false, openAtLogin: false };
   try {
-    return { supported: true, openAtLogin: app.getLoginItemSettings().openAtLogin };
+    // The entry is written with arguments, and Windows matches on them.
+    return { supported: true, openAtLogin: app.getLoginItemSettings({ args: LOGIN_ITEM_ARGS }).openAtLogin };
   } catch {
     return { supported: false, openAtLogin: false };
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * The live upload window.
+ *
+ * A window of its own rather than the application, as TransLis has for its
+ * live transmission: the person at the WHONET bench wants to know whether
+ * results are going, and opening the uploader to find out is a toll on the
+ * one question the tray exists to answer. It shows what the uploader is doing
+ * as it does it — results seen, batches sent, anything held back — and
+ * changes nothing. One at a time: asking again raises the one already open.
+ * ------------------------------------------------------------------ */
+
+type LiveLevel = "in" | "ok" | "warn" | "err" | "info";
+interface LiveEvent {
+  id: number;
+  at: string;
+  level: LiveLevel;
+  text: string;
+}
+
+const LIVE_LIMIT = 400;
+let liveEvents: LiveEvent[] = [];
+let liveSequence = 0;
+let liveWindow: BrowserWindow | null = null;
+
+/** Record what the uploader just did, for the live window. */
+function live(level: LiveLevel, text: string): void {
+  const event: LiveEvent = { id: ++liveSequence, at: new Date().toISOString(), level, text };
+  liveEvents = [event, ...liveEvents].slice(0, LIVE_LIMIT);
+  if (liveWindow && !liveWindow.isDestroyed()) liveWindow.webContents.send("live:event", event);
+}
+
+/** The few figures the live window keeps at its head. */
+function liveSummary(): {
+  facility: string | null;
+  state: "uploading" | "paused" | "offline" | "signed_out" | "not_set_up";
+  stateText: string;
+  waiting: number | null;
+  lastUploadAt: string | null;
+  sentToday: number;
+} {
+  const state = store.read();
+  const today = new Date().toISOString().slice(0, 10);
+  const sentToday = state.log
+    .filter((entry) => entry.timestamp.slice(0, 10) === today && entry.status !== "failed")
+    .reduce((total, entry) => total + entry.recordCount, 0);
+  const waiting = waitingCount()?.total ?? null;
+  const summary = {
+    facility: state.facilityName ?? state.facilityCode,
+    waiting,
+    lastUploadAt: state.lastSyncAt,
+    sentToday,
+  };
+  if (!setupComplete(state)) return { ...summary, state: "not_set_up", stateText: "Not set up" };
+  if (!session.current) return { ...summary, state: "signed_out", stateText: "Sign-in needed" };
+  if (!connectivity.online || session.current.mode !== "online") {
+    return { ...summary, state: "offline", stateText: "Offline — waiting for the connection" };
+  }
+  if (state.schedule.mode !== "automatic") return { ...summary, state: "paused", stateText: "Automatic upload off" };
+  return { ...summary, state: "uploading", stateText: "Uploading automatically" };
+}
+
+function refreshLive(): void {
+  if (liveWindow && !liveWindow.isDestroyed()) liveWindow.webContents.send("live:summary", liveSummary());
+}
+
+function openLiveWindow(): void {
+  if (liveWindow && !liveWindow.isDestroyed()) {
+    if (liveWindow.isMinimized()) liveWindow.restore();
+    liveWindow.show();
+    liveWindow.focus();
+    return;
+  }
+  liveWindow = new BrowserWindow({
+    width: 760,
+    height: 520,
+    minWidth: 480,
+    minHeight: 320,
+    title: "AMRSS — live upload",
+    backgroundColor: "#0d3a26",
+    frame: false,
+    titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
+    show: false,
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  liveWindow.once("ready-to-show", () => {
+    liveWindow?.show();
+    liveWindow?.focus();
+  });
+  liveWindow.on("closed", () => {
+    liveWindow = null;
+  });
+  void liveWindow.loadURL("amrss://app/live.html");
+}
 
 /* ------------------------------------------------------------------ *
  * The prompt.
@@ -539,7 +792,9 @@ function promptState(): {
   gate: { allowed: boolean; reason: string | null; code: string };
   /** The sign-off is the one obstacle the prompt can clear itself. */
   canApproveHere: boolean;
+  /** Records waiting: the figure the sign-off covers. */
   recordsReady: number;
+  regrouped: number;
   blocking: number;
   advisory: number;
   lastSyncAt: string | null;
@@ -554,7 +809,8 @@ function promptState(): {
     facility: state.facilityName ?? state.facilityCode,
     gate,
     canApproveHere: gate.code === "not_approved" && (report?.blocking ?? 0) === 0,
-    recordsReady: report?.recordsReady ?? 0,
+    recordsReady: counted?.total ?? 0,
+    regrouped: counted?.regrouped ?? 0,
     blocking: report?.blocking ?? 0,
     advisory: report?.advisory ?? 0,
     lastSyncAt: state.lastSyncAt,
@@ -564,6 +820,10 @@ function promptState(): {
 function openPrompt(): void {
   const waiting = waitingCount()?.total ?? 0;
   if (waiting === 0) return;
+
+  // Uploads that go on their own need nobody's attention. The corner is for
+  // when a person is needed: to sign in, to finish a mapping, to send by hand.
+  if (automaticWillSend()) return;
 
   // Somebody already working in the uploader is being told this by the Upload
   // screen. The reminder keeps running, so the prompt appears as soon as they
@@ -613,6 +873,13 @@ function openPrompt(): void {
     promptWindow = null;
   });
   void promptWindow.loadURL("amrss://app/prompt.html");
+}
+
+/** Whether the automatic upload will send what is waiting without anybody. */
+function automaticWillSend(): boolean {
+  const state = store.read();
+  if (state.schedule.mode !== "automatic") return false;
+  return currentGate(state).allowed;
 }
 
 function closePrompt(): void {
@@ -767,6 +1034,10 @@ app.whenReady().then(() => {
   // reads. Does nothing on an installation that has already been upgraded.
   store.migrateSentRecords();
 
+  // The platform's dictionary and age grouping, as last synced, before the
+  // first read: an uploader started offline still follows them.
+  applyPlatformState();
+
   // A bench with no table interprets nothing, so put the shipped edition in
   // place before the first screen is drawn. Does nothing where a table is
   // already loaded.
@@ -775,9 +1046,10 @@ app.whenReady().then(() => {
   registerRendererProtocol();
   buildMenu();
   buildTray();
-  applyLoginItem();
+  registerStartAtLoginOnce();
   createWindow();
   workspace.reload();
+  live("info", `AMRSS Uploader ${UPLOADER_VERSION} started${startedHidden() ? " with the computer" : ""}.`);
 
   // What a closed application missed. Nothing here needs to settle — it was
   // entered before this run began — but a laboratory that opened the uploader
@@ -789,6 +1061,10 @@ app.whenReady().then(() => {
   startConnectivityMonitor();
   startFileWatcher();
   startScheduler();
+
+  // The sign-in from the last run, so uploading resumes with nobody at the
+  // keyboard. Tried again by the connectivity monitor if the link is down.
+  void restoreSession();
 
   // Ask the programme where it lives, after the window is up rather than
   // before. A laboratory on a slow link must not watch a blank screen while a
@@ -829,13 +1105,9 @@ async function refreshConnection(): Promise<string> {
   }
 }
 
-app.on("window-all-closed", () => {
-  // Running in the tray is the point: the window closing is not the
-  // application ending, or an entry made at four o'clock waits until somebody
-  // opens the uploader again.
-  if (store.read().background.runInTray) return;
-  if (process.platform !== "darwin") app.quit();
-});
+// No window-all-closed quit: the uploader outlives its windows on purpose, or
+// an entry made at four o'clock waits until somebody opens it again.
+app.on("window-all-closed", () => undefined);
 
 app.on("before-quit", () => {
   quitting = true;
@@ -852,7 +1124,8 @@ function buildMenu(): void {
           click: () => reloadAndNotify("manual"),
         },
         { type: "separator" },
-        { role: "quit" },
+        { label: "Close window (keeps uploading)", accelerator: "CmdOrCtrl+W", click: () => mainWindow?.close() },
+        { label: "Quit — stops uploading", click: () => confirmQuit() },
       ],
     },
     {
@@ -903,6 +1176,9 @@ function startConnectivityMonitor(): void {
   const run = async (): Promise<void> => {
     const state = store.read();
     const result = await probeConnectivity(state.apiUrl);
+    if (connectivity.checkedAt !== null && connectivity.online !== result.online) {
+      live(result.online ? "ok" : "warn", result.online ? "Connection to AMRSS restored." : `Connection lost: ${result.detail}`);
+    }
     connectivity = {
       online: result.online,
       latencyMs: result.latencyMs,
@@ -915,6 +1191,22 @@ function startConnectivityMonitor(): void {
     // in again to upload.
     if (result.online && session.current?.mode === "offline") {
       await session.upgradeIfPossible(state.apiUrl);
+    }
+    // The sign-in saved by the last run, resumed once the link is there.
+    if (result.online && session.hasSavedSignIn) await restoreSession();
+    // Renew the session before it lapses, so the uploader stays able to send
+    // for as long as it runs.
+    if (result.online) await session.keepAlive(state.apiUrl);
+
+    // The platform's dictionary, age groups and headers, asked for again on
+    // a timer: a change made online takes effect here without anybody
+    // signing in again.
+    if (result.online && session.isOnline && Date.now() - lastPlatformSyncAt > PLATFORM_SYNC_MS) {
+      const changed = await syncPlatformVocabulary();
+      if (changed) {
+        reloadAndNotify("platform");
+        return;
+      }
     }
 
     // A threshold the programme publishes governs every figure from the moment
@@ -1001,8 +1293,23 @@ function scheduleReload(): void {
 }
 
 function reloadAndNotify(trigger: string): void {
-  const state = store.read();
-  const snapshot = workspace.reload(state);
+  let state = store.read();
+  let snapshot = workspace.reload(state);
+
+  // A batch prepared before this read describes data that may no longer be
+  // what the file holds. It is built again when it is next needed.
+  pending = null;
+  if (trigger === "watcher" || trigger === "setup" || trigger === "manual") {
+    lastDataChangeAt = Date.now();
+  }
+
+  // Keep the mapping working as the file and the platform change under it.
+  // Anything changed here is recorded where the Code mapping screen shows it,
+  // and the data read once more against the repaired mapping.
+  if (maintainMapping()) {
+    state = store.read();
+    snapshot = workspace.reload(state);
+  }
 
   // The sign-off is a statement about data that has now changed.
   if (state.approval && !approvalIsCurrent(state.approval, snapshot.fingerprint)) {
@@ -1017,64 +1324,209 @@ function reloadAndNotify(trigger: string): void {
   // for is a person already sitting in front of the application, who does not
   // need a window in the corner telling them what they just did.
   const waiting = waitingCount()?.total ?? 0;
-  if (trigger === "watcher" && waiting > lastWaiting) armSettleTimer();
+  if (trigger === "watcher" && waiting > lastWaiting) {
+    armSettleTimer();
+    const fresh = waiting - lastWaiting;
+    live("in", `WHONET: ${fresh.toLocaleString()} new or changed ${fresh === 1 ? "result" : "results"} seen. ${waiting.toLocaleString()} waiting to upload.`);
+  }
   lastWaiting = waiting;
   refreshPrompt();
+  refreshLive();
+}
+
+/** The batch prepared and not yet sent, read through a function so the
+ * compiler does not assume an `await` left it unchanged. */
+function pendingBatch(): ReturnType<typeof buildBatch> | null {
+  return pending;
+}
+
+/**
+ * Keep the mapping working as the file and the platform change.
+ *
+ * A column WHONET renamed, a new column the programme lists, a code typed out
+ * as a name: each is matched here when the match is certain, recorded on the
+ * Code mapping screen, and left for a person when it is not. Returns whether
+ * anything changed, so the caller can read the data again.
+ */
+function maintainMapping(): boolean {
+  const state = store.read();
+  const dataset = workspace.rawDataset;
+  if (!state.profile || !dataset) return false;
+
+  const notices: Array<{ at: string; message: string }> = [];
+  const at = new Date().toISOString();
+  let book: CorrectionBook = store.readCorrections();
+  const origins = { ...(book.origins ?? {}) };
+  let profile = state.profile;
+
+  const { mapping, repairs } = repairHeaders(
+    activeDataHeaders(),
+    mappingFromProfile(state.profile),
+    dataset.columns,
+    new Set(state.unsetHeaders),
+  );
+  if (repairs.length > 0) {
+    const repaired = profileFromMapping(mapping, {
+      table: state.profile.table,
+      resultLayout: state.profile.resultLayout,
+      antibioticColumnPattern: state.profile.antibioticColumnPattern,
+    });
+    if (repaired) {
+      profile = repaired;
+      for (const repair of repairs) {
+        origins[`header:${repair.key}`] = "auto";
+        notices.push({ at, message: `${repair.label} is now read from ${repair.to}. ${repair.reason}` });
+      }
+    }
+  }
+
+  const decisions = automaticCodeMappings({
+    records: dataset.records,
+    agentColumns: dataset.agentColumns,
+    book,
+  });
+  for (const decision of decisions) {
+    if (decision.kind === "sex" || decision.kind === "careSetting") {
+      const values = book.valueMaps ?? emptyValueMaps();
+      book = {
+        ...book,
+        valueMaps: {
+          ...values,
+          [decision.kind]: { ...values[decision.kind], [decision.from]: decision.to },
+        } as typeof values,
+      };
+    } else {
+      book = mapCode(book, decision.kind, decision.from, decision.to);
+    }
+    origins[`${decision.kind}:${decision.from}`] = "auto";
+    notices.push({ at, message: `"${decision.from}" is read as ${decision.to}. ${decision.reason}` });
+  }
+
+  if (notices.length === 0) return false;
+  if (decisions.length > 0 || repairs.length > 0) store.writeCorrections({ ...book, origins });
+  store.write({
+    ...store.read(),
+    profile,
+    mappingNotices: [...notices, ...state.mappingNotices].slice(0, 50),
+  });
+  return true;
 }
 
 function startScheduler(): void {
   if (scheduleTimer) clearInterval(scheduleTimer);
-  scheduleTimer = setInterval(() => void runScheduledUpload(), 60_000);
+  scheduleTimer = setInterval(() => void runScheduledUpload(), 30_000);
 }
 
 /**
  * The automatic run.
  *
- * It refuses far more often than it sends, and that is the design. Everything
- * the send button checks is checked here — signed in, online, validated, signed
- * off where the facility asked for it — and a refusal is reported to the
- * interface rather than retried silently, because a schedule that has been
- * failing quietly for a fortnight is worse than no schedule.
+ * As results are entered (the default): once WHONET has been quiet for the
+ * quiet period and something is waiting, it sends. On a clock: when the
+ * schedule says. Either way it runs everything the send button checks, sends
+ * only records that passed validation, and reports a refusal — once, not
+ * every tick — rather than retrying silently, because an upload that has been
+ * failing quietly for a fortnight is worse than none.
  */
 async function runScheduledUpload(): Promise<void> {
   const state = store.read();
-  if (state.schedule.mode !== "automatic") return;
-  if (retryAfterMs !== null && Date.now() < retryAfterMs) return;
-  if (!isDue(state.schedule, state.lastAutomaticRunAt, new Date())) return;
+  if (state.schedule.mode !== "automatic" || automaticRunning) return;
 
-  const report = (ran: boolean, reason: string | null, code: string): void => {
-    send("amrss:schedule", { ran, at: new Date().toISOString(), reason, code });
+  const now = Date.now();
+  const due =
+    state.schedule.frequency === "on_entry"
+      ? onEntryDue({
+          schedule: state.schedule,
+          waiting: waitingCount()?.total ?? 0,
+          lastChangeAt: lastDataChangeAt,
+          retryAfter: retryAfterMs,
+          now,
+        })
+      : (retryAfterMs === null || now >= retryAfterMs) &&
+        isDue(state.schedule, state.lastAutomaticRunAt, new Date(now));
+  if (!due) return;
+
+  automaticRunning = true;
+  try {
+    await automaticUpload(state);
+  } finally {
+    automaticRunning = false;
+  }
+}
+
+/** How long to wait after a refusal. A dropped connection or an expired
+ * sign-in is retried soon, because it clears on its own; a finding a person
+ * has to fix waits the facility's retry interval. */
+function retryDelayMs(code: string, retryMinutes: number): number {
+  if (code === "offline" || code === "failed") return 2 * 60_000;
+  if (code === "not_signed_in") return 60_000;
+  return Math.max(1, retryMinutes) * 60_000;
+}
+
+async function automaticUpload(state: UploaderState): Promise<void> {
+  const record = (ok: boolean, code: string, message: string, records = 0): void => {
+    const attempt = { at: new Date().toISOString(), ok, code, message, records };
+    store.write({ ...store.read(), lastAutomaticAttempt: attempt });
+    // Said once per kind of refusal, and every time something was sent.
+    const signature = ok ? null : `${code}|${message}`;
+    if (code !== "nothing_to_send" && (ok || signature !== lastReportedRefusal)) {
+      send("amrss:schedule", { ran: ok, at: attempt.at, reason: message, code });
+      if (!ok) live(code === "offline" ? "warn" : "err", `Held back: ${message}`);
+    }
+    refreshLive();
+    lastReportedRefusal = signature;
   };
 
   const gate = currentGate(state);
   if (!gate.allowed) {
-    // A blocked run stays due. `lastAutomaticRunAt` is deliberately not moved —
-    // that field records when a batch actually went — so once the obstacle
-    // clears (the connection returns, the findings are fixed) the next tick
-    // sends. The retry stamp only stops it from complaining every minute in the
-    // meantime.
-    retryAfterMs = Date.now() + Math.max(5, state.schedule.retryMinutes) * 60_000;
-    report(false, gate.reason, gate.code);
+    // A blocked run stays due. `lastAutomaticRunAt` records when a batch
+    // actually went, so once the obstacle clears the next tick sends.
+    retryAfterMs = Date.now() + retryDelayMs(gate.code, state.schedule.retryMinutes);
+    record(false, gate.code, gate.reason ?? "Not ready to send.");
+    // A refusal a person has to resolve is the one thing worth the corner.
+    if (gate.code !== "nothing_to_send" && gate.code !== "offline") {
+      openPrompt();
+    }
+    send("amrss:status", statusPayload(store.read()));
     return;
   }
 
-  const prepared = await prepareBatch(state);
+  // Always built afresh: the data is what it is now, not what it was when
+  // somebody last opened the Upload screen.
+  pending = null;
+  const prepared = await prepareBatch(store.read());
   if (!prepared.ok) {
-    // Nothing new to send is a completed run, not a failure: the schedule has
-    // done its job and should wait for its next slot.
-    retryAfterMs = null;
-    store.write({ ...state, lastAutomaticRunAt: new Date().toISOString() });
-    report(false, prepared.message, "nothing_to_send");
+    const nothing = /^Nothing (new )?to send/.test(prepared.message);
+    retryAfterMs = nothing ? null : Date.now() + retryDelayMs("failed", state.schedule.retryMinutes);
+    if (nothing) store.write({ ...store.read(), lastAutomaticRunAt: new Date().toISOString() });
+    record(nothing, nothing ? "nothing_to_send" : "failed", prepared.message);
+    send("amrss:status", statusPayload(store.read()));
     return;
   }
 
+  const count = pendingBatch()?.summary.isolateCount ?? 0;
+  live("info", `Uploading ${count.toLocaleString()} ${count === 1 ? "record" : "records"}…`);
   const result = await sendPrepared("automatic");
-  retryAfterMs = result.ok
-    ? null
-    : Date.now() + Math.max(5, state.schedule.retryMinutes) * 60_000;
-  if (result.ok) store.write({ ...store.read(), lastAutomaticRunAt: new Date().toISOString() });
-  report(result.ok, result.message, result.ok ? "ok" : "failed");
+  retryAfterMs = result.ok ? null : Date.now() + retryDelayMs("failed", state.schedule.retryMinutes);
+  if (result.ok) {
+    store.write({ ...store.read(), lastAutomaticRunAt: new Date().toISOString() });
+    notify(
+      "Results uploaded to AMRSS",
+      `${count.toLocaleString()} ${count === 1 ? "record" : "records"} sent automatically.`,
+    );
+  }
+  record(
+    result.ok,
+    result.ok ? "sent" : "failed",
+    result.ok
+      ? `Sent ${count.toLocaleString()} ${count === 1 ? "record" : "records"}. ${result.message}`
+      : result.message,
+    result.ok ? count : 0,
+  );
   send("amrss:status", statusPayload(store.read()));
+
+  // More may be waiting: a history refresh goes in several batches, and
+  // results entered while this one was sending wait their own quiet period.
+  if (result.ok && (waitingCount()?.total ?? 0) > 0) retryAfterMs = Date.now() + 15_000;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1118,14 +1570,18 @@ function columnsOfProfile(profile: NonNullable<UploaderState["profile"]>): strin
 function currentGate(state: UploaderState) {
   const snapshot = workspace.snapshot();
   const report = workspace.validation;
+  const waiting = waitingCount();
   return evaluateUploadGate({
-    amendments: waitingCount()?.amended ?? 0,
+    amendments: waiting?.amended ?? 0,
     signedIn: session.current !== null,
     online: connectivity.online && session.isOnline,
     setupComplete: setupComplete(state),
     mappingComplete: mappingGaps(state).length === 0,
     blockingFindings: report?.blocking ?? 0,
-    recordsReady: report?.recordsReady ?? snapshot.recordCount,
+    // What is actually waiting, not every clean record: those are mostly
+    // on the platform already. Where the count cannot be made yet, the clean
+    // records stand in, and the batch builder decides.
+    recordsReady: waiting?.total ?? report?.recordsReady ?? snapshot.recordCount,
     requireValidation: state.schedule.requireValidation,
     requireSignOff: state.schedule.requireValidatedSignOff,
     approvalCurrent: approvalIsCurrent(state.approval, snapshot.fingerprint),
@@ -1198,6 +1654,27 @@ function statusPayload(state: UploaderState) {
     },
     approval: state.approval,
     approvalCurrent: approvalIsCurrent(state.approval, snapshot.fingerprint),
+    // What the platform does not yet have, by kind. The only honest answer
+    // to "how many are ready to upload": the clean records Validation counts
+    // are mostly on the platform already.
+    pending: waitingCount(),
+    automation: {
+      lastAttempt: state.lastAutomaticAttempt,
+      lastChangeAt: new Date(lastDataChangeAt).toISOString(),
+      retryAt: retryAfterMs ? new Date(retryAfterMs).toISOString() : null,
+      running: automaticRunning,
+    },
+    platformSync: {
+      contractVersion: state.contract?.version ?? null,
+      contractReadAt: state.contract?.readAt ?? null,
+      ageGroups: activeAgeScheme().source,
+      dictionary: dictionaryState().source,
+      dictionaryVersion: dictionaryState().version,
+      dictionaryReadAt: state.dictionary?.readAt ?? null,
+      headersReadAt: state.dataHeadersReadAt,
+      canEdit: Boolean(state.dictionary?.can_edit) && session.isOnline,
+    },
+    mappingAttention: mappingOverview()?.needsDecision ?? 0,
     gate: currentGate(state),
     daysUntilDue: daysUntilDue(state),
     lastSyncAt: state.lastSyncAt,
@@ -1265,16 +1742,9 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     }
   }
 
-  if (patch.background !== undefined) {
-    // Turning the tray off while the window is hidden would leave the
-    // application running with nothing to click, so the window comes back
-    // first and the icon goes afterwards.
-    applyLoginItem();
-    if (next.background.runInTray) buildTray();
-    else {
-      showWindow();
-      destroyTray();
-    }
+  if (patch.background !== undefined && patch.background.startAtLogin !== undefined) {
+    setStartAtLogin(next.background.startAtLogin);
+    refreshTray();
   }
 
   return statusPayload(next);
@@ -1332,6 +1802,63 @@ async function refreshReportingThreshold(): Promise<boolean> {
     reportingThreshold: { ...result.data, readAt: new Date().toISOString() },
   });
   return before !== result.data.minimumIsolates;
+}
+
+/** How often the platform's dictionary, contract and headers are re-read. */
+const PLATFORM_SYNC_MS = 10 * 60 * 1000;
+
+/**
+ * Read the platform's contract, dictionary and data headers, and put them in
+ * force. Returns whether any of them changed.
+ *
+ * Every failure is quiet: the cached copies are a working answer, and a
+ * laboratory on a bad line must not be told its mapping is broken because a
+ * request did not land.
+ */
+async function syncPlatformVocabulary(): Promise<boolean> {
+  lastPlatformSyncAt = Date.now();
+  const before = store.read();
+  let changed = false;
+  const readAt = new Date().toISOString();
+
+  const contract = await platform.contract();
+  if (contract.ok && contract.data.version !== before.contract?.version) {
+    const previousScheme = activeAgeScheme();
+    const nextScheme = schemeFromContract(contract.data);
+    const state = store.read();
+    store.write({
+      ...state,
+      contract: { ...contract.data, readAt },
+      // The grouping being left behind is remembered, so records sent under
+      // it are recognised and refreshed rather than counted as corrections.
+      previousAgeSchemes:
+        nextScheme && nextScheme.version !== previousScheme.version && previousScheme.source === "platform"
+          ? [previousScheme, ...state.previousAgeSchemes].slice(0, 4)
+          : state.previousAgeSchemes,
+    });
+    changed = true;
+  } else if (contract.ok) {
+    store.write({ ...store.read(), contract: { ...contract.data, readAt } });
+  }
+
+  const dictionary = await platform.dictionary();
+  if (dictionary.ok) {
+    const versionChanged = dictionary.data.version !== before.dictionary?.version;
+    const editChanged = dictionary.data.can_edit !== before.dictionary?.can_edit;
+    store.write({ ...store.read(), dictionary: { ...dictionary.data, readAt } });
+    if (versionChanged) changed = true;
+    else if (editChanged) send("amrss:status", statusPayload(store.read()));
+  }
+
+  const headersBefore = JSON.stringify(before.dataHeaders ?? []);
+  const headers = await refreshDataHeaders();
+  if (JSON.stringify(headers) !== headersBefore && store.read().dataHeaders?.length) changed = true;
+
+  if (changed) {
+    applyPlatformState();
+    overviewCache = null;
+  }
+  return changed;
 }
 
 /** How long a cached reporting threshold is taken on trust before the
@@ -1483,26 +2010,16 @@ ipcMain.handle(
     const paths = input.add ? [...state.whonetDatabasePaths, ...chosen] : chosen;
 
     let profile = input.profile as UploaderState["profile"];
+    let problems: ReturnType<typeof mappingProblems> = [];
 
     if (input.mapping && input.table) {
-      // The mapping is checked here and not only in the window that sent it.
-      // A compulsory header left unanswered is the one fault that is invisible
-      // afterwards: the upload succeeds, the column is simply never read, and
-      // the gap surfaces months later as a field the facility "never collected".
-      const problems = mappingProblems(
-        activeDataHeaders(),
-        input.mapping,
-        input.availableColumns ?? [],
-      );
-      if (problems.length > 0) {
-        return {
-          ok: false,
-          problems,
-          message: "This mapping is not complete yet.",
-          status: statusPayload(state),
-        };
-      }
-
+      // Only the four columns without which a record cannot be read at all
+      // refuse the file here. Anything else the mapping leaves open (a
+      // compulsory header with no column, two headers on one column) is
+      // saved and shown on the Code mapping screen as a decision to make, and
+      // the upload gate holds uploads until it is made: a laboratory should
+      // not have to finish every row before its file can even be read.
+      problems = mappingProblems(activeDataHeaders(), input.mapping, input.availableColumns ?? []);
       profile = profileFromMapping(input.mapping, { table: input.table });
       if (!profile) {
         return {
@@ -1524,7 +2041,7 @@ ipcMain.handle(
     });
     startFileWatcher();
     reloadAndNotify("setup");
-    return { ok: true, problems: [], message: "", status: statusPayload(store.read()) };
+    return { ok: true, problems, message: "", status: statusPayload(store.read()) };
   },
 );
 
@@ -1593,6 +2110,68 @@ function adoptFacilityIdentity(identity: FacilityIdentity | null): void {
   });
 }
 
+/**
+ * What a new session is the moment for: the platform's breakpoints, headers,
+ * threshold, dictionary and age groups, and the facility it uploads for.
+ */
+async function afterSignIn(online: boolean): Promise<void> {
+  const current = store.read();
+  const profile = session.current?.profile;
+  if (online && profile) {
+    await syncBreakpoints(current.apiUrl, {
+      facilityKeepsItsOwn: profile.breakpoints.source === "facility",
+    });
+    // The same moment is the right one for the data headers: a programme
+    // that relabelled one, or made one compulsory, has said so by now and
+    // the mapping screen should be drawn from its answer rather than the
+    // installer's. And for the reporting threshold, which decides every
+    // percentage the laboratory is about to look at.
+    await refreshDataHeaders();
+    await refreshReportingThreshold();
+    await syncPlatformVocabulary();
+  }
+  if (profile) adoptFacilityIdentity(profile.facility);
+  reloadAndNotify("sign-in");
+}
+
+let restoring = false;
+
+/**
+ * Resume the sign-in saved by the last run.
+ *
+ * What makes the uploader the computer starts at login an uploader rather
+ * than an icon: with nobody at the keyboard it signs back in as the person who
+ * last signed in here, and automatic uploads carry on. A refusal (the sign-in
+ * lapsed after a week offline, or the account was deactivated) is said once,
+ * in the live window and as a notification, and the window opens to sign in.
+ */
+async function restoreSession(): Promise<void> {
+  if (restoring || session.isOnline) return;
+  restoring = true;
+  try {
+    const state = store.read();
+    const outcome = await session.restore(state.apiUrl);
+    if (outcome === "restored" && session.current) {
+      connectivity = { ...connectivity, online: true, checkedAt: new Date().toISOString() };
+      live("ok", `Signed in automatically as ${session.current.profile.fullName}.`);
+      await afterSignIn(true);
+      send("amrss:status", statusPayload(store.read()));
+      refreshTray();
+      refreshLive();
+    } else if (outcome === "expired") {
+      live("err", "The saved sign-in has expired. Sign in again to resume automatic uploads.");
+      notify(
+        "AMRSS Uploader needs you to sign in",
+        "The saved sign-in has expired, so results are not being uploaded. Open the uploader and sign in.",
+      );
+      refreshTray();
+      refreshLive();
+    }
+  } finally {
+    restoring = false;
+  }
+}
+
 ipcMain.handle(
   "auth:signIn",
   async (_event, input: { identifier: string; password: string }) => {
@@ -1613,20 +2192,8 @@ ipcMain.handle(
       // Signing in is when the platform's dictionaries and breakpoint table are
       // worth fetching: it is the one moment the software knows it has both a
       // network and an authenticated caller.
-      if (outcome.session.mode === "online") {
-        await syncBreakpoints(current.apiUrl, {
-          facilityKeepsItsOwn: outcome.session.profile.breakpoints.source === "facility",
-        });
-        // The same moment is the right one for the data headers: a programme
-        // that relabelled one, or made one compulsory, has said so by now and
-        // the mapping screen should be drawn from its answer rather than the
-        // installer's. And for the reporting threshold, which decides every
-        // percentage the laboratory is about to look at.
-        await refreshDataHeaders();
-        await refreshReportingThreshold();
-      }
-      adoptFacilityIdentity(outcome.session.profile.facility);
-      reloadAndNotify("sign-in");
+      await afterSignIn(outcome.session.mode === "online");
+      live("ok", `Signed in as ${outcome.session.profile.fullName}.`);
     }
 
     return {
@@ -1672,7 +2239,32 @@ ipcMain.handle("connection:refresh", async () => {
 
 ipcMain.handle("auth:signOut", () => {
   session.signOut();
+  live("warn", "Signed out. Automatic uploads stop until somebody signs in.");
+  refreshTray();
+  refreshLive();
   return statusPayload(store.read());
+});
+
+/* --- The live upload window ------------------------------------------- */
+
+ipcMain.handle("live:state", () => ({ summary: liveSummary(), events: liveEvents.slice(0, LIVE_LIMIT) }));
+ipcMain.handle("live:clear", () => {
+  liveEvents = [];
+  return true;
+});
+ipcMain.handle("live:close", () => {
+  liveWindow?.close();
+  return true;
+});
+ipcMain.handle("live:openUploader", () => {
+  showWindow();
+  return true;
+});
+
+// The account menu's "Live upload window": the same window the tray icon opens.
+ipcMain.handle("live:open", () => {
+  openLiveWindow();
+  return true;
 });
 
 ipcMain.handle("auth:openWebConsole", async () => {
@@ -1933,19 +2525,297 @@ ipcMain.handle("validation:mappings", () => store.readCorrections().mappings);
 
 ipcMain.handle(
   "validation:mapCode",
-  (_event, input: { entity: "organism" | "specimen" | "antibiotic"; from: string; to: string }) => {
-    store.writeCorrections(mapCode(store.readCorrections(), input.entity, input.from, input.to));
-    reloadAndNotify("mapping");
-    return { ok: true, message: `"${input.from}" now maps to "${input.to}" everywhere in this file.` };
-  },
+  (_event, input: { entity: "organism" | "specimen" | "antibiotic"; from: string; to: string }) =>
+    setCodeMapping(input.entity, input.from, input.to),
 );
 
 ipcMain.handle(
   "validation:unmapCode",
-  (_event, input: { entity: "organism" | "specimen" | "antibiotic"; from: string }) => {
-    store.writeCorrections(unmapCode(store.readCorrections(), input.entity, input.from));
+  (_event, input: { entity: "organism" | "specimen" | "antibiotic"; from: string }) =>
+    clearCodeMapping(input.entity, input.from),
+);
+
+/* ------------------------------------------------------------------ *
+ * Code mapping: one screen, three columns.
+ *
+ * Everything the Code mapping screen shows and changes goes through here:
+ * which column fills each header, which platform code each of this file's
+ * codes is counted as, what its sex and care-setting values mean, and — for
+ * national authority — the platform's own dictionary and headers.
+ * ------------------------------------------------------------------ */
+
+let overviewCache: { key: string; value: MappingOverview | null } | null = null;
+
+function mappingOverview(): MappingOverview | null {
+  const state = store.read();
+  const dataset = workspace.rawDataset;
+  if (!state.profile || !dataset) return null;
+  const book = store.readCorrections();
+  // Row corrections are part of the key: correcting the only records that
+  // carried a code takes that code off this screen.
+  const key = [
+    workspace.snapshot().fingerprint,
+    activeAgeScheme().version,
+    dictionaryState().version ?? "shipped",
+    state.dataHeadersReadAt ?? "",
+    JSON.stringify(state.profile),
+    createHash("sha256").update(JSON.stringify(book)).digest("hex"),
+  ].join("|");
+  if (overviewCache?.key === key) return overviewCache.value;
+  try {
+    const value = buildMappingOverview({
+      headers: activeDataHeaders(),
+      mapping: mappingFromProfile(state.profile),
+      columns: dataset.columns,
+      agentColumns: dataset.agentColumns,
+      records: recordsAsCorrected(dataset.records, book),
+      book,
+      contract: state.contract,
+      scheme: activeAgeScheme(),
+      dictionaryFromPlatform: dictionaryState().source === "platform",
+      choices: {
+        organism: ORGANISMS.map((entry) => ({ code: entry.code, name: entry.name })),
+        specimen: SPECIMEN_TYPES.map((entry) => ({ code: entry.code, name: entry.name })),
+        antibiotic: ANTIBIOTICS.map((entry) => ({ code: entry.code, name: entry.name })),
+      },
+    });
+    overviewCache = { key, value };
+    return value;
+  } catch {
+    overviewCache = { key, value: null };
+    return null;
+  }
+}
+
+type CodeEntity = "organism" | "specimen" | "antibiotic";
+
+function withOrigin(book: CorrectionBook, key: string, origin: "auto" | "user" | null): CorrectionBook {
+  const origins = { ...(book.origins ?? {}) };
+  if (origin) origins[key] = origin;
+  else delete origins[key];
+  return { ...book, origins };
+}
+
+function codeToken(entity: CodeEntity, code: string): string {
+  return entity === "antibiotic" ? code.trim().toUpperCase() : code.trim().toLowerCase();
+}
+
+function setCodeMapping(entity: CodeEntity, from: string, to: string): { ok: boolean; message: string } {
+  if (!from.trim() || !to.trim()) return { ok: false, message: "Enter both codes." };
+  const book = mapCode(store.readCorrections(), entity, from, to);
+  store.writeCorrections(withOrigin(book, `${entity}:${codeToken(entity, from)}`, "user"));
+  overviewCache = null;
+  reloadAndNotify("mapping");
+  return { ok: true, message: `"${from}" is now read as ${codeToken(entity, to)} everywhere in your data.` };
+}
+
+function clearCodeMapping(entity: CodeEntity, from: string): { ok: boolean; message: string } {
+  const book = unmapCode(store.readCorrections(), entity, from);
+  store.writeCorrections(withOrigin(book, `${entity}:${codeToken(entity, from)}`, null));
+  overviewCache = null;
+  reloadAndNotify("mapping");
+  return { ok: true, message: "Mapping removed." };
+}
+
+ipcMain.handle("mapping:overview", () => {
+  const state = store.read();
+  return {
+    overview: mappingOverview(),
+    notices: state.mappingNotices.slice(0, 12),
+    sync: statusPayload(state).platformSync,
+    // What a sex or care-setting value may be read as: the platform's own
+    // list when it has sent one, the shipped one until then.
+    values: {
+      sex: state.contract?.sexes.length
+        ? state.contract.sexes
+        : [
+            { value: "male", label: "Male" },
+            { value: "female", label: "Female" },
+            { value: "unknown", label: "Unknown" },
+          ],
+      careSetting: state.contract?.careSettings.length
+        ? state.contract.careSettings
+        : [
+            { value: "IPD", label: "Inpatient" },
+            { value: "OPD", label: "Outpatient" },
+            { value: "unknown", label: "Unknown" },
+          ],
+    },
+    dictionaryChoices: state.dictionary?.choices ?? null,
+    headerGroups: [
+      { value: "patient", label: "Patient" },
+      { value: "specimen", label: "Specimen" },
+      { value: "organism", label: "Organism" },
+      { value: "result", label: "Result" },
+      { value: "context", label: "Context" },
+    ],
+  };
+});
+
+ipcMain.handle(
+  "mapping:setCode",
+  (_event, input: { kind: CodeEntity; from: string; to: string }) =>
+    setCodeMapping(input.kind, input.from, input.to),
+);
+
+ipcMain.handle("mapping:clearCode", (_event, input: { kind: CodeEntity; from: string }) =>
+  clearCodeMapping(input.kind, input.from),
+);
+
+/** Keep an automatic match, as a person's decision. */
+ipcMain.handle("mapping:confirm", (_event, input: { key: string }) => {
+  const book = store.readCorrections();
+  store.writeCorrections(withOrigin(book, input.key, "user"));
+  overviewCache = null;
+  return { ok: true, message: "Confirmed." };
+});
+
+ipcMain.handle(
+  "mapping:setValue",
+  (_event, input: { field: "sex" | "careSetting"; from: string; to: string | null }) => {
+    const book = store.readCorrections();
+    const values = book.valueMaps ?? emptyValueMaps();
+    const token = input.from.trim().toLowerCase();
+    if (!token) return { ok: false, message: "There is no value to map." };
+    const nextField: Record<string, string> = { ...values[input.field] };
+    if (input.to) nextField[token] = input.to;
+    else delete nextField[token];
+    const next = withOrigin(
+      { ...book, valueMaps: { ...values, [input.field]: nextField } as typeof values },
+      `${input.field}:${token}`,
+      input.to ? "user" : null,
+    );
+    store.writeCorrections(next);
+    overviewCache = null;
     reloadAndNotify("mapping");
-    return { ok: true, message: "Mapping removed." };
+    return {
+      ok: true,
+      message: input.to ? `"${input.from}" is now read as ${input.to}.` : "Mapping removed.",
+    };
+  },
+);
+
+/** Point a header at a column, or at none. */
+ipcMain.handle("mapping:setHeader", (_event, input: { key: string; column: string | null }) => {
+  const state = store.read();
+  if (!state.profile) return { ok: false, message: "Choose your WHONET file first." };
+  const mapping = { ...mappingFromProfile(state.profile), [input.key]: input.column || null };
+  const profile = profileFromMapping(mapping, {
+    table: state.profile.table,
+    resultLayout: state.profile.resultLayout,
+    antibioticColumnPattern: state.profile.antibioticColumnPattern,
+  });
+  if (!profile) {
+    return {
+      ok: false,
+      message:
+        "A record cannot be read without the patient identifier, specimen date, specimen type and organism, so those cannot be left without a column.",
+    };
+  }
+  const unset = new Set(state.unsetHeaders);
+  if (input.column) unset.delete(input.key);
+  else unset.add(input.key);
+  store.write({ ...state, profile, unsetHeaders: [...unset], approval: null });
+  store.writeCorrections(withOrigin(store.readCorrections(), `header:${input.key}`, input.column ? "user" : null));
+  overviewCache = null;
+  reloadAndNotify("mapping");
+  const header = activeDataHeaders().find((entry) => entry.key === input.key);
+  return {
+    ok: true,
+    message: input.column
+      ? `${header?.label ?? input.key} is now read from ${input.column}.`
+      : `${header?.label ?? input.key} is no longer read from your file.`,
+  };
+});
+
+/** Look again: repair headers, match codes, and say what changed. */
+ipcMain.handle("mapping:rescan", async () => {
+  if (session.isOnline) await syncPlatformVocabulary();
+  const before = store.read().mappingNotices.length;
+  reloadAndNotify("rescan");
+  const after = store.read().mappingNotices.length;
+  const made = Math.max(0, after - before);
+  const waiting = mappingOverview()?.needsDecision ?? 0;
+  return {
+    ok: true,
+    message:
+      (made > 0 ? `Matched ${made} item(s) automatically. ` : "Nothing new could be matched automatically. ") +
+      (waiting > 0 ? `${waiting} still need a decision.` : "Nothing needs a decision."),
+  };
+});
+
+/** Ask the platform now, rather than at the next timer. */
+ipcMain.handle("mapping:sync", async () => {
+  if (!session.isOnline) {
+    return { ok: false, message: "Sign in while connected to read the platform's dictionary and headers." };
+  }
+  const changed = await syncPlatformVocabulary();
+  if (changed) reloadAndNotify("platform");
+  return {
+    ok: true,
+    message: changed
+      ? "The platform's dictionary, age groups and headers were updated and are in force."
+      : "Already up to date with the platform.",
+  };
+});
+
+/**
+ * Change the platform's dictionary from here. National authority only — the
+ * platform checks, and a refusal comes back as its own sentence.
+ */
+ipcMain.handle(
+  "dictionary:write",
+  async (
+    _event,
+    input: {
+      action: "create" | "update" | "retire";
+      kind: CodeEntity;
+      code: string | null;
+      values?: Record<string, unknown>;
+    },
+  ) => {
+    const kind = input.kind === "specimen" ? "specimen_type" : input.kind;
+    const result = await platform.dictionaryWrite(input.action, kind, input.code, input.values ?? {});
+    if (!result.ok) return { ok: false, message: result.error };
+    store.write({ ...store.read(), dictionary: { ...result.data, readAt: new Date().toISOString() } });
+    applyPlatformState();
+    overviewCache = null;
+    reloadAndNotify("platform");
+    return {
+      ok: true,
+      message:
+        input.action === "create"
+          ? "Added to the AMRSS dictionary. Every uploader picks it up at its next sync."
+          : input.action === "retire"
+            ? "Retired. Records already counted keep it; new ones need another code."
+            : "Saved to the AMRSS dictionary.",
+    };
+  },
+);
+
+/** Change the platform's data headers from here. National authority only. */
+ipcMain.handle(
+  "headers:write",
+  async (
+    _event,
+    input: { action: "create" | "update" | "retire"; key: string | null; values?: Record<string, unknown> },
+  ) => {
+    const result = await platform.headerWrite(input.action, input.key, input.values ?? {});
+    if (!result.ok) return { ok: false, message: result.error };
+    if (result.data.length > 0) {
+      store.write({ ...store.read(), dataHeaders: result.data, dataHeadersReadAt: new Date().toISOString() });
+    }
+    overviewCache = null;
+    reloadAndNotify("platform");
+    return {
+      ok: true,
+      message:
+        input.action === "create"
+          ? "Header added to the platform. Map a column to it here, and every laboratory can do the same."
+          : input.action === "retire"
+            ? "Header retired on the platform."
+            : "Header saved on the platform.",
+    };
   },
 );
 
@@ -1983,7 +2853,12 @@ ipcMain.handle("mapping:import", async () => {
   }
 
   const book = store.readCorrections();
-  store.writeCorrections({ ...book, mappings: result.mappings });
+  const origins = { ...(book.origins ?? {}) };
+  for (const [entity, entries] of Object.entries(result.mappings)) {
+    for (const from of Object.keys(entries)) origins[`${entity}:${from}`] = "user";
+  }
+  store.writeCorrections({ ...book, mappings: result.mappings, origins });
+  overviewCache = null;
   reloadAndNotify("mapping");
 
   // Rows naming a code AMRSS does not hold are reported, never applied — a
@@ -2843,7 +3718,7 @@ async function prepareBatch(
     const batch = buildBatch(state.facilityCode, sources, {
       salt,
       facilityCode: state.facilityCode,
-      fungalOrganismCodes: FUNGAL_CODES,
+      fungalOrganismCodes: fungalCodes(),
       transmittedCustomFields: transmittedCustomKeys(),
       whonetConfigVersion: state.whonetConfigVersion ?? undefined,
       astBreakpointStandard: state.astBreakpointStandard ?? undefined,
@@ -2851,6 +3726,8 @@ async function prepareBatch(
       sentContent: alreadySent,
       earliestSpecimenDate: floor,
       linkageKeys,
+      previousAgeSchemes: previousAgeSchemes(state),
+      contract: state.contract,
     });
     pending = batch;
     return { ok: true, summary: batch.summary, checksum: batch.checksum };
@@ -2901,6 +3778,12 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   let result: Awaited<ReturnType<typeof transmit>>;
   try {
     result = await transmit(state.apiUrl, token, batch);
+    // An access token lasts an hour; an uploader runs all day. A refusal
+    // because it lapsed is renewed and sent again, once, rather than
+    // reported as a failed upload.
+    if (result.status === 401 && (await session.refresh(state.apiUrl)) && session.token) {
+      result = await transmit(state.apiUrl, session.token, batch);
+    }
   } catch (error) {
     result = {
       ok: false,
@@ -2932,9 +3815,20 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   }
   store.write(state);
   pending = null;
+  // What is waiting now is the baseline for the next change WHONET makes.
+  // Left at its pre-upload figure, results entered after this upload would
+  // count as fewer than before: never announced, and never arming the prompt.
+  lastWaiting = waitingCount()?.total ?? 0;
 
+  live(
+    result.ok ? "ok" : "err",
+    result.ok
+      ? `Uploaded ${batch.summary.isolateCount.toLocaleString()} ${batch.summary.isolateCount === 1 ? "record" : "records"}${trigger === "automatic" ? "" : " (sent by hand)"}. ${result.message}`.trim()
+      : `Upload failed: ${result.message}`,
+  );
   send("amrss:status", statusPayload(store.read()));
   refreshTray();
+  refreshLive();
   return result;
 }
 

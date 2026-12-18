@@ -10,6 +10,7 @@ from amrss.api.routers import (
     admin,
     auth,
     breakpoints,
+    dictionary,
     enrollment,
     facility_changes,
     fields,
@@ -90,6 +91,7 @@ def create_app() -> FastAPI:
     app.include_router(facility_changes.router, prefix="/api/v1")
     app.include_router(settings_router.router, prefix="/api/v1")
     app.include_router(fields.router, prefix="/api/v1")
+    app.include_router(dictionary.router, prefix="/api/v1")
 
     @app.get(
         "/.well-known/amrss-deployment.json",

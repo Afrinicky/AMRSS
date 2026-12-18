@@ -54,7 +54,6 @@ export async function renderAccounts(host: HTMLElement, context: ViewContext): P
         el("div", {
           children: [
             el("h2", { text: "Accounts" }),
-            el("p", { text: "Who can sign in, what they may do, and where their authority stops." }),
           ],
         }),
       ],
@@ -183,12 +182,6 @@ function head(scope: UserOptions | null, redraw: () => void): HTMLElement {
       el("div", {
         children: [
           el("h2", { text: "Accounts" }),
-          el("p", {
-            text: scope
-              ? `Signing in as ${article(roleName(scope.roles, scope.grantingAs))}, you may `
-                + `create ${scope.roles.length} of the platform's roles.`
-              : "Who can sign in, what they may do, and where their authority stops.",
-          }),
         ],
       }),
       el("div", {

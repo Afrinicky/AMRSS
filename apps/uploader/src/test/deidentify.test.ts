@@ -505,7 +505,10 @@ test("with nothing sent and no keys derived, everything is waiting", () => {
   const sources = [source(), source({ patientIdentifier: "HOSP-2" })];
   assert.deepEqual(countWaiting(sources, { known: new Map(), sent: new Set() }), {
     total: 2,
+    fresh: 2,
     amended: 0,
+    regrouped: 0,
+    alreadySent: 0,
   });
 });
 
@@ -518,7 +521,7 @@ test("a record already sent is not counted", () => {
 
   assert.deepEqual(
     countWaiting(sources, { known, sent: new Set(batch.records.map((entry) => entry.hash)) }),
-    { total: 0, amended: 0 },
+    { total: 0, fresh: 0, amended: 0, regrouped: 0, alreadySent: 1 },
   );
 });
 
@@ -535,7 +538,7 @@ test("a new record for a patient already known is counted", () => {
       known,
       sent: new Set(batch.records.map((entry) => entry.hash)),
     }),
-    { total: 1, amended: 0 },
+    { total: 1, fresh: 1, amended: 0, regrouped: 0, alreadySent: 1 },
   );
 });
 
@@ -549,7 +552,7 @@ test("the history floor is applied, as it is when the batch is built", () => {
       sent: new Set(),
       earliestSpecimenDate: new Date(Date.UTC(2026, 0, 1)),
     }),
-    { total: 1, amended: 0 },
+    { total: 1, fresh: 1, amended: 0, regrouped: 0, alreadySent: 0 },
   );
 });
 
@@ -659,15 +662,30 @@ test("an untouched record is still skipped, not resent as an amendment", () => {
   );
 });
 
-test("a ledger line from before content hashes reads as unknown, not as blank", () => {
-  // The line is `date hash`, which the store reports as an empty content
-  // hash. Comparing that against a real one would mark every record a
-  // laboratory sent before upgrading as corrected.
+test("a ledger line from before content hashes is refreshed once, as a regrouping", () => {
+  // The line is `date hash`: sent before 0.5.5, so under the old five age
+  // groups, which the platform has since re-banded by guess. It goes again,
+  // once, as an amendment carrying the true group — never as a correction.
   const before = buildBatch("TEST-001", [source()], options);
+
+  const again = buildBatch("TEST-001", [source()], {
+    ...options,
+    alreadySent: new Set(before.records.map((entry) => entry.hash)),
+    sentContent: new Map(before.records.map((entry) => [entry.hash, ""])),
+  });
+  assert.equal(again.summary.isolateCount, 1);
+  assert.equal(again.summary.regroupedCount, 1);
+  assert.equal(again.summary.amendedCount, 0);
+});
+
+test("a pre-content ledger line for a record with no age is left alone", () => {
+  // Its group was "unknown" then and is "unknown" now: nothing to repair.
+  const ageless = source({ ageYears: null, dateOfBirth: null });
+  const before = buildBatch("TEST-001", [ageless], options);
 
   assert.throws(
     () =>
-      buildBatch("TEST-001", [source()], {
+      buildBatch("TEST-001", [ageless], {
         ...options,
         alreadySent: new Set(before.records.map((entry) => entry.hash)),
         sentContent: new Map(before.records.map((entry) => [entry.hash, ""])),
@@ -676,7 +694,7 @@ test("a ledger line from before content hashes reads as unknown, not as blank", 
   );
 });
 
-test("the waiting count treats an unknown previous content the same way", () => {
+test("the waiting count counts a pre-content ledger line as a regrouping too", () => {
   const before = buildBatch("TEST-001", [source()], options);
   const known = new Map([
     [normaliseIdentifier("HOSP-00123"), computeLinkageKey("HOSP-00123", SALT)],
@@ -689,7 +707,7 @@ test("the waiting count treats an unknown previous content the same way", () => 
       sentContent: new Map(before.records.map((entry) => [entry.hash, ""])),
       deidentification: options,
     }),
-    { total: 0, amended: 0 },
+    { total: 1, fresh: 0, amended: 0, regrouped: 1, alreadySent: 0 },
   );
 });
 
@@ -729,7 +747,7 @@ test("the waiting count counts a correction, and says it is one", () => {
     deidentification: options,
   });
 
-  assert.deepEqual(counted, { total: 1, amended: 1 });
+  assert.deepEqual(counted, { total: 1, fresh: 0, amended: 1, regrouped: 0, alreadySent: 0 });
 });
 
 test("the waiting count agrees with the batch when a record was corrected", () => {

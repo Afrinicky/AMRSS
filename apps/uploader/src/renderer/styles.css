@@ -135,11 +135,12 @@
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
 
   --ease: cubic-bezier(0.2, 0, 0.1, 1);
-  --sidebar-width: 244px;
+  --sidebar-width: 252px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+/* The dark theme, only where somebody has chosen it (Settings → Display).
+ * Light is the default on every machine, as it is on the website. */
+:root[data-theme="dark"] {
     --brand-50: #0e1a13;
     --brand-100: #14261b;
     --brand-300: #2e6b49;
@@ -200,7 +201,6 @@
     --badge-ink-bad: var(--sir-r);
 
     --ring: 0 0 0 3px rgb(57 161 108 / 0.3);
-  }
 }
 
 * {
@@ -210,6 +210,14 @@
 html,
 body {
   height: 100%;
+}
+
+html {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 body {
@@ -558,31 +566,100 @@ table,
   overflow-y: auto;
 }
 
-.signin-form form {
+.signin-form {
+  align-items: center;
+}
+
+.signin-card {
   display: grid;
   gap: 16px;
-  max-width: 400px;
+  max-width: 440px;
   width: 100%;
+  padding: 36px 38px 38px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 }
 
-.signin-form h2 {
-  font-size: 24px;
-  margin-bottom: 4px;
+.signin-title {
+  margin-bottom: 6px;
 }
 
-.signin-form > p {
+.signin-title h2 {
+  font-size: 28px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  margin: 0 0 6px;
+}
+
+.signin-title p {
+  margin: 0;
   color: var(--ink-muted);
-  max-width: 44ch;
-  margin-bottom: 22px;
+}
+
+.signin-card button.primary {
+  min-height: 46px;
+  font-size: 15px;
+}
+
+.password-wrap {
+  position: relative;
+}
+
+.password-wrap input {
+  width: 100%;
+  padding-right: 64px;
+}
+
+.password-reveal {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.password-reveal:hover {
+  background: var(--surface-muted);
+  color: var(--ink);
 }
 
 .signin-footer {
-  margin-top: 30px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 18px;
   color: var(--ink-faint);
   font-size: 12.5px;
-  max-width: 400px;
+  max-width: 440px;
+  width: 100%;
+}
+
+.signin-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.signin-logo .brand-mark {
+  width: 46px;
+  height: 46px;
+}
+
+.signin-logo .brand-mark svg {
+  width: 36px;
+  height: 36px;
 }
 
 .signin-footer button {
@@ -614,36 +691,64 @@ details.detail p {
   word-break: break-word;
 }
 
-/* --- Shell ----------------------------------------------------------- */
+/* --- Shell ----------------------------------------------------------- *
+ *
+ * The chrome is the sidebar. It carries the AMRSS green the website's header
+ * carries, with the gold of its active tab, so the two read as one product;
+ * the work happens on the light ground beside it. There is no top bar: who is
+ * signed in and whether the line is up sit at the foot of the sidebar, where
+ * they are always in the same place and never compete with a page's actions.
+ */
 
 .shell {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100vh;
 }
 
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 18px;
-  height: 58px;
-  background: linear-gradient(180deg, var(--chrome-from), var(--chrome-to));
-  color: var(--chrome-ink);
-  border-bottom: 1px solid rgb(0 0 0 / 0.24);
-  flex: 0 0 auto;
-}
-
-.brand {
+.sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  min-height: 0;
+  background:
+    radial-gradient(120% 60% at 0% 0%, rgb(237 199 90 / 0.07), transparent 60%),
+    linear-gradient(180deg, var(--chrome-from), var(--chrome-to));
+  color: var(--chrome-ink);
+  border-right: 1px solid rgb(0 0 0 / 0.28);
+}
+
+.side-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 18px 18px 16px;
+}
+
+.brand-mark {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(237 199 90 / 0.32);
+  color: var(--chrome-ink);
+}
+
+.brand-mark svg {
+  width: 30px;
+  height: 30px;
+}
+
+.brand-text {
   min-width: 0;
 }
 
 .wordmark {
   font-weight: 700;
-  font-size: 17px;
+  font-size: 18px;
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
@@ -653,122 +758,191 @@ details.detail p {
 }
 
 .brand-sub {
-  font-size: 11.5px;
+  margin-top: 2px;
+  font-size: 12px;
   color: var(--chrome-ink-muted);
-  letter-spacing: 0.02em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.topbar-spacer {
+.side-nav {
   flex: 1 1 auto;
-  min-width: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
 }
 
-.topbar button,
-.topbar button.ghost,
-.topbar button.primary {
-  background: rgb(255 255 255 / 0.09);
-  border-color: rgb(255 255 255 / 0.16);
+.side-group {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--chrome-ink-muted);
+  padding: 18px 12px 6px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--chrome-ink-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 540;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms var(--ease), color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
+.nav-item .icon {
+  flex: 0 0 auto;
+  color: currentColor;
+  opacity: 0.85;
+}
+
+.nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Scoped to the sidebar so the generic button hover (a light surface) can
+ * never land under the sidebar's light text. */
+.sidebar .nav-item:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.07);
   color: var(--chrome-ink);
-  backdrop-filter: blur(2px);
 }
 
-.topbar button:hover:not(:disabled),
-.topbar button.ghost:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.17);
-  border-color: rgb(255 255 255 / 0.26);
+.sidebar .nav-item.active:hover:not(:disabled) {
+  background: rgb(237 199 90 / 0.16);
+  color: #fff;
 }
 
-.identity {
+.nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The website marks the open tab with a gold outline; the sidebar does the
+ * same, so somebody who knows one knows where they are in the other. */
+.nav-item.active {
+  background: rgb(237 199 90 / 0.12);
+  box-shadow: inset 0 0 0 1px rgb(237 199 90 / 0.5);
+  color: #fff;
+  font-weight: 620;
+}
+
+.nav-item.active .icon {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.nav-count {
+  flex: 0 0 auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-count.bad {
+  background: #f2b8b2;
+  color: #5c140e;
+}
+
+.nav-count.warn {
+  background: var(--accent);
+  color: #3d2c00;
+}
+
+.side-foot {
+  padding: 12px;
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+  display: grid;
+  gap: 8px;
+}
+
+/* The state of this machine in one line: is the line up, and is it sending.
+ * A button, because pressing it re-reads the file and re-checks the line —
+ * the thing anybody looking at it wants next. */
+.side-status {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-left: 12px;
-  margin-left: 4px;
-  border-left: 1px solid rgb(255 255 255 / 0.14);
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--chrome-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms var(--ease);
 }
 
-.identity-text {
-  text-align: right;
-  line-height: 1.25;
+.sidebar .side-status:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.1);
+  border-color: rgb(255 255 255 / 0.2);
+}
+
+.side-status .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--sir-nt);
+}
+
+.side-status.online .dot {
+  background: #4ade80;
+  box-shadow: 0 0 0 4px rgb(74 222 128 / 0.18);
+}
+
+.side-status.offline {
+  border-color: rgb(255 173 173 / 0.35);
+  background: rgb(194 53 43 / 0.22);
+}
+
+.side-status.offline .dot {
+  background: #ff8f84;
+  box-shadow: 0 0 0 4px rgb(255 143 132 / 0.2);
+  animation: pulse 2.4s ease-in-out infinite;
+}
+
+.side-status-text {
   min-width: 0;
+  line-height: 1.3;
 }
 
-.identity .name {
-  font-weight: 600;
+.side-status-title {
   font-size: 13px;
-  white-space: nowrap;
+  font-weight: 620;
 }
 
-.identity .role {
-  font-size: 11.5px;
+.side-status-sub {
+  font-size: 12px;
   color: var(--chrome-ink-muted);
   white-space: nowrap;
-}
-
-/* The initials chip. Cheaper than a photograph nobody will upload, and it
- * makes a shared workstation's "who is signed in" answerable at a glance from
- * across a bench. */
-.avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgb(255 255 255 / 0.14);
-  border: 1px solid rgb(255 255 255 / 0.2);
-  font-size: 12px;
-  font-weight: 660;
-  letter-spacing: 0.02em;
-  flex: 0 0 auto;
-}
-
-.link-light {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 12px 6px 10px;
-  border-radius: 999px;
-  border: 1px solid rgb(255 255 255 / 0.18);
-  background: rgb(255 255 255 / 0.09);
-  color: var(--chrome-ink);
-  font-size: 12px;
-  font-weight: 560;
-  cursor: pointer;
-  transition: background 140ms var(--ease), border-color 140ms var(--ease);
-}
-
-.link-light:hover {
-  background: rgb(255 255 255 / 0.16);
-}
-
-.link-light .dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--sir-nt);
-  flex: 0 0 auto;
-}
-
-.link-light.online .dot {
-  background: #4ade80;
-  box-shadow: 0 0 0 3px rgb(74 222 128 / 0.22);
-}
-
-.link-light.offline {
-  border-color: rgb(255 173 173 / 0.4);
-  background: rgb(194 53 43 / 0.26);
-}
-
-.link-light.offline .dot {
-  background: #ff8f84;
-  box-shadow: 0 0 0 3px rgb(255 143 132 / 0.24);
-  /* A slow pulse rather than a blink. Being offline is a state to notice, not
-   * an emergency to be alarmed by, and a fast blink on a bench monitor for
-   * eight hours is intolerable. */
-  animation: pulse 2.4s ease-in-out infinite;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes pulse {
@@ -781,150 +955,163 @@ details.detail p {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .link-light.offline .dot {
-    animation: none;
-  }
-}
-
-/* --- Sidebar ---------------------------------------------------------- */
-
-.shell-body {
-  display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  min-height: 0;
-}
-
-.sidebar {
-  background: var(--surface);
-  border-right: 1px solid var(--line);
-  padding: 14px 12px 12px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.sidebar .group {
-  font-size: 10.5px;
-  font-weight: 680;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
-  padding: 16px 10px 6px;
-}
-
-.sidebar .group:first-child {
-  padding-top: 4px;
-}
-
-.nav-item {
+.side-account {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   background: none;
-  color: var(--ink-muted);
+  color: var(--chrome-ink);
   font: inherit;
-  font-size: 13.5px;
-  font-weight: 520;
   text-align: left;
   cursor: pointer;
-  position: relative;
-  transition: background 130ms var(--ease), color 130ms var(--ease);
 }
 
-.nav-item .icon {
-  flex: 0 0 auto;
-  color: var(--ink-faint);
-  transition: color 130ms var(--ease);
+.sidebar .side-account:hover:not(:disabled),
+.sidebar .side-account[aria-expanded="true"] {
+  background: rgb(255 255 255 / 0.07);
 }
 
-.nav-label {
+.side-status,
+.side-account {
+  white-space: normal;
+  min-width: 0;
+}
+
+.side-status-text {
   flex: 1 1 auto;
+}
+
+.side-status-text,
+.side-status-title,
+.side-status-sub {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.nav-item:hover {
-  background: var(--surface-muted);
-  color: var(--ink);
-}
-
-.nav-item:hover .icon {
-  color: var(--ink-muted);
-}
-
-.nav-item.active {
-  background: var(--brand-50);
-  color: var(--brand-700);
-  font-weight: 620;
-}
-
-.nav-item.active .icon {
-  color: var(--brand-600);
-}
-
-/* The active marker sits in the gutter rather than as a border on the item, so
- * the item's own rounded corner is not squared off by it. */
-.nav-item.active::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--brand-600);
-}
-
-.nav-item .badge {
-  margin-left: auto;
-  flex: 0 0 auto;
-}
-
-.nav-icon {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 auto;
-}
-
-.sidebar-foot {
-  margin-top: auto;
-  padding: 14px 10px 4px;
-  border-top: 1px solid var(--line);
+.avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
   display: grid;
-  gap: 3px;
+  place-items: center;
+  background: rgb(237 199 90 / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(237 199 90 / 0.45);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex: 0 0 auto;
 }
 
-.sidebar-foot:empty {
-  display: none;
+.side-account .who {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.3;
 }
 
-.foot-line {
-  font-size: 11.5px;
+.side-account .name {
+  font-size: 13px;
+  font-weight: 620;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-account .role {
+  font-size: 12px;
+  color: var(--chrome-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-account .chevron {
+  color: var(--chrome-ink-muted);
+  flex: 0 0 auto;
+}
+
+/* The account menu opens upward from the foot of the sidebar. Fixed, against
+ * the button's measured rectangle, so the sidebar's own scroll cannot clip it. */
+.menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 220px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  display: grid;
+  gap: 2px;
+  animation: menu-in 160ms var(--ease);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 520;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--surface-muted);
+}
+
+.menu button .icon {
   color: var(--ink-muted);
-  line-height: 1.45;
 }
 
-.foot-line.muted {
-  color: var(--ink-faint);
+.menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 6px;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-status.offline .dot,
+  .menu {
+    animation: none;
+  }
+}
+
+.topbar-spacer {
+  flex: 1 1 auto;
+  min-width: 12px;
 }
 
 /* --- Content ---------------------------------------------------------- */
 
 .content {
   overflow-y: auto;
-  padding: 26px 30px 56px;
+  padding: 28px 36px 64px;
   min-width: 0;
-  /* A measure. Dense tables scroll horizontally inside their own wrapper; the
-   * page itself should not become one enormous line of text on a wide
-   * monitor. */
   --measure: 1240px;
 }
 
@@ -934,21 +1121,24 @@ details.detail p {
 
 .page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
+  min-height: 40px;
 }
 
 .page-head h2 {
-  margin-bottom: 5px;
+  font-size: 24px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
 }
 
 .page-head p {
   color: var(--ink-muted);
-  max-width: 76ch;
-  margin: 0;
+  max-width: 72ch;
+  margin: 4px 0 0;
 }
 
 .page-actions {
@@ -956,6 +1146,363 @@ details.detail p {
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+
+/* --- Hero -------------------------------------------------------------- *
+ *
+ * The one loud surface in the application: the answer to "is my data going
+ * up?", on the website's green, at the top of Home. Gold labels over white
+ * figures are the website's own hero; nothing else in the uploader uses them.
+ */
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  padding: 24px 28px;
+  margin-bottom: 20px;
+  color: var(--chrome-ink);
+  background:
+    radial-gradient(90% 140% at 100% 0%, rgb(31 122 76 / 0.55), transparent 60%),
+    linear-gradient(135deg, var(--chrome-from), var(--chrome-to));
+  box-shadow: var(--shadow);
+}
+
+.hero::after {
+  content: "";
+  position: absolute;
+  right: -60px;
+  top: -60px;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  border: 1px dashed rgb(237 199 90 / 0.28);
+  box-shadow:
+    0 0 0 34px rgb(255 255 255 / 0.025),
+    0 0 0 35px rgb(255 255 255 / 0.05);
+  pointer-events: none;
+}
+
+.hero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.hero-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.hero-state .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 4px rgb(74 222 128 / 0.2);
+}
+
+.hero-state.working .dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.hero-state.warn .dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px rgb(237 199 90 / 0.22);
+}
+
+.hero-state.bad .dot {
+  background: #ff8f84;
+  box-shadow: 0 0 0 4px rgb(255 143 132 / 0.22);
+}
+
+.hero h2 {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #fff;
+  text-wrap: balance;
+}
+
+.hero-detail {
+  margin: 6px 0 0;
+  color: var(--chrome-ink-muted);
+  font-size: 14px;
+  max-width: 62ch;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hero-actions button {
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 640;
+}
+
+.hero-actions button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #2e2200;
+  box-shadow: 0 6px 18px -8px rgb(237 199 90 / 0.7);
+}
+
+.hero-actions button.primary:hover:not(:disabled) {
+  background: #f3d47a;
+  border-color: #f3d47a;
+}
+
+.hero-actions button:not(.primary) {
+  background: rgb(255 255 255 / 0.08);
+  border-color: rgb(255 255 255 / 0.2);
+  color: var(--chrome-ink);
+}
+
+.hero-actions button:not(.primary):hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.hero-figures {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 28px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+}
+
+.hero-figure .label {
+  font-size: 11.5px;
+  font-weight: 680;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.hero-figure .value {
+  margin-top: 4px;
+  font-size: 26px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.hero-figure .value.text {
+  font-size: 18px;
+  padding-top: 5px;
+}
+
+.hero-figure .hint {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--chrome-ink-muted);
+}
+
+/* --- Things that need a person ----------------------------------------- */
+
+.todo {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 20px;
+  overflow: hidden;
+}
+
+.todo-head {
+  padding: 14px 20px 10px;
+  font-size: 15px;
+  font-weight: 660;
+}
+
+.todo-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.todo-icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+}
+
+.todo-icon.bad {
+  background: color-mix(in srgb, var(--sir-r) 12%, transparent);
+  color: var(--badge-ink-bad);
+}
+
+.todo-icon.warn {
+  background: color-mix(in srgb, var(--sir-i) 14%, transparent);
+  color: var(--badge-ink-warn);
+}
+
+.todo-icon.ok {
+  background: color-mix(in srgb, var(--sir-s) 12%, transparent);
+  color: var(--badge-ink-ok);
+}
+
+.todo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.todo-title {
+  font-weight: 620;
+}
+
+.todo-sub {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.section-title {
+  font-size: 16px;
+  font-weight: 660;
+  margin: 8px 0 12px;
+}
+
+/* --- First-run setup ---------------------------------------------------- */
+
+.setup {
+  max-width: 720px !important;
+  margin: 12px auto 0;
+}
+
+.setup-head {
+  text-align: center;
+  margin-bottom: 26px;
+}
+
+.setup-head .brand-mark {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 14px;
+  background: var(--chrome-to);
+  color: var(--chrome-ink);
+}
+
+.setup-head .brand-mark svg {
+  width: 48px;
+  height: 48px;
+}
+
+.setup-head h2 {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.setup-head p {
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+}
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.step {
+  display: flex;
+  gap: 16px;
+  padding: 20px 22px;
+}
+
+.step + .step {
+  border-top: 1px solid var(--line);
+}
+
+.step-mark {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 14px;
+  background: var(--surface-muted);
+  color: var(--ink-muted);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.step.done .step-mark {
+  background: var(--brand-600);
+  color: var(--on-primary);
+  box-shadow: none;
+}
+
+.step.current .step-mark {
+  background: var(--chrome-to);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+.step-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.step-title {
+  font-size: 15.5px;
+  font-weight: 660;
+}
+
+.step-sub {
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font-size: 13.5px;
+}
+
+.step-action {
+  margin-top: 14px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.step-action button {
+  min-height: 42px;
+  padding: 0 18px;
+}
+
+.setup-foot {
+  margin-top: 18px;
+  text-align: center;
 }
 
 /* --- Cards ------------------------------------------------------------ */
@@ -1966,7 +2513,7 @@ td.insufficient {
 
 .bar-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1.4fr) minmax(90px, 3fr) auto;
+  grid-template-columns: minmax(150px, 1.6fr) minmax(90px, 2.6fr) auto;
   gap: 12px;
   align-items: center;
   padding: 5px 0;
@@ -3654,4 +4201,296 @@ button.map-chip:hover:not(:disabled) {
   .map-spark-line {
     stroke-dasharray: none;
   }
+}
+
+/* --- Uploads ------------------------------------------------------------ */
+
+.upload-summary-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.upload-state {
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+}
+
+.upload-schedule {
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font-size: 13.5px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px 24px;
+  margin: 18px 0 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.fact-label {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.fact-value {
+  margin-top: 2px;
+  font-size: 17px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-summary > .notice,
+.upload-summary > button,
+.preview {
+  margin-top: 14px;
+}
+
+.preview {
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+}
+
+/* A long message from the platform — a schema error can run to a page — is
+ * cut to two lines in the table and kept whole in the tooltip. */
+.clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 52ch;
+}
+
+/* --- Analysis tabs ------------------------------------------------------- */
+
+.view-tabs {
+  margin-bottom: 18px;
+}
+
+/* --- Code mapping -------------------------------------------------------- */
+
+.cm-summary {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.cm-summary .stat-row {
+  margin-bottom: 0;
+}
+
+.cm-actions {
+  align-items: center;
+}
+
+.cm-tabs {
+  flex-wrap: wrap;
+}
+
+.cm-tabs button {
+  padding: 9px 12px;
+}
+
+.cm-tabs button,
+.subtabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.chip-count.bad {
+  background: color-mix(in srgb, var(--sir-r) 14%, var(--surface));
+  color: var(--badge-ink-bad);
+}
+
+.cm-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.cm-card-head h3 {
+  margin: 0 0 2px;
+}
+
+.cm-card-head .card-note {
+  margin: 0;
+}
+
+.cm-card .toolbar {
+  margin-bottom: 12px;
+}
+
+.cm-table {
+  min-width: 760px;
+}
+
+/* The explanations under each value wrap here: the table has five columns to
+ * fit, and the actions at the right end are the point of the row. */
+.cm-table .cell-sub {
+  white-space: normal;
+}
+
+.cm-table th {
+  vertical-align: bottom;
+}
+
+.cm-head-title {
+  display: block;
+}
+
+.cm-head-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-faint);
+}
+
+.cm-col-whonet {
+  width: 28%;
+}
+
+.cm-col-uploader,
+.cm-col-online {
+  width: 27%;
+}
+
+.cm-table td {
+  vertical-align: top;
+}
+
+.cm-actions-col {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.cm-actions-col .toolbar,
+.cm-actions-col > div {
+  display: inline-flex;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  margin: 0;
+}
+
+.cm-select {
+  width: 100%;
+  min-width: 170px;
+  max-width: 280px;
+}
+
+.cm-code {
+  display: inline-block;
+  width: fit-content;
+  margin-top: 3px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.cm-online-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cm-online-line .cm-code {
+  margin-top: 0;
+}
+
+.cm-missing {
+  color: var(--badge-ink-bad);
+}
+
+.cm-group-row td {
+  padding: 8px 13px;
+  background: var(--surface-sunken);
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--ink-muted);
+}
+
+tbody tr.cm-group-row:hover td {
+  background: var(--surface-sunken);
+}
+
+.cm-row-attention td {
+  background: color-mix(in srgb, var(--sir-i) 7%, var(--surface));
+}
+
+.cm-foot {
+  margin: 10px 2px 0;
+}
+
+.cm-suggestion {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.cm-notices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cm-notice-time {
+  color: var(--ink-faint);
+  font-size: 12px;
+  margin-right: 8px;
+}
+
+.signin-brand-head p {
+  margin: 12px 0 0;
+  color: var(--chrome-ink-muted);
+  font-size: 14px;
+}
+
+/* --- Upload schedule ----------------------------------------------------- */
+
+.schedule-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.schedule-rules {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

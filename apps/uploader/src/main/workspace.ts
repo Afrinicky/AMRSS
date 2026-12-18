@@ -93,6 +93,12 @@ export class Workspace {
     return this.applied;
   }
 
+  /** The file as read, before corrections and code mappings: what the Code
+   * mapping screen compares against the platform. */
+  get rawDataset(): WhonetDataset | null {
+    return this.dataset;
+  }
+
   get analysedIsolates(): AnalysedIsolate[] {
     return this.isolates;
   }

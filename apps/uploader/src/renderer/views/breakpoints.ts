@@ -136,15 +136,6 @@ function head(
       el("div", {
         children: [
           el("h2", { text: "Breakpoints" }),
-          el("p", {
-            text: data.loaded
-              ? data.blueprint
-                ? "Every organism group and antimicrobial the standard prints, with the "
-                  + "thresholds still to be entered. Nothing is interpreted until they are — "
-                  + "measurements read as PI, which is what they are."
-                : `${data.edition} — the table that decides every S, I and R on this computer.`
-              : "The table that decides every S, I and R on this computer.",
-          }),
         ],
       }),
       // With no table loaded there is nothing to export and no edition to

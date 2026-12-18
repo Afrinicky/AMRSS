@@ -12,6 +12,7 @@
 
 import { api, type BreakpointTableRow, type Settings, type WhonetSource } from "../api.js";
 import type { ViewContext } from "../app.js";
+import { codeMappingPanel } from "./code-mapping.js";
 import { mappingScreen } from "./mapping.js";
 import {
   badge,
@@ -23,6 +24,11 @@ import {
   el,
   modal,
   notice,
+  linkLabel,
+  pageHead,
+  segmented,
+  applyTheme,
+  currentTheme,
   relativeTime,
   select,
   subtabs,
@@ -32,55 +38,43 @@ import {
   toast,
 } from "../ui.js";
 
-let panel = "facility";
+let panel = "whonet";
+
+/** Open Settings at a given tab — Home's "map the codes" lands on Code
+ * mapping rather than on whichever tab was open last. */
+export function setSettingsPanel(value: string): void {
+  panel = value;
+}
 
 export async function renderSettings(host: HTMLElement, context: ViewContext): Promise<void> {
   const settings = await api.settings();
 
   host.replaceChildren(
-    el("div", {
-      className: "page-head",
-      children: [
-        el("div", {
-          children: [
-            el("h2", { text: "Settings" }),
-            el("p", {
-              text: "Everything this uploader needs to know about your laboratory, in one place.",
-            }),
-          ],
-        }),
-        el("div", {
-          className: "page-actions",
-          children: [
-            button("Open data folder", async () => {
-              const result = await api.openStateFolder();
-              toast(result.message, result.ok ? "ok" : "warn");
-            }),
-          ],
-        }),
-      ],
-    }),
+    pageHead(
+      "Settings",
+      button("Open data folder", async () => {
+        const result = await api.openStateFolder();
+        toast(result.message, result.ok ? "ok" : "warn");
+      }),
+    ),
   );
-
-  if (!context.status.setupComplete) {
-    host.append(
-      notice(
-        "info",
-        "Setup is not finished. Enter your facility code, then choose your WHONET database — those two steps are the whole setup, and you only do them once.",
-      ),
-    );
-  }
 
   const body = el("div");
   host.append(
     subtabs(
       [
-        { value: "facility", label: "Facility" },
         { value: "whonet", label: "WHONET data" },
-        { value: "schedule", label: "Upload schedule" },
-        { value: "behaviour", label: "Alerts & analysis" },
+        {
+          value: "mapping",
+          label:
+            context.status.mappingAttention > 0
+              ? `Code mapping (${count(context.status.mappingAttention)})`
+              : "Code mapping",
+        },
+        { value: "schedule", label: "Uploads" },
+        { value: "facility", label: "Facility" },
+        { value: "behaviour", label: "Display & alerts" },
         { value: "breakpoints", label: "Breakpoints" },
-        { value: "mapping", label: "Code mapping" },
         { value: "connection", label: "Connection (IT)" },
         { value: "about", label: "About" },
       ],
@@ -93,11 +87,16 @@ export async function renderSettings(host: HTMLElement, context: ViewContext): P
     body,
   );
 
+  const openPanel = (value: string): void => {
+    panel = value;
+    void renderSettings(host, context);
+  };
+
   const panels: Record<string, () => Promise<HTMLElement> | HTMLElement> = {
     facility: () => facilityPanel(settings, context),
     whonet: () =>
       el("div", {
-        children: [whonetPanel(settings, context), historyPanel(settings, context)],
+        children: [whonetPanel(settings, context, openPanel), historyPanel(settings, context)],
       }),
     schedule: () => schedulePanel(settings, context),
     behaviour: () =>
@@ -105,7 +104,7 @@ export async function renderSettings(host: HTMLElement, context: ViewContext): P
         children: [behaviourPanel(settings, context), backgroundPanel(settings, context)],
       }),
     breakpoints: () => breakpointsPanel(settings, context),
-    mapping: () => mappingPanel(context),
+    mapping: () => codeMappingPanel(context),
     connection: () => connectionPanel(settings, context),
     about: () => aboutPanel(settings, context),
   };
@@ -138,7 +137,7 @@ function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
   if (enrolled) {
     return card(
       "Your facility",
-      "Held by the platform, and taken from it at every sign-in.",
+      undefined,
       definitionList([
         ["Facility code", settings.facilityCode ?? "—"],
         ["Facility name", settings.facilityName ?? "—"],
@@ -166,9 +165,7 @@ function facilityPanel(settings: Settings, context: ViewContext): HTMLElement {
 
   return card(
     "Your facility",
-    "How this laboratory is identified on the surveillance platform. Your regional administrator "
-      + "issues the code when the facility is enrolled; a batch declaring a different one is "
-      + "refused. Both are replaced by the platform's own answer at the first sign-in.",
+    "Issued by your regional administrator.",
     el("div", {
       className: "inline-fields",
       children: [
@@ -287,7 +284,7 @@ function historyPanel(settings: Settings, context: ViewContext): HTMLElement {
 
   return card(
     "History contributed",
-    "How much of your WHONET history this laboratory sends. Your own screens always show everything in your files; this is only what is contributed to surveillance.",
+    undefined,
     el("div", {
       className: "field",
       children: [
@@ -339,7 +336,11 @@ function historyPanel(settings: Settings, context: ViewContext): HTMLElement {
   );
 }
 
-function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
+function whonetPanel(
+  settings: Settings,
+  context: ViewContext,
+  openPanel: (panel: string) => void,
+): HTMLElement {
   const status = context.status;
   const detection = el("div");
 
@@ -352,7 +353,7 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
 
   return card(
     "WHONET data",
-    "Point this at your WHONET data once. It stays pointed there: every time WHONET records a result, this software sees it. WHONET usually keeps a data file for each year — add every year this laboratory should contribute, and they are read together as one body of data.",
+    undefined,
     // A header the programme has made compulsory since this laboratory last
     // mapped its columns stops uploads, so it is said here rather than left
     // to be discovered as a refusal.
@@ -362,7 +363,7 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
           "bad",
           `Uploads are held until the mapping is completed: ${status.mapping.problems
             .map((problem) => problem.label)
-            .join(", ")}. Review the mapping below.`,
+            .join(", ")}. Choose a column for each under Code mapping.`,
         ),
     whonetFileTable(status.workspace.sources, context),
     definitionList([
@@ -401,34 +402,47 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
             // programme's list is the one the screen is drawn from.
             if (registry.headers.length > 0) found.headers = registry.headers;
 
+            const confirmWith = async (mapping: Record<string, string | null>): Promise<boolean> => {
+              const result = await api.confirmWhonetFile({
+                path: chosen.path,
+                paths: chosen.paths,
+                mapping,
+                table: found.table!,
+                availableColumns: found.availableColumns,
+                // Adding rather than replacing keeps the file already in
+                // use first, and the corrections attached to its rows.
+                add: chosenAlready,
+              });
+              if (!result.ok) return false;
+              detection.replaceChildren();
+              await context.refresh();
+              const open = result.problems.length > 0 || context.status.mappingAttention > 0;
+              toast(
+                (chosen.paths.length > 1
+                  ? `${chosen.paths.length} WHONET files confirmed. The uploader now reads them together.`
+                  : "WHONET file confirmed. The uploader now follows it.") +
+                  (open ? " A few columns or codes need a decision under Code mapping." : ""),
+                open ? "warn" : "ok",
+              );
+              if (open) openPanel("mapping");
+              return true;
+            };
+
+            // The uploader's own reading of the file is used as it stands, and
+            // anything it could not settle waits on the Code mapping screen.
+            if (await confirmWith(found.mapping)) return;
+
+            // Only when it cannot find even the columns a record needs to be
+            // read at all does it ask here, before the file can be used.
             const confirm = button(
-              chosen.paths.length > 1
-                ? `Use these ${chosen.paths.length} files`
-                : chosenAlready
-                  ? "Add this file"
-                  : "Use this file",
+              chosen.paths.length > 1 ? `Use these ${chosen.paths.length} files` : chosenAlready ? "Add this file" : "Use this file",
               async () => {
-                const result = await api.confirmWhonetFile({
-                  path: chosen.path,
-                  paths: chosen.paths,
-                  mapping: screen.mapping(),
-                  table: found.table!,
-                  availableColumns: found.availableColumns,
-                  // Adding rather than replacing keeps the file already in
-                  // use first, and the corrections attached to its rows.
-                  add: chosenAlready,
-                });
-                if (!result.ok) {
-                  toast(result.message, "bad");
-                  return;
+                if (!(await confirmWith(screen.mapping()))) {
+                  toast(
+                    "A record cannot be read without the patient identifier, specimen date, specimen type and organism.",
+                    "bad",
+                  );
                 }
-                detection.replaceChildren();
-                await context.refresh();
-                toast(
-                  chosen.paths.length > 1
-                    ? `${chosen.paths.length} WHONET files confirmed. The uploader now reads them together.`
-                    : "WHONET file confirmed. The uploader now follows it.",
-                );
               },
               "primary",
             );
@@ -436,27 +450,23 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
             const screen = mappingScreen(found, {
               source: registry.source,
               onValidity: (problems) => {
-                const blocking = problems.filter((problem) => problem.reason !== "duplicate");
-                confirm.disabled = blocking.length > 0;
+                const essential = new Set(
+                  found.headers.filter((header) => header.isEssential).map((header) => header.key),
+                );
+                confirm.disabled = problems.some(
+                  (problem) => problem.reason !== "duplicate" && essential.has(problem.key),
+                );
               },
             });
 
             const parts: Array<Node | null> = [
               notice(
-                "ok",
+                "warn",
                 `Read ${tally(found.recordCount, "row")} and ${tally(
                   found.agentColumns.length,
                   "antimicrobial column",
-                )} from table "${found.table}".`,
+                )} from table "${found.table}", but the uploader could not find the patient identifier, specimen date, specimen type or organism column on its own. Choose them below; everything else can be settled later under Code mapping.`,
               ),
-              definitionList([
-                [chosen.paths.length > 1 ? "Files" : "File", chosen.paths.join("\n")],
-                ["Columns in this file", String(found.availableColumns.length)],
-              ]),
-              el("p", {
-                className: "small muted",
-                text: "Check each row. A compulsory header must carry one of your columns before this file can be used.",
-              }),
               screen.node,
               found.identifyingColumnsPresent.length > 0
                 ? notice(
@@ -469,62 +479,7 @@ function whonetPanel(settings: Settings, context: ViewContext): HTMLElement {
             detection.replaceChildren(...parts.filter((part): part is Node => part !== null));
           },
         ),
-        chosenAlready
-          ? button("Review mapping", async () => {
-              const review = await api.reviewMapping();
-              if (!review.detection?.table) {
-                detection.replaceChildren(
-                  notice(
-                    "bad",
-                    review.error
-                      ? `That file could not be opened: ${review.error}`
-                      : "The file in use could not be read.",
-                  ),
-                );
-                return;
-              }
-              const found = review.detection;
-              const registry = await api.dataHeaders({ refresh: true });
-              if (registry.headers.length > 0) found.headers = registry.headers;
-
-              const save = button(
-                "Save mapping",
-                async () => {
-                  const result = await api.confirmWhonetFile({
-                    path: review.path!,
-                    paths: status.workspace.sources.map((source) => source.path),
-                    mapping: screen.mapping(),
-                    table: found.table!,
-                    availableColumns: found.availableColumns,
-                  });
-                  if (!result.ok) {
-                    toast(result.message, "bad");
-                    return;
-                  }
-                  detection.replaceChildren();
-                  await context.refresh();
-                  toast("Mapping saved.");
-                },
-                "primary",
-              );
-
-              const screen = mappingScreen(found, {
-                source: registry.source,
-                onValidity: (problems) => {
-                  save.disabled = problems.some((problem) => problem.reason !== "duplicate");
-                },
-              });
-
-              detection.replaceChildren(
-                el("p", {
-                  className: "small muted",
-                  text: `Mapping ${found.availableColumns.length} columns in "${found.table}" onto the platform's headers.`,
-                }),
-                screen.node,
-                save,
-              );
-            })
-          : null,
+        chosenAlready ? button("Open code mapping", () => openPanel("mapping")) : null,
         button("Reload now", async () => {
           await api.reload();
           await context.refresh();
@@ -589,14 +544,15 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
 
   const frequency = select(
     [
+      { value: "on_entry", label: "As results are entered" },
       { value: "hourly", label: "Every hour" },
-      { value: "interval", label: "Every N hours" },
+      { value: "interval", label: "Every few hours" },
       { value: "daily", label: "Daily" },
       { value: "weekly", label: "Weekly" },
       { value: "monthly", label: "Monthly" },
     ],
     schedule.frequency,
-    () => undefined,
+    () => showFields(),
   );
   const timeOfDay = textInput(schedule.timeOfDay, { type: "time" });
   const dayOfWeek = select(
@@ -609,123 +565,120 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
   const dayOfMonth = textInput(String(schedule.dayOfMonth), { type: "number" });
   const intervalHours = textInput(String(schedule.intervalHours), { type: "number" });
   const retryMinutes = textInput(String(schedule.retryMinutes), { type: "number" });
+  const quietMinutes = textInput(String(schedule.quietMinutes ?? 2), { type: "number" });
 
-  fields.append(
-    el("div", { className: "field", children: [el("label", { text: "How often" }), frequency] }),
-    el("div", { className: "field", children: [el("label", { text: "Time of day" }), timeOfDay] }),
-    el("div", { className: "field", children: [el("label", { text: "Day of week" }), dayOfWeek] }),
-    el("div", {
-      className: "field",
-      children: [el("label", { text: "Day of month (1–28)" }), dayOfMonth],
-    }),
-    el("div", {
-      className: "field",
-      children: [el("label", { text: "Interval, hours" }), intervalHours],
-    }),
-    el("div", {
-      className: "field",
-      children: [
-        el("label", { text: "Retry after, minutes" }),
-        retryMinutes,
-        el("div", {
-          className: "help",
-          text: "How long to wait before trying again when a scheduled run is held back.",
-        }),
-      ],
-    }),
-  );
+  const labelled = (label: string, input: HTMLElement): HTMLElement => {
+    const node = el("label", { text: label });
+    linkLabel(node as HTMLLabelElement, input);
+    return el("div", { className: "field", children: [node, input] });
+  };
 
-  const mode = el("div");
+  // Only the fields the chosen frequency uses are shown.
+  const quietField = labelled("Upload after WHONET is quiet for (minutes)", quietMinutes);
+  const intervalField = labelled("Every (hours)", intervalHours);
+  const dayOfWeekField = labelled("Day", dayOfWeek);
+  const dayOfMonthField = labelled("Day of the month (1–28)", dayOfMonth);
+  const timeField = labelled("Time", timeOfDay);
+  const retryField = labelled("If held back, try again after (minutes)", retryMinutes);
+
+  const USES: Record<string, HTMLElement[]> = {
+    on_entry: [quietField],
+    hourly: [],
+    interval: [intervalField],
+    daily: [timeField],
+    weekly: [dayOfWeekField, timeField],
+    monthly: [dayOfMonthField, timeField],
+  };
+
+  function showFields(): void {
+    fields.replaceChildren(
+      labelled("Upload", frequency),
+      ...(USES[frequency.value] ?? []),
+      retryField,
+    );
+  }
+  showFields();
+
   const requireValidation = checkbox(
     "Never send while any record has a must-fix finding",
     schedule.requireValidation,
     () => undefined,
   );
   const requireSignOff = checkbox(
-    "Never send data nobody has approved since it last changed",
+    "Ask for approval before each upload",
     schedule.requireValidatedSignOff,
     () => undefined,
   );
 
-  mode.append(
-    el("div", {
-      className: "toolbar",
-      children: [
-        button(
-          "Manual",
-          async () => {
-            await api.saveSettings({ schedule: { ...schedule, mode: "manual" } });
-            await context.refresh();
-            toast("Uploads are manual. Nothing is sent until you send it.");
-          },
-          schedule.mode === "manual" ? "primary" : "default",
-        ),
-        button(
-          "Automatic",
-          async () => {
-            await api.saveSettings({ schedule: { ...schedule, mode: "automatic" } });
-            await context.refresh();
-            toast("Automatic uploads enabled.");
-          },
-          schedule.mode === "automatic" ? "primary" : "default",
-        ),
-      ],
-    }),
-    notice(
-      schedule.mode === "automatic" ? "ok" : "info",
-      // Both of these are computed by the main process and reported on the
-      // status, not stored on the schedule — reading them off the saved
-      // settings is what printed "undefined" here.
-      `${context.status.schedule.description}${
-        context.status.schedule.nextRunAt
-          ? ` Next run ${new Date(context.status.schedule.nextRunAt).toLocaleString()}.`
-          : ""
-      }`,
-    ),
-  );
+  const automatic = schedule.mode === "automatic";
+  const mode = el("div", {
+    className: "schedule-mode",
+    children: [
+      segmented(
+        [
+          { value: "automatic", label: "Automatic" },
+          { value: "manual", label: "Manual" },
+        ],
+        schedule.mode,
+        async (value) => {
+          await api.saveSettings({ schedule: { ...schedule, mode: value as typeof schedule.mode } });
+          await context.refresh();
+          toast(value === "automatic" ? "Automatic uploads on." : "Uploads are manual.");
+        },
+      ),
+      el("span", {
+        className: "small muted",
+        text: `${context.status.schedule.description}${
+          context.status.schedule.nextRunAt
+            ? ` Next run ${new Date(context.status.schedule.nextRunAt).toLocaleString()}.`
+            : ""
+        }`,
+      }),
+    ],
+  });
+
+  const attempt = context.status.automation.lastAttempt;
 
   return card(
     "Upload schedule",
-    "Automatic uploads send on their own, but they never skip the checks: an automatic run refuses the same batch the send button would refuse, and says why.",
+    undefined,
     mode,
-    fields,
+    attempt
+      ? notice(attempt.ok ? "ok" : "warn", `Last automatic run ${relativeTime(attempt.at)}: ${attempt.message}`)
+      : null,
+    automatic ? fields : null,
     el("div", {
+      className: "schedule-rules",
+      children: [requireValidation, requireSignOff],
+    }),
+    el("div", {
+      className: "card-actions",
       children: [
-        // These two govern the send button as much as the schedule, and they
-        // sit here only because this is where the rest of the upload policy
-        // lives. Saying so is the difference between a facility that can
-        // release its clean records and one that cannot work out why it
-        // cannot.
-        el("p", {
-          className: "small muted",
-          text: "These two apply to every upload, automatic or sent by hand. With the first off, records carrying a must-fix finding stay at the laboratory and the rest are sent.",
-        }),
-        requireValidation,
-        requireSignOff,
+        button(
+          "Save",
+          async () => {
+            await api.saveSettings({
+              schedule: {
+                ...schedule,
+                frequency: frequency.value as typeof schedule.frequency,
+                timeOfDay: timeOfDay.value || "18:00",
+                dayOfWeek: Number(dayOfWeek.value),
+                dayOfMonth: Math.min(28, Math.max(1, Number(dayOfMonth.value) || 1)),
+                intervalHours: Math.max(1, Number(intervalHours.value) || 6),
+                retryMinutes: Math.max(5, Number(retryMinutes.value) || 30),
+                quietMinutes: Math.min(60, Math.max(1, Number(quietMinutes.value) || 2)),
+                requireValidation: (requireValidation.querySelector("input") as HTMLInputElement).checked,
+                requireValidatedSignOff: (requireSignOff.querySelector("input") as HTMLInputElement)
+                  .checked,
+              },
+            });
+            await context.refresh();
+            toast("Schedule saved.");
+          },
+          "primary",
+        ),
       ],
     }),
-    button(
-      "Save schedule",
-      async () => {
-        await api.saveSettings({
-          schedule: {
-            ...schedule,
-            frequency: frequency.value as typeof schedule.frequency,
-            timeOfDay: timeOfDay.value || "18:00",
-            dayOfWeek: Number(dayOfWeek.value),
-            dayOfMonth: Math.min(28, Math.max(1, Number(dayOfMonth.value) || 1)),
-            intervalHours: Math.max(1, Number(intervalHours.value) || 6),
-            retryMinutes: Math.max(5, Number(retryMinutes.value) || 30),
-            requireValidation: (requireValidation.querySelector("input") as HTMLInputElement).checked,
-            requireValidatedSignOff: (requireSignOff.querySelector("input") as HTMLInputElement)
-              .checked,
-          },
-        });
-        await context.refresh();
-        toast("Schedule saved.");
-      },
-      "primary",
-    ),
   );
 }
 
@@ -775,9 +728,25 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
     () => undefined,
   );
 
-  return card(
+  const appearance = card(
+    "Appearance",
+    undefined,
+    segmented(
+      [
+        { value: "light", label: "Light" },
+        { value: "dark", label: "Dark" },
+      ],
+      currentTheme(),
+      (value) => {
+        applyTheme(value === "dark" ? "dark" : "light");
+        void context.refresh();
+      },
+    ),
+  );
+
+  const alerts = card(
     "Alerts and analysis",
-    "How closely the uploader follows the file, how loudly it says it is offline, and the counting rules behind every percentage it shows.",
+    undefined,
     el("div", {
       className: "inline-fields",
       children: [
@@ -786,10 +755,6 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
           children: [
             el("label", { text: "Check the WHONET file every (seconds)" }),
             pollSeconds,
-            el("div", {
-              className: "help",
-              text: "A file watcher catches most changes immediately; this is the backstop for network drives.",
-            }),
           ],
         }),
         el("div", {
@@ -830,6 +795,8 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
       "primary",
     ),
   );
+
+  return el("div", { children: [appearance, alerts] });
 }
 
 /**
@@ -844,23 +811,18 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
 function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement {
   const background = context.status.background;
 
-  const runInTray = checkbox(
-    "Keep running in the notification area when the window is closed",
-    settings.background.runInTray,
-    () => undefined,
-  );
   const startAtLogin = checkbox(
-    "Start with this computer, hidden",
-    settings.background.startAtLogin,
+    "Start when this computer starts",
+    background.openAtLogin || settings.background.startAtLogin,
     () => undefined,
   );
 
-  const children: HTMLElement[] = [runInTray, startAtLogin];
+  const children: HTMLElement[] = [startAtLogin];
   if (!background.supported) {
     children.push(
       el("p", {
         className: "small muted",
-        text: "This desktop manages start-up entries itself, so the second setting is recorded but not applied. Add the uploader to your desktop's start-up applications to have it start with the computer.",
+        text: "On this desktop, add AMRSS Uploader to your start-up applications instead.",
       }),
     );
   }
@@ -873,12 +835,16 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
   const settleMinutes = textInput(String(settings.prompt.settleMinutes), { type: "number" });
   const remindMinutes = textInput(String(settings.prompt.remindMinutes), { type: "number" });
 
+  // The send prompt is for laboratories that upload by hand; with automatic
+  // uploads on, results go without asking, so its settings would only confuse.
+  const manual = context.status.schedule.mode !== "automatic";
+
   return card(
     "Running in the background",
-    "Closing the window puts the uploader in the notification area, where it keeps watching for new WHONET results and offers to send them once entry has stopped. Open it, see what is waiting, or quit it from the icon there.",
+    "Closing the window keeps uploading from the hidden icons.",
     el("div", { children }),
-    el("div", { children: [promptEnabled] }),
-    el("div", {
+    manual ? el("div", { children: [promptEnabled] }) : null,
+    manual ? el("div", {
       className: "inline-fields",
       children: [
         el("div", {
@@ -886,10 +852,6 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
           children: [
             el("label", { text: "Wait until entry has stopped for (minutes)" }),
             settleMinutes,
-            el("div", {
-              className: "help",
-              text: "The prompt appears once the WHONET file has been quiet for this long, so a bench entering twenty results is asked once rather than twenty times.",
-            }),
           ],
         }),
         el("div", {
@@ -897,17 +859,17 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
           children: [
             el("label", { text: "Remind about waiting results every (minutes)" }),
             remindMinutes,
-            el("div", { className: "help", text: "Zero asks once and does not come back." }),
+            el("div", { className: "help", text: "0 asks once." }),
           ],
         }),
       ],
-    }),
+    }) : null,
     button(
       "Save",
       async () => {
         await api.saveSettings({
           background: {
-            runInTray: (runInTray.querySelector("input") as HTMLInputElement).checked,
+            runInTray: true,
             startAtLogin: (startAtLogin.querySelector("input") as HTMLInputElement).checked,
           },
           prompt: {
@@ -946,7 +908,7 @@ function connectionPanel(settings: Settings, context: ViewContext): HTMLElement 
 
   return card(
     "Connection",
-    "Set once, when this computer is installed. Laboratory staff never need these.",
+    "Set once at installation.",
     el("div", {
       className: "inline-fields",
       children: [
@@ -1057,7 +1019,7 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
   panel.append(
     card(
       "What this laboratory tests with",
-      "Disk diffusion reads a zone in millimetres; an MIC reads a concentration. Choosing here decides which half of the breakpoint table opens first, what an import keeps, and what the coverage figure below is measured against — a laboratory on an automated MIC panel should not be shown a table of zone diameters.",
+      undefined,
       el("div", {
         className: "field",
         children: [
@@ -1084,7 +1046,7 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
   panel.append(
     card(
       "The table in use",
-      "Nothing here is a fixed threshold: this table is data, and it is what every S, I and R on this computer is decided by.",
+      undefined,
       definitionList([
         ["Loaded", breakpoints.loaded ? "yes" : "no"],
         ["Edition", breakpoints.label ?? breakpoints.version ?? "—"],
@@ -1138,7 +1100,7 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
     panel.append(
       card(
         "Combinations this table does not cover",
-        "Most frequent first — worth working through by impact rather than alphabetically. A result with no criterion reads as PI, pending interpretation: measured, counted as tested, and left out of the susceptibility rates until a criterion covers it.",
+        "Most frequent first. Results with no criterion read as PI.",
         table(
           [
             { label: "Organism / agent / method", value: (row) => row.combination },
@@ -1151,156 +1113,6 @@ async function breakpointsPanel(settings: Settings, context: ViewContext): Promi
   }
 
   return panel;
-}
-
-/* ------------------------------------------------------------------ *
- * Code mapping.
- * ------------------------------------------------------------------ */
-
-async function mappingPanel(context: ViewContext): Promise<HTMLElement> {
-  const mappings = await api.mappings();
-
-  const rows: Array<{ entity: string; kind: string; from: string; to: string }> = [
-    ...Object.entries(mappings.organism).map(([from, to]) => ({
-      entity: "organism",
-      kind: "Organism",
-      from,
-      to,
-    })),
-    ...Object.entries(mappings.specimen).map(([from, to]) => ({
-      entity: "specimen",
-      kind: "Specimen type",
-      from,
-      to,
-    })),
-    ...Object.entries(mappings.antibiotic).map(([from, to]) => ({
-      entity: "antibiotic",
-      kind: "Antimicrobial",
-      from,
-      to,
-    })),
-  ];
-
-  const kind = select(
-    [
-      { value: "organism", label: "Organism" },
-      { value: "specimen", label: "Specimen type" },
-      { value: "antibiotic", label: "Antimicrobial" },
-    ],
-    "organism",
-    () => undefined,
-  );
-  const from = textInput("", { placeholder: "your local code, e.g. bx" });
-  const to = textInput("", { placeholder: "AMRSS dictionary code, e.g. ti" });
-
-  const single = el("div", {
-    children: [
-      el("div", {
-        className: "inline-fields",
-        children: [
-          el("div", { className: "field", children: [el("label", { text: "Kind" }), kind] }),
-          el("div", { className: "field", children: [el("label", { text: "Local code" }), from] }),
-          el("div", { className: "field", children: [el("label", { text: "AMRSS code" }), to] }),
-        ],
-      }),
-      button(
-        "Add mapping",
-        async () => {
-          if (!from.value.trim() || !to.value.trim()) {
-            toast("Enter both codes.", "warn");
-            return;
-          }
-          const result = await api.mapCode({
-            entity: kind.value,
-            from: from.value.trim(),
-            to: to.value.trim(),
-          });
-          toast(result.message, result.ok ? "ok" : "warn");
-          from.value = "";
-          to.value = "";
-          await context.refresh();
-        },
-        "primary",
-      ),
-    ],
-  });
-
-  const workbook = card(
-    "The whole code book, in one workbook",
-    "Export writes every code AMRSS understands — organisms, specimen types and antimicrobials, each on its own sheet, the way WHONET keeps them — along with the codes your own file used that AMRSS could not name, waiting with a blank column beside them. Fill that column in, in Excel or with your microbiologist, and import the workbook back.",
-    el("div", {
-      className: "toolbar",
-      children: [
-        button(
-          "Export the code book",
-          async () => {
-            const result = await api.exportMappings();
-            toast(result.message, result.ok ? "ok" : "warn");
-          },
-          "primary",
-        ),
-        button("Import a completed workbook…", async () => {
-          const result = await api.importMappings();
-          if (result.problems && result.problems.length > 0) {
-            const close = modal(
-              "Rows that were not applied",
-              el("div", {
-                children: [
-                  el("p", { text: result.message }),
-                  el("ul", {
-                    className: "problem-list",
-                    children: result.problems.map((problem) => el("li", { text: problem })),
-                  }),
-                ],
-              }),
-              [button("Close", () => close(), "primary")],
-            );
-          } else {
-            toast(result.message, result.ok ? "ok" : "warn");
-          }
-          await context.refresh();
-        }),
-      ],
-    }),
-    el("p", {
-      className: "small muted",
-      text: "Importing replaces the mappings for the categories the workbook covers, so deleting a row in Excel removes that mapping. A row naming a code AMRSS does not hold is reported back rather than stored — a mapping onto a code that does not exist would fail silently on every row that used it.",
-    }),
-  );
-
-  return el("div", {
-    children: [
-      workbook,
-      card(
-        "Code mapping",
-        "When your WHONET configuration uses a code the AMRSS dictionary does not hold, map it here once. The mapping applies to every row in the file, and to everything entered afterwards — it is a statement about your configuration, not about one specimen.",
-        single,
-        table(
-          [
-            { label: "Kind", value: (row) => row.kind },
-            { label: "Local code", value: (row) => row.from },
-            { label: "AMRSS code", value: (row) => row.to },
-            {
-              label: "",
-              value: (row) =>
-                button(
-                  "Remove",
-                  async () => {
-                    await api.unmapCode({ entity: row.entity, from: row.from });
-                    await context.refresh();
-                    toast("Mapping removed.");
-                  },
-                  "ghost",
-                  { small: true },
-                ),
-            },
-          ],
-          rows,
-          "No local codes are mapped. Validation will tell you if any are needed.",
-        ),
-      ),
-    ],
-  });
 }
 
 function aboutPanel(settings: Settings, context: ViewContext): HTMLElement {

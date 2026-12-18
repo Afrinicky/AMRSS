@@ -100,6 +100,16 @@ contextBridge.exposeInMainWorld("amrss", {
 
   exportMappings: () => ipcRenderer.invoke("mapping:export"),
   importMappings: () => ipcRenderer.invoke("mapping:import"),
+  mappingOverview: () => ipcRenderer.invoke("mapping:overview"),
+  mappingSetCode: (input: unknown) => ipcRenderer.invoke("mapping:setCode", input),
+  mappingClearCode: (input: unknown) => ipcRenderer.invoke("mapping:clearCode", input),
+  mappingConfirm: (input: unknown) => ipcRenderer.invoke("mapping:confirm", input),
+  mappingSetValue: (input: unknown) => ipcRenderer.invoke("mapping:setValue", input),
+  mappingSetHeader: (input: unknown) => ipcRenderer.invoke("mapping:setHeader", input),
+  mappingRescan: () => ipcRenderer.invoke("mapping:rescan"),
+  mappingSync: () => ipcRenderer.invoke("mapping:sync"),
+  dictionaryWrite: (input: unknown) => ipcRenderer.invoke("dictionary:write", input),
+  headersWrite: (input: unknown) => ipcRenderer.invoke("headers:write", input),
 
   prepareUpload: () => ipcRenderer.invoke("upload:prepare"),
   sendUpload: () => ipcRenderer.invoke("upload:send"),
@@ -171,4 +181,13 @@ contextBridge.exposeInMainWorld("amrss", {
   promptDismiss: () => ipcRenderer.invoke("prompt:dismiss"),
   promptOpen: (input: unknown) => ipcRenderer.invoke("prompt:open", input),
   onPromptRefresh: (listener: Listener) => subscribe("prompt:refresh", listener),
+
+  // The live upload window the tray opens, likewise.
+  liveState: () => ipcRenderer.invoke("live:state"),
+  liveClear: () => ipcRenderer.invoke("live:clear"),
+  liveClose: () => ipcRenderer.invoke("live:close"),
+  liveOpenUploader: () => ipcRenderer.invoke("live:openUploader"),
+  liveOpen: () => ipcRenderer.invoke("live:open"),
+  onLiveEvent: (listener: Listener) => subscribe("live:event", listener),
+  onLiveSummary: (listener: Listener) => subscribe("live:summary", listener),
 });

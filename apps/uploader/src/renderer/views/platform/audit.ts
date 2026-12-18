@@ -44,10 +44,6 @@ export async function renderAudit(host: HTMLElement, context: ViewContext): Prom
         el("div", {
           children: [
             el("h2", { text: "Audit trail" }),
-            el("p", {
-              text: "Append-only and hash-chained. Nothing here can be edited or removed, "
-                + "including by the account reading it.",
-            }),
           ],
         }),
         el("div", {

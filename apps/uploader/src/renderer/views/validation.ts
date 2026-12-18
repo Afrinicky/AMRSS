@@ -31,6 +31,7 @@ import {
   el,
   empty,
   notice,
+  pageHead,
   segmented,
   stat,
   statRow,
@@ -53,45 +54,36 @@ const filter: QueueFilter = { severity: "blocking", code: null, search: "" };
 
 export async function renderValidation(host: HTMLElement, context: ViewContext): Promise<void> {
   host.replaceChildren(
-    el("div", {
-      className: "page-head",
-      children: [
-        el("div", {
-          children: [
-            el("h2", { text: "Validation" }),
-            el("p", {
-              text: "Every record is checked before it can be uploaded. Click any finding to open the record and correct it — corrections are stored in AMRSS and your WHONET file is never modified.",
-            }),
-          ],
-        }),
-        el("div", {
-          className: "page-actions",
-          children: [
-            button("Download findings", async () => {
-              const result = await api.exportValidation();
-              toast(result.message, result.ok ? "ok" : "warn");
-            }),
-            button("Re-check now", async () => {
-              await api.reload();
-              await context.refresh();
-              toast("Re-checked against the current file.");
-            }, "primary"),
-          ],
-        }),
-      ],
-    }),
+    pageHead(
+      "Checks",
+      button("Download findings", async () => {
+        const result = await api.exportValidation();
+        toast(result.message, result.ok ? "ok" : "warn");
+      }),
+      button("Check again", async () => {
+        await api.reload();
+        await context.refresh();
+        toast("Checked against the current file.");
+      }, "primary"),
+    ),
   );
 
   const report = await api.validationReport();
   if (!report) {
-    host.append(empty("No WHONET data has been read yet. Choose your file in Settings."));
+    host.append(empty("No WHONET file connected yet."));
     return;
   }
 
   host.append(
     statRow(
       stat("Records examined", count(report.recordsExamined)),
-      stat("Ready to upload", count(report.recordsReady), "records with nothing blocking them"),
+      stat(
+        "Waiting to upload",
+        count(context.status.pending?.total ?? null),
+        context.status.pending
+          ? `${count(context.status.pending.alreadySent)} already on the platform`
+          : "records the platform does not have yet",
+      ),
       stat(
         "Must fix",
         count(report.blocking),
@@ -101,12 +93,26 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
     ),
   );
 
-  host.append(approvalCard(report, context));
+  // The record-by-record list leads with the records that cannot go; a
+  // laboratory with none of those sees a plain all-clear instead.
+  host.append(
+    report.blocking > 0
+      ? notice(
+          "bad",
+          `${tally(report.blockedRowKeys.length, "record")} cannot upload until fixed. Open each one below and correct it.`,
+        )
+      : notice("ok", "Every record can upload. Advisory findings go as recorded."),
+  );
+
+  // Sign-off only matters where this laboratory has asked for it.
+  if (context.status.schedule.requireValidatedSignOff) {
+    host.append(approvalCard(report, context));
+  }
 
   const listHost = el("div");
   const queueCard = card(
     "Records to review",
-    "Each finding names the specimen it is about. Click one to open the record, correct the value or the result, or hold the row out of the upload.",
+    undefined,
     el("div", {
       className: "toolbar",
       children: [
@@ -127,7 +133,7 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
           children: [
             textInput(filter.search, {
               type: "search",
-              placeholder: "Find a specimen number, patient, organism or row…",
+              placeholder: "Search specimen, organism or row",
               onInput: (value) => {
                 filter.search = value;
                 renderList();
@@ -143,7 +149,7 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
   host.append(
     card(
       "Findings by type",
-      "Fix the most common first: one mapping or one habit usually clears a whole row of this table. Click a row to see only those findings.",
+      undefined,
       table(
         [
           {
@@ -361,8 +367,8 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
           heldBack,
           "record",
         )} ${heldBack === 1 ? "is" : "are"} held back and ${count(
-          report.recordsReady,
-        )} would be sent. To send those now and fix the rest later, turn off "Never send while any record has a must-fix finding" under Settings → Upload schedule.`,
+          status.pending?.total ?? null,
+        )} would be sent. To send those now and fix the rest later, turn off "Never send while any record has a must-fix finding" under Settings → Uploads.`,
       ),
     );
   } else if (report.blocking > 0) {
@@ -372,9 +378,9 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
         `${tally(report.blocking, "finding")} still outstanding. ${tally(
           heldBack,
           "record",
-        )} ${heldBack === 1 ? "stays" : "stay"} at the laboratory until fixed; approving sends the other ${count(
-          report.recordsReady,
-        )} now, and the held-back records upload on a later run once they are corrected.`,
+        )} ${heldBack === 1 ? "stays" : "stay"} at the laboratory until fixed; approving sends the ${count(
+          status.pending?.total ?? null,
+        )} waiting now, and the held-back records upload on a later run once they are corrected.`,
       ),
     );
   } else if (status.approvalCurrent && status.approval) {
@@ -400,7 +406,7 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
   body.append(
     button(
       report.blocking > 0 && !enforced
-        ? `Approve ${count(report.recordsReady)} records for upload`
+        ? `Approve ${count(status.pending?.total ?? null)} records for upload`
         : "Approve this data for upload",
       async () => {
         const result = await api.approve();
@@ -414,11 +420,7 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
     ),
   );
 
-  return card(
-    "Approval",
-    "An upload will not send data nobody has approved since it last changed. You can turn that requirement off under Settings → Upload schedule, but it is the safeguard that stops a send firing in the middle of data entry.",
-    body,
-  );
+  return card("Approval", undefined, body);
 }
 
 function humanise(code: string): string {

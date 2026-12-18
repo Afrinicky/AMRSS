@@ -124,11 +124,7 @@ export async function renderRegional(host: HTMLElement, context: ViewContext): P
       children: [
         el("div", {
           children: [
-            el("h2", { text: "Regional surveillance" }),
-            el("p", {
-              text: "The platform's figures, not this computer's: every contributing facility, "
-                + "deduplicated and quality-gated.",
-            }),
+            el("h2", { text: "Regional picture" }),
           ],
         }),
       ],

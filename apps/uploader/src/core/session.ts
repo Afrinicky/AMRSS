@@ -427,22 +427,68 @@ function toBreakpointStanding(raw: unknown): BreakpointStanding {
 }
 
 /**
+ * Where the renewal token is kept between runs, so an uploader the computer
+ * starts at login can carry on uploading with nobody at the keyboard.
+ *
+ * Supplied by the main process, which encrypts with the operating system's
+ * own store (DPAPI on Windows, for the signed-in Windows user). An
+ * implementation that cannot encrypt keeps nothing: a renewal token in plain
+ * text beside the state file is not an acceptable price for convenience.
+ */
+export interface TokenVault {
+  save(token: string): void;
+  load(): string | null;
+  clear(): void;
+}
+
+/** What an attempt to resume the saved sign-in came to. */
+export type RestoreOutcome =
+  /** Signed in, online, as the person who last signed in here. */
+  | "restored"
+  /** Nothing saved, or nothing to resume it with. */
+  | "none"
+  /** The platform could not be reached; the saved sign-in is kept for later. */
+  | "unreachable"
+  /** The platform refused it (expired, or the account deactivated); it is gone. */
+  | "expired";
+
+/**
  * The signed-in state of the application.
  *
- * Tokens live here and nowhere else: in memory, in the main process, for the
- * length of the session. They are never written to disk and never handed to the
- * renderer, so neither a stolen state file nor a compromised renderer yields a
- * usable credential. The password is held for the same reason and the same
- * duration — it is what lets an offline session upgrade itself the moment the
- * link comes back, without asking someone to type it again.
+ * The access token and the password live here and nowhere else: in memory, in
+ * the main process, for the length of the run, and never handed to the
+ * renderer. The password is held so that an offline session can upgrade
+ * itself the moment the link comes back, without asking someone to type it
+ * again.
+ *
+ * The renewal token is the one exception, and only through a `TokenVault`:
+ * an uploader that runs from the notification area and uploads as results
+ * are entered has to survive the computer restarting overnight. It is
+ * encrypted by the operating system for this Windows user, renewed (and so
+ * replaced) every forty minutes while online, cleared on sign-out, and
+ * refused by the platform once it lapses or the account is deactivated.
  */
 export class SessionManager {
   private accessToken: string | null = null;
   private refreshToken: string | null = null;
   private password: string | null = null;
   private session: Session | null = null;
+  /** When the access token was issued, so it can be renewed before it lapses. */
+  private tokenAt = 0;
 
-  constructor(private readonly credentials: CredentialStore) {}
+  constructor(
+    private readonly credentials: CredentialStore,
+    private readonly vault: TokenVault | null = null,
+  ) {}
+
+  /** Whether a sign-in from an earlier run is waiting to be resumed. */
+  get hasSavedSignIn(): boolean {
+    return this.session?.mode !== "online" && Boolean(this.vault?.load());
+  }
+
+  private keep(token: string | null): void {
+    if (token) this.vault?.save(token);
+  }
 
   get current(): Session | null {
     return this.session;
@@ -461,6 +507,67 @@ export class SessionManager {
     this.refreshToken = null;
     this.password = null;
     this.session = null;
+    // Signing out means this computer stops acting for that person, including
+    // after a restart.
+    this.vault?.clear();
+  }
+
+  /**
+   * Resume the sign-in saved by an earlier run, with nobody typing anything.
+   *
+   * Only ever as the account that last signed in online here, whose profile
+   * and identifier are already cached. A refusal from the platform is final
+   * and the saved token is dropped; a network failure is not, and it is kept
+   * to be tried again when the connection returns.
+   */
+  async restore(apiUrl: string): Promise<RestoreOutcome> {
+    if (this.session?.mode === "online") return "restored";
+    const saved = this.vault?.load() ?? null;
+    const cached = this.credentials.read();
+    if (!saved || !cached) return "none";
+    if (apiUrlProblem(apiUrl)) return "unreachable";
+
+    let response: Response;
+    try {
+      response = await apiFetch(apiUrl, "/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refresh_token: saved }),
+      });
+    } catch {
+      return "unreachable";
+    }
+    if (response.status === 401 || response.status === 403) {
+      this.vault?.clear();
+      return "expired";
+    }
+    if (!response.ok) return "unreachable";
+
+    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const access = String(body.access_token ?? "");
+    if (!access) return "unreachable";
+    this.accessToken = access;
+    this.tokenAt = Date.now();
+    this.refreshToken = (body.refresh_token as string | null) ?? saved;
+    // The old one was spent by this exchange; only the new one is worth keeping.
+    this.keep(this.refreshToken);
+
+    const profile = await this.fetchProfile(apiUrl);
+    if (!profile) {
+      // Tokens in hand but no profile: keep them, and do not claim a session.
+      this.accessToken = null;
+      return "unreachable";
+    }
+
+    this.credentials.write({ ...cached, profile, lastOnlineAt: new Date().toISOString() });
+    this.session = {
+      profile,
+      identifier: cached.identifier,
+      mode: "online",
+      signedInAt: new Date().toISOString(),
+      offlineDaysRemaining: null,
+    };
+    return "restored";
   }
 
   async signIn(
@@ -565,8 +672,10 @@ export class SessionManager {
     }
 
     this.accessToken = String(body.access_token ?? "");
+    this.tokenAt = Date.now();
     this.refreshToken = (body.refresh_token as string | null) ?? null;
     this.password = password;
+    this.keep(this.refreshToken);
 
     const profile = await this.fetchProfile(apiUrl);
     if (!profile) {
@@ -759,8 +868,24 @@ export class SessionManager {
     return { ok: true, status: response.status, data: body as T };
   }
 
+  /**
+   * Keep the session usable for as long as the uploader runs.
+   *
+   * An access token lasts an hour and a refresh token a week. An uploader
+   * that sits in the notification area sending results as they are entered
+   * would otherwise find, an hour after sign-in, that its next automatic
+   * upload is refused as unauthenticated — and a week later that nothing can
+   * renew it. Renewing ahead of expiry keeps both fresh, because each renewal
+   * issues a new refresh token too, and the new one replaces the saved one.
+   */
+  async keepAlive(apiUrl: string, maxAgeMs = 40 * 60_000): Promise<boolean> {
+    if (!this.accessToken || this.session?.mode !== "online") return false;
+    if (Date.now() - this.tokenAt < maxAgeMs) return true;
+    return this.refresh(apiUrl);
+  }
+
   /** Re-mint the access token from the refresh token. Called when a request
-   * comes back 401 mid-session rather than on a timer. */
+   * comes back 401 mid-session, and ahead of expiry by `keepAlive`. */
   async refresh(apiUrl: string): Promise<boolean> {
     if (!this.refreshToken) return false;
     try {
@@ -769,10 +894,17 @@ export class SessionManager {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ refresh_token: this.refreshToken }),
       });
+      if (response.status === 401 || response.status === 403) {
+        // Lapsed, or the account was deactivated. Nothing left to resume.
+        this.vault?.clear();
+        return false;
+      }
       if (!response.ok) return false;
       const body = (await response.json()) as Record<string, unknown>;
       this.accessToken = String(body.access_token ?? "");
+      this.tokenAt = Date.now();
       this.refreshToken = (body.refresh_token as string | null) ?? this.refreshToken;
+      this.keep(this.refreshToken);
       return true;
     } catch {
       return false;

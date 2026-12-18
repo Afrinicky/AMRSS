@@ -37,6 +37,9 @@ import {
 } from "./analytics";
 import { type BreakpointSet, EMPTY_BREAKPOINTS } from "./interpret";
 import type { TestingMethodPreference } from "./breakpoints";
+import type { AgeScheme } from "./age";
+import type { PlatformContract } from "./contract";
+import type { PlatformDictionary } from "./dictionary";
 import type { DataHeader } from "./fields";
 import { Keyring } from "./keyring";
 import type { SentRecord } from "./payload";
@@ -92,6 +95,9 @@ export interface BackgroundSettings {
   runInTray: boolean;
   /** Start with the computer, hidden, so the first entry of the day is seen. */
   startAtLogin: boolean;
+  /** Set once the start-up entry has been written, so a later choice to turn
+   * it off is not undone at the next start. */
+  autostartDecided?: boolean;
 }
 
 /**
@@ -215,8 +221,29 @@ export interface UploaderState {
   approval: ValidationApproval | null;
   lastSyncAt: string | null;
   lastAutomaticRunAt: string | null;
+  /** The last time an automatic upload tried, and how it ended, so a
+   * laboratory can see that it is running — and why, when it is not. */
+  lastAutomaticAttempt: AutomaticAttempt | null;
   setupCompletedAt: string | null;
   log: UploadLogEntry[];
+  /** What the platform accepts, read at sign-in and on a timer. */
+  contract: PlatformContract | null;
+  /** The platform's dictionary, read the same way. Applied over the copy
+   * shipped in the installer, so a code the programme added this morning is
+   * recognised at the bench this morning. */
+  dictionary: PlatformDictionary | null;
+  /** Groupings this installation has banded ages under before the one in
+   * force, newest first, so a record sent under one can be recognised and
+   * refreshed. The legacy grouping is always considered as well. */
+  previousAgeSchemes: AgeScheme[];
+  /** Mapping changes the uploader made on its own, newest first, so they can
+   * be seen and undone on the Code mapping screen. */
+  mappingNotices: MappingNotice[];
+  /** Headers a person deliberately left without a column, which the
+   * uploader must not then fill in on its own. */
+  unsetHeaders: string[];
+  /** Which settings migrations have run. See `migrate`. */
+  settingsVersion: number;
   /* Written by versions up to 0.5.3, which kept every hash ever sent inside
    * this file. Moved to sent-records.txt on first read and never written
    * here again — see `migrateSentRecords`. */
@@ -246,6 +273,20 @@ export interface UploaderState {
  * validation queue and the local analysis still show every isolate in the
  * files; this governs only what leaves the building.
  */
+export interface AutomaticAttempt {
+  at: string;
+  ok: boolean;
+  /** The gate's code, or "sent", "failed", "nothing_to_send". */
+  code: string;
+  message: string;
+  records: number;
+}
+
+export interface MappingNotice {
+  at: string;
+  message: string;
+}
+
 export interface HistoryWindow {
   mode: "all" | "from";
   /** ISO date (YYYY-MM-DD). Used when `mode` is "from". */
@@ -292,6 +333,17 @@ export function primaryWhonetPath(state: UploaderState): string | null {
   return state.whonetDatabasePaths[0] ?? null;
 }
 
+/**
+ * 2: uploads are automatic, as results are entered, with no sign-off.
+ *
+ * Every installation before 0.6 was manual or on a clock, and asked for a
+ * sign-off that each WHONET write voided — so an "automatic" upload never
+ * went. The programme's decision is that results upload as they are entered,
+ * so upgrading moves every installation there once. A facility that then
+ * chooses otherwise keeps its choice: the migration does not run again.
+ */
+export const CURRENT_SETTINGS_VERSION = 3;
+
 const EMPTY_STATE: UploaderState = {
   facilityCode: null,
   facilityName: null,
@@ -327,8 +379,15 @@ const EMPTY_STATE: UploaderState = {
   approval: null,
   lastSyncAt: null,
   lastAutomaticRunAt: null,
+  lastAutomaticAttempt: null,
   setupCompletedAt: null,
   log: [],
+  contract: null,
+  dictionary: null,
+  previousAgeSchemes: [],
+  mappingNotices: [],
+  unsetHeaders: [],
+  settingsVersion: CURRENT_SETTINGS_VERSION,
 };
 
 export class LocalStore {
@@ -386,6 +445,12 @@ export class LocalStore {
       // has to take effect.
       discoveryUrl: this.defaults.discoveryUrl || (stored.discoveryUrl ?? "").trim(),
       connectionSource: stored.connectionSource ?? (stored.apiUrl ? "administrator" : "unset"),
+      // A file with no version predates the migrations, whatever the empty
+      // state's own number says.
+      settingsVersion: stored.settingsVersion ?? 0,
+      previousAgeSchemes: Array.isArray(stored.previousAgeSchemes) ? stored.previousAgeSchemes : [],
+      mappingNotices: Array.isArray(stored.mappingNotices) ? stored.mappingNotices : [],
+      unsetHeaders: Array.isArray(stored.unsetHeaders) ? stored.unsetHeaders : [],
       facilityCode: stored.facilityCode ?? this.defaults.facilityCode,
       facilityName: stored.facilityName ?? this.defaults.facilityName,
       // Nested objects are merged rather than replaced, so a file written by an
@@ -434,6 +499,11 @@ export class LocalStore {
           specimen: stored.mappings?.specimen ?? {},
           antibiotic: stored.mappings?.antibiotic ?? {},
         },
+        valueMaps: {
+          sex: stored.valueMaps?.sex ?? {},
+          careSetting: stored.valueMaps?.careSetting ?? {},
+        },
+        origins: stored.origins ?? {},
       };
     } catch {
       return emptyCorrections();
@@ -686,6 +756,7 @@ function saltFingerprintOf(salt: Buffer): string {
 /** Fold settings written by an earlier version into their current shape. */
 function migrate(state: UploaderState): UploaderState {
   state = migrateWhonetPaths(state);
+  state = migrateToAutomatic(state);
   if (!state.uploadSchedule) return state;
 
   const legacyIntervalHours =
@@ -712,6 +783,34 @@ function migrate(state: UploaderState): UploaderState {
   };
 }
 
+function migrateToAutomatic(state: UploaderState): UploaderState {
+  const version = state.settingsVersion ?? 0;
+  if (version >= CURRENT_SETTINGS_VERSION) return state;
+  let next = state;
+  if (version < 2) {
+    // Uploads go as results are entered, with nobody signing anything off.
+    next = {
+      ...next,
+      schedule: {
+        ...next.schedule,
+        mode: "automatic",
+        frequency: "on_entry",
+        requireValidation: false,
+        requireValidatedSignOff: false,
+      },
+    };
+  }
+  if (version < 3) {
+    // The uploader always lives in the tray now, as TransLis does, and the
+    // start-up entry is written afresh once.
+    next = {
+      ...next,
+      background: { ...next.background, runInTray: true, startAtLogin: true, autostartDecided: false },
+    };
+  }
+  return { ...next, settingsVersion: CURRENT_SETTINGS_VERSION };
+}
+
 /** Recompute the chain to detect edited or removed entries. */
 export function verifyLog(log: UploadLogEntry[]): { valid: boolean; firstBrokenIndex: number } {
   let previous = "genesis";
@@ -730,6 +829,8 @@ export function verifyLog(log: UploadLogEntry[]): { valid: boolean; firstBrokenI
 /** Days until the next upload is due, negative when overdue (SDD 8.2 item 14). */
 export function daysUntilDue(state: UploaderState, now: Date = new Date()): number | null {
   if (!state.lastSyncAt) return null;
+  // Sent as results are entered: there is no due date to miss.
+  if (state.schedule.mode === "automatic" && state.schedule.frequency === "on_entry") return null;
   const interval = intervalDays(state.schedule);
   const elapsed = (now.getTime() - new Date(state.lastSyncAt).getTime()) / 86_400_000;
   return Math.round(interval - elapsed);
@@ -737,6 +838,7 @@ export function daysUntilDue(state: UploaderState, now: Date = new Date()): numb
 
 function intervalDays(schedule: SyncSchedule): number {
   switch (schedule.frequency) {
+    case "on_entry":
     case "hourly":
       return 1 / 24;
     case "interval":
