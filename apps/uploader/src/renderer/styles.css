@@ -818,9 +818,16 @@ details.detail p {
   white-space: nowrap;
 }
 
-.nav-item:hover {
+/* Scoped to the sidebar so the generic button hover (a light surface) can
+ * never land under the sidebar's light text. */
+.sidebar .nav-item:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.07);
   color: var(--chrome-ink);
+}
+
+.sidebar .nav-item.active:hover:not(:disabled) {
+  background: rgb(237 199 90 / 0.16);
+  color: #fff;
 }
 
 .nav-item:focus-visible {
@@ -891,8 +898,9 @@ details.detail p {
   transition: background 140ms var(--ease);
 }
 
-.side-status:hover {
+.sidebar .side-status:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.1);
+  border-color: rgb(255 255 255 / 0.2);
 }
 
 .side-status .dot {
@@ -962,9 +970,28 @@ details.detail p {
   cursor: pointer;
 }
 
-.side-account:hover,
-.side-account[aria-expanded="true"] {
+.sidebar .side-account:hover:not(:disabled),
+.sidebar .side-account[aria-expanded="true"] {
   background: rgb(255 255 255 / 0.07);
+}
+
+.side-status,
+.side-account {
+  white-space: normal;
+  min-width: 0;
+}
+
+.side-status-text {
+  flex: 1 1 auto;
+}
+
+.side-status-text,
+.side-status-title,
+.side-status-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .avatar {
@@ -2486,7 +2513,7 @@ td.insufficient {
 
 .bar-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1.4fr) minmax(90px, 3fr) auto;
+  grid-template-columns: minmax(150px, 1.6fr) minmax(90px, 2.6fr) auto;
   gap: 12px;
   align-items: center;
   padding: 5px 0;
@@ -4267,8 +4294,11 @@ button.map-chip:hover:not(:disabled) {
 }
 
 .cm-tabs {
-  overflow-x: auto;
-  scrollbar-width: thin;
+  flex-wrap: wrap;
+}
+
+.cm-tabs button {
+  padding: 9px 12px;
 }
 
 .cm-tabs button,
@@ -4305,7 +4335,13 @@ button.map-chip:hover:not(:disabled) {
 }
 
 .cm-table {
-  min-width: 920px;
+  min-width: 760px;
+}
+
+/* The explanations under each value wrap here: the table has five columns to
+ * fit, and the actions at the right end are the point of the row. */
+.cm-table .cell-sub {
+  white-space: normal;
 }
 
 .cm-table th {
@@ -4433,4 +4469,28 @@ tbody tr.cm-group-row:hover td {
   margin: 12px 0 0;
   color: var(--chrome-ink-muted);
   font-size: 14px;
+}
+
+/* --- Upload schedule ----------------------------------------------------- */
+
+.schedule-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.schedule-rules {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

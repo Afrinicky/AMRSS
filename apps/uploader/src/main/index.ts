@@ -14,6 +14,7 @@
  * trades on.
  */
 
+import { createHash } from "node:crypto";
 import {
   app,
   BrowserWindow,
@@ -85,6 +86,7 @@ import {
   correctReading,
   emptyValueMaps,
   excludeRow,
+  recordsAsCorrected,
   mapCode,
   restoreRow,
   unmapCode,
@@ -360,6 +362,9 @@ function createWindow(): void {
     title: `AMRSS Uploader ${UPLOADER_VERSION}`,
     backgroundColor: "#eef4f0",
     show: false,
+    // The menu (Close window, Quit, zoom, Help) stays one Alt press away; the
+    // sidebar is the way round the application.
+    autoHideMenuBar: true,
     // Started by the computer rather than by a person: out of the taskbar as
     // well as off the screen, until somebody opens it from the tray.
     skipTaskbar: startedHidden(),
@@ -2545,12 +2550,16 @@ function mappingOverview(): MappingOverview | null {
   const state = store.read();
   const dataset = workspace.rawDataset;
   if (!state.profile || !dataset) return null;
+  const book = store.readCorrections();
+  // Row corrections are part of the key: correcting the only records that
+  // carried a code takes that code off this screen.
   const key = [
     workspace.snapshot().fingerprint,
     activeAgeScheme().version,
     dictionaryState().version ?? "shipped",
     state.dataHeadersReadAt ?? "",
     JSON.stringify(state.profile),
+    createHash("sha256").update(JSON.stringify(book)).digest("hex"),
   ].join("|");
   if (overviewCache?.key === key) return overviewCache.value;
   try {
@@ -2559,8 +2568,8 @@ function mappingOverview(): MappingOverview | null {
       mapping: mappingFromProfile(state.profile),
       columns: dataset.columns,
       agentColumns: dataset.agentColumns,
-      records: dataset.records,
-      book: store.readCorrections(),
+      records: recordsAsCorrected(dataset.records, book),
+      book,
       contract: state.contract,
       scheme: activeAgeScheme(),
       dictionaryFromPlatform: dictionaryState().source === "platform",
@@ -3806,6 +3815,10 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   }
   store.write(state);
   pending = null;
+  // What is waiting now is the baseline for the next change WHONET makes.
+  // Left at its pre-upload figure, results entered after this upload would
+  // count as fewer than before: never announced, and never arming the prompt.
+  lastWaiting = waitingCount()?.total ?? 0;
 
   live(
     result.ok ? "ok" : "err",

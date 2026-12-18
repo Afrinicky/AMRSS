@@ -368,7 +368,7 @@ function approvalCard(report: ValidationReport, context: ViewContext): HTMLEleme
           "record",
         )} ${heldBack === 1 ? "is" : "are"} held back and ${count(
           status.pending?.total ?? null,
-        )} would be sent. To send those now and fix the rest later, turn off "Never send while any record has a must-fix finding" under Settings → Upload schedule.`,
+        )} would be sent. To send those now and fix the rest later, turn off "Never send while any record has a must-fix finding" under Settings → Uploads.`,
       ),
     );
   } else if (report.blocking > 0) {

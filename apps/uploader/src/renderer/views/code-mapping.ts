@@ -111,12 +111,23 @@ const STATUS_ORDER: Record<MappingStatus, number> = {
 
 export async function codeMappingPanel(context: ViewContext): Promise<HTMLElement> {
   const root = el("div", { className: "code-mapping" });
-  await draw(root, context);
+  await draw(root, context, true);
   return root;
 }
 
-async function draw(root: HTMLElement, context: ViewContext): Promise<void> {
+async function draw(root: HTMLElement, context: ViewContext, opening = false): Promise<void> {
   const reply = await api.mappingOverview();
+  // Opened from "Map codes" or the Settings badge: go straight to the codes
+  // that need a decision rather than to whichever tab was last open.
+  if (opening && reply.overview) {
+    const current = reply.overview.categories.find((entry) => entry.key === tab);
+    const waiting = reply.overview.categories.find((entry) => entry.needsDecision > 0);
+    if (waiting && (!current || current.needsDecision === 0)) {
+      tab = waiting.key as Tab;
+      filter = "attention";
+      query = "";
+    }
+  }
   const canReview = context.status.session?.permissions.includes("mapping:review") ?? false;
   const redraw = (): Promise<void> => draw(root, context);
 
@@ -648,7 +659,8 @@ function actions(row: MappingRow, overview: MappingOverview, reply: Reply, redra
       button(
         row.status === "needs_decision" ? "Map…" : row.uploader.via === "mapping" ? "Change…" : "Remap…",
         () => openCodeMap(kind, row, overview, redraw),
-        "ghost",
+        // With no suggestion to accept, mapping it is the one thing to do.
+        row.status === "needs_decision" && !row.suggestion ? "primary" : "ghost",
         { small: true },
       ),
     );

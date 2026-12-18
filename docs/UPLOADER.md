@@ -37,20 +37,33 @@ already knows where to send data. If an installation has none, the sign-in
 screen says the computer has not been connected yet and to ask IT — it does not
 present an empty box to someone who has no way to fill it.
 
-Two things a facility administrator sets once, in Settings:
+**The first time on a computer**, signing in opens *Set up this computer*:
+three steps, of which only one asks for anything.
 
-- **Facility** — the code the regional administrator issued at enrolment. A
-  batch declaring a different one is refused by the platform.
-- **WHONET data** — the WHONET `.sqlite` file, or several of them. The uploader
-  inspects the first, reports the columns it found, and asks for confirmation.
-  WHONET's own convention is a data file per year, so a laboratory enrolling
-  with history selects every year it contributes — in one pass, or by adding
-  them afterwards. They are read together as one body of data; a laboratory
-  that keeps everything in one file chooses one and nothing else differs.
+1. **Laboratory** — taken from the account. An account with no laboratory is
+   told to ask its AMR administrator; nothing is typed here.
+2. **WHONET data file** — one button, *Choose WHONET file*. The columns are
+   detected and confirmed in the same step; only a file whose patient, date,
+   specimen or organism column cannot be found is sent on to Settings to
+   choose them by hand.
+3. **Automatic upload** — already on. The step says how long after WHONET goes
+   quiet a result is sent.
+
+The screen then offers *Review code mapping* when a code in the file has no
+match, or *Go to Home* when nothing does.
+
+What else is set once lives in Settings:
+
+- **WHONET data** — more files. WHONET's own convention is a data file per
+  year, so a laboratory enrolling with history adds every year it contributes.
+  They are read together as one body of data; a laboratory that keeps
+  everything in one file chooses one and nothing else differs.
 - **History contributed** — everything in those files, which is the default, or
   only specimens on or after a date the facility names. This governs what
-  leaves the building and nothing else: the grid, the validation queue and this
+  leaves the building and nothing else: the grid, the checks and this
   laboratory's own analysis always show every isolate in the files.
+- **Facility** — the code the regional administrator issued at enrolment,
+  replaced by the platform's own answer at every sign-in.
 
 After that the files never move, so the uploader follows them: every result
 entered in WHONET appears here, and is uploaded on its own a couple of minutes
@@ -99,20 +112,27 @@ anything.
 
 ## The modules
 
+The window is a dark green sidebar beside the work, as on the AMRSS website.
+A laboratory account sees five places to go, then the platform consoles its
+permissions open, then Breakpoints and Settings. A count beside a menu item is
+work waiting: red on Checks for records that cannot upload, gold on Settings
+for codes with no match. The foot of the sidebar is the connection (click it
+to check again) and the account menu: the live upload window, the AMRSS
+website, Settings and Sign out.
+
 | Module | What it answers |
 |---|---|
-| **Dashboard** | What this laboratory's data currently says, and whether it is ready to send. |
-| **Database** | WHONET's own grid, with interpretations instead of millimetres — switchable back, downloadable either way. |
-| **Validation** | What is missing, what must be fixed first, and the sign-off that releases the batch. |
-| **Upload** | What the batch contains, and the confirmation that sends it. |
-| **Antibiogram** | Percent susceptible by organism and antimicrobial. |
-| **Organisms** | What is being isolated, from where, in whom, with resistance markers. |
-| **Antimicrobials** | Each agent pooled across the organisms tested against it. |
-| **Specimens & sites** | Sites of infection, care setting, age, ward, department. |
-| **Trends** | Resistance and workload over time. |
+| **Home** | Whether everything is on the platform, what is waiting, and anything that needs a person, each with the button that deals with it. Below that, this laboratory's own figures. |
+| **Records** | WHONET's own grid, with interpretations instead of millimetres — switchable back, downloadable either way. |
+| **Checks** | What must be fixed before a record can upload, and what goes as recorded. The approval card appears only where the laboratory has asked for sign-off. |
+| **Uploads** | What is waiting, the batch preview, *Upload now*, and every batch sent from this computer (hash-chained), automatic or by hand. |
+| **Analysis** | One screen, five tabs: Antibiogram, Organisms, Antimicrobials, Specimens & sites, Trends. The menu item reopens the tab last used. |
 | **Breakpoints** | The CLSI table itself, laid out as the standard prints it, editable in place. |
-| **Upload history** | Every batch sent from this computer, hash-chained. |
-| **Settings** | Facility, schedule, alerts, breakpoints, and the one Code mapping screen. |
+| **Settings** | WHONET data, the one Code mapping screen, Uploads, Facility, Display & alerts, Breakpoints, Connection (IT) and About. |
+
+**Light or dark.** The uploader opens light. *Settings → Display & alerts →
+Appearance* switches this computer to dark, and it stays dark until switched
+back. Clinical colours (S, I, R) keep their meaning in both.
 
 And, for the accounts that hold the permissions for them:
 
@@ -147,7 +167,7 @@ A row is read, counted and shown, but held out of surveillance when:
 - **The facility held it out** deliberately, with a reason recorded.
 
 Excluded is not deleted. The counts reconcile against WHONET's own record count,
-and the Dashboard says how many were held out and why.
+and Home says how many were held out and why.
 
 ---
 
@@ -208,7 +228,7 @@ the whole isolate back.
 ### Sending the clean records while findings remain
 
 Whether outstanding findings stop the whole upload is the facility's decision,
-and it is taken once, under **Settings → Upload schedule**:
+and it is taken once, under **Settings → Uploads**:
 
 - **Never send while any record has a must-fix finding** — on by default.
   Nothing is sent, by hand or on a schedule, until the queue is clear.
@@ -240,7 +260,7 @@ A send has three possible ends, and the uploader states which:
 
 Every attempt is written to the local log whichever way it ends, and the last
 five are listed under **Recent attempts** on the Upload screen itself, with
-what the platform said. Upload history holds the rest.
+what the platform said. The history on Uploads holds the rest.
 
 A batch that cannot leave is retried once automatically, three seconds later,
 and the uploader waits two minutes for an answer before giving up. Resending is
@@ -628,7 +648,7 @@ restarts a quiet period — two minutes by default — and once WHONET has been
 quiet for that long, everything waiting is uploaded. Nobody signs anything off
 and nobody presses a button.
 
-Settings → Upload schedule can change this: a different quiet period, a clock
+Settings → Uploads can change this: a different quiet period, a clock
 (hourly, every N hours, daily, weekly, monthly), or manual.
 
 An automatic run checks what the send button checks, and sends only what
@@ -720,10 +740,12 @@ are sent or there is nothing left to send. It never takes focus, so a keystroke
 meant for WHONET lands in WHONET.
 
 With automatic uploads on, the prompt appears only when a person is needed —
-to sign in, to finish a mapping, or because uploads are manual. Settings →
-Alerts & analysis → *Running in the background* carries whether to offer at
-all, the quiet period, and the reminder interval. A reminder interval of zero
-reminds once and then waits for the next entry.
+to sign in, to finish a mapping, or because uploads are manual. With uploads
+manual, Settings → Display & alerts → *Running in the background* carries
+whether to offer at all, the quiet period, and the reminder interval; with
+automatic uploads those settings are hidden, because nothing waits to be
+offered. A reminder interval of zero reminds once and then waits for the next
+entry.
 
 ---
 

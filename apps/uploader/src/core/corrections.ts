@@ -180,6 +180,22 @@ export function applyCorrections(dataset: WhonetDataset, book: CorrectionBook): 
   return { ...dataset, records, excluded, correctionCount };
 }
 
+/**
+ * The records as the laboratory has corrected them row by row, before any
+ * code mapping, with held-out rows left out. This is what the code-mapping
+ * screen counts: a code that only appeared on rows since corrected or held out
+ * is no longer in use, and must not go on asking for a decision.
+ */
+export function recordsAsCorrected(records: WhonetRecord[], book: CorrectionBook): WhonetRecord[] {
+  const out: WhonetRecord[] = [];
+  for (const record of records) {
+    const correction = book.rows?.[record.key];
+    if (correction?.excluded) continue;
+    out.push(correction ? applyToRecord(record, correction) : record);
+  }
+  return out;
+}
+
 function applyToRecord(record: WhonetRecord, correction: RowCorrection): AppliedRecord {
   const next: AppliedRecord = { ...record, correctedFields: [], correctedReadings: [] };
 

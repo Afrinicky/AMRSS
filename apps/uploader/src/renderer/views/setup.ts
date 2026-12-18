@@ -23,7 +23,7 @@ export async function renderSetup(host: HTMLElement, context: ViewContext): Prom
   const minutes = status.schedule.quietMinutes ?? 2;
 
   const step = (
-    state: "done" | "current" | "todo",
+    state: "done" | "current" | "pending",
     number: number,
     title: string,
     detail: string,
@@ -78,7 +78,7 @@ export async function renderSetup(host: HTMLElement, context: ViewContext): Prom
           : "Your account is not linked to a laboratory yet. Ask your AMR administrator to link it, then sign in again.",
       ),
       step(
-        fileChosen ? "done" : facilityKnown ? "current" : "todo",
+        fileChosen ? "done" : facilityKnown ? "current" : "pending",
         2,
         "WHONET data file",
         fileChosen
@@ -87,7 +87,7 @@ export async function renderSetup(host: HTMLElement, context: ViewContext): Prom
         fileChosen ? null : facilityKnown ? choose : null,
       ),
       step(
-        status.setupComplete ? "done" : "todo",
+        status.setupComplete ? "done" : "pending",
         3,
         "Automatic upload",
         status.schedule.mode === "automatic"
@@ -175,6 +175,7 @@ async function chooseFile(context: ViewContext): Promise<void> {
     return;
   }
 
+  const now = await api.status();
   await context.refresh();
-  toast(`WHONET file connected · ${count(context.status.workspace.recordCount)} records`);
+  toast(`WHONET file connected · ${count(now.workspace.recordCount)} records`);
 }

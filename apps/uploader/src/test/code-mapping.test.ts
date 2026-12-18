@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import { BUILTIN_SCHEME } from "../core/age";
 import { isKnown, repairHeaders, suggestCode, suggestColumn, suggestSex } from "../core/automap";
-import { emptyValueMaps, type CorrectionBook } from "../core/corrections";
+import { emptyValueMaps, recordsAsCorrected, type CorrectionBook } from "../core/corrections";
 import {
   applyPlatformDictionary,
   dictionaryState,
@@ -278,4 +278,37 @@ test("the platform's dictionary replaces the shipped copy, and a retired entry k
   }
   assert.equal(dictionaryState().source, "shipped");
   assert.equal(lookupOrganism("new"), null);
+});
+
+test("a code whose every record has been corrected no longer asks for a decision", () => {
+  const wrong = record({ key: "11", rowIndex: 11, organismCode: "xyz" });
+  const before = overview([record(), wrong]);
+  assert.equal(before.categories.find((category) => category.key === "organism")!.needsDecision, 1);
+
+  const fixed = book({
+    rows: {
+      "11": {
+        fields: {
+          organismCode: {
+            field: "organismCode",
+            value: "eco",
+            originalValue: "xyz",
+            note: null,
+            at: "2026-12-18T09:00:00Z",
+            by: null,
+          },
+        },
+      },
+    },
+  });
+  const after = overview(recordsAsCorrected([record(), wrong], fixed), fixed);
+  assert.equal(after.categories.find((category) => category.key === "organism")!.needsDecision, 0);
+  assert.equal(after.needsDecision, 0);
+});
+
+test("a held-out record's codes are not counted either", () => {
+  const wrong = record({ key: "97", rowIndex: 97, organismCode: "xyz" });
+  const held = book({ rows: { "97": { fields: {}, excluded: { reason: "test row", at: "2026-12-18T09:00:00Z", by: null } } } });
+  const result = overview(recordsAsCorrected([record(), wrong], held), held);
+  assert.equal(result.needsDecision, 0);
 });

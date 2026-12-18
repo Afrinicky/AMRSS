@@ -24,6 +24,7 @@ import {
   el,
   modal,
   notice,
+  linkLabel,
   pageHead,
   segmented,
   applyTheme,
@@ -545,13 +546,13 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
     [
       { value: "on_entry", label: "As results are entered" },
       { value: "hourly", label: "Every hour" },
-      { value: "interval", label: "Every N hours" },
+      { value: "interval", label: "Every few hours" },
       { value: "daily", label: "Daily" },
       { value: "weekly", label: "Weekly" },
       { value: "monthly", label: "Monthly" },
     ],
     schedule.frequency,
-    () => undefined,
+    () => showFields(),
   );
   const timeOfDay = textInput(schedule.timeOfDay, { type: "time" });
   const dayOfWeek = select(
@@ -566,137 +567,118 @@ function schedulePanel(settings: Settings, context: ViewContext): HTMLElement {
   const retryMinutes = textInput(String(schedule.retryMinutes), { type: "number" });
   const quietMinutes = textInput(String(schedule.quietMinutes ?? 2), { type: "number" });
 
-  fields.append(
-    el("div", { className: "field", children: [el("label", { text: "How often" }), frequency] }),
-    el("div", {
-      className: "field",
-      children: [
-        el("label", { text: "Send after WHONET is quiet for, minutes" }),
-        quietMinutes,
-        el("div", { className: "help", text: "For “As results are entered”." }),
-      ],
-    }),
-    el("div", { className: "field", children: [el("label", { text: "Time of day" }), timeOfDay] }),
-    el("div", { className: "field", children: [el("label", { text: "Day of week" }), dayOfWeek] }),
-    el("div", {
-      className: "field",
-      children: [el("label", { text: "Day of month (1–28)" }), dayOfMonth],
-    }),
-    el("div", {
-      className: "field",
-      children: [el("label", { text: "Interval, hours" }), intervalHours],
-    }),
-    el("div", {
-      className: "field",
-      children: [
-        el("label", { text: "Retry after, minutes" }),
-        retryMinutes,
-        el("div", {
-          className: "help",
-          text: "How long to wait before trying again when a scheduled run is held back.",
-        }),
-      ],
-    }),
-  );
+  const labelled = (label: string, input: HTMLElement): HTMLElement => {
+    const node = el("label", { text: label });
+    linkLabel(node as HTMLLabelElement, input);
+    return el("div", { className: "field", children: [node, input] });
+  };
 
-  const mode = el("div");
+  // Only the fields the chosen frequency uses are shown.
+  const quietField = labelled("Upload after WHONET is quiet for (minutes)", quietMinutes);
+  const intervalField = labelled("Every (hours)", intervalHours);
+  const dayOfWeekField = labelled("Day", dayOfWeek);
+  const dayOfMonthField = labelled("Day of the month (1–28)", dayOfMonth);
+  const timeField = labelled("Time", timeOfDay);
+  const retryField = labelled("If held back, try again after (minutes)", retryMinutes);
+
+  const USES: Record<string, HTMLElement[]> = {
+    on_entry: [quietField],
+    hourly: [],
+    interval: [intervalField],
+    daily: [timeField],
+    weekly: [dayOfWeekField, timeField],
+    monthly: [dayOfMonthField, timeField],
+  };
+
+  function showFields(): void {
+    fields.replaceChildren(
+      labelled("Upload", frequency),
+      ...(USES[frequency.value] ?? []),
+      retryField,
+    );
+  }
+  showFields();
+
   const requireValidation = checkbox(
     "Never send while any record has a must-fix finding",
     schedule.requireValidation,
     () => undefined,
   );
   const requireSignOff = checkbox(
-    "Never send data nobody has approved since it last changed",
+    "Ask for approval before each upload",
     schedule.requireValidatedSignOff,
     () => undefined,
   );
 
-  mode.append(
-    el("div", {
-      className: "toolbar",
-      children: [
-        button(
-          "Manual",
-          async () => {
-            await api.saveSettings({ schedule: { ...schedule, mode: "manual" } });
-            await context.refresh();
-            toast("Uploads are manual. Nothing is sent until you send it.");
-          },
-          schedule.mode === "manual" ? "primary" : "default",
-        ),
-        button(
-          "Automatic",
-          async () => {
-            await api.saveSettings({ schedule: { ...schedule, mode: "automatic" } });
-            await context.refresh();
-            toast("Automatic uploads enabled.");
-          },
-          schedule.mode === "automatic" ? "primary" : "default",
-        ),
-      ],
-    }),
-    notice(
-      schedule.mode === "automatic" ? "ok" : "info",
-      // Both of these are computed by the main process and reported on the
-      // status, not stored on the schedule — reading them off the saved
-      // settings is what printed "undefined" here.
-      `${context.status.schedule.description}${
-        context.status.schedule.nextRunAt
-          ? ` Next run ${new Date(context.status.schedule.nextRunAt).toLocaleString()}.`
-          : ""
-      }`,
-    ),
-  );
+  const automatic = schedule.mode === "automatic";
+  const mode = el("div", {
+    className: "schedule-mode",
+    children: [
+      segmented(
+        [
+          { value: "automatic", label: "Automatic" },
+          { value: "manual", label: "Manual" },
+        ],
+        schedule.mode,
+        async (value) => {
+          await api.saveSettings({ schedule: { ...schedule, mode: value as typeof schedule.mode } });
+          await context.refresh();
+          toast(value === "automatic" ? "Automatic uploads on." : "Uploads are manual.");
+        },
+      ),
+      el("span", {
+        className: "small muted",
+        text: `${context.status.schedule.description}${
+          context.status.schedule.nextRunAt
+            ? ` Next run ${new Date(context.status.schedule.nextRunAt).toLocaleString()}.`
+            : ""
+        }`,
+      }),
+    ],
+  });
+
   const attempt = context.status.automation.lastAttempt;
-  if (attempt) {
-    mode.append(
-      notice(attempt.ok ? "ok" : "warn", `Last automatic run ${relativeTime(attempt.at)}: ${attempt.message}`),
-    );
-  }
 
   return card(
     "Upload schedule",
     undefined,
     mode,
-    fields,
+    attempt
+      ? notice(attempt.ok ? "ok" : "warn", `Last automatic run ${relativeTime(attempt.at)}: ${attempt.message}`)
+      : null,
+    automatic ? fields : null,
     el("div", {
+      className: "schedule-rules",
+      children: [requireValidation, requireSignOff],
+    }),
+    el("div", {
+      className: "card-actions",
       children: [
-        // These two govern the send button as much as the schedule, and they
-        // sit here only because this is where the rest of the upload policy
-        // lives. Saying so is the difference between a facility that can
-        // release its clean records and one that cannot work out why it
-        // cannot.
-        el("p", {
-          className: "small muted",
-          text: "These two apply to every upload, automatic or sent by hand. With the first off, records carrying a must-fix finding stay at the laboratory and the rest are sent.",
-        }),
-        requireValidation,
-        requireSignOff,
+        button(
+          "Save",
+          async () => {
+            await api.saveSettings({
+              schedule: {
+                ...schedule,
+                frequency: frequency.value as typeof schedule.frequency,
+                timeOfDay: timeOfDay.value || "18:00",
+                dayOfWeek: Number(dayOfWeek.value),
+                dayOfMonth: Math.min(28, Math.max(1, Number(dayOfMonth.value) || 1)),
+                intervalHours: Math.max(1, Number(intervalHours.value) || 6),
+                retryMinutes: Math.max(5, Number(retryMinutes.value) || 30),
+                quietMinutes: Math.min(60, Math.max(1, Number(quietMinutes.value) || 2)),
+                requireValidation: (requireValidation.querySelector("input") as HTMLInputElement).checked,
+                requireValidatedSignOff: (requireSignOff.querySelector("input") as HTMLInputElement)
+                  .checked,
+              },
+            });
+            await context.refresh();
+            toast("Schedule saved.");
+          },
+          "primary",
+        ),
       ],
     }),
-    button(
-      "Save schedule",
-      async () => {
-        await api.saveSettings({
-          schedule: {
-            ...schedule,
-            frequency: frequency.value as typeof schedule.frequency,
-            timeOfDay: timeOfDay.value || "18:00",
-            dayOfWeek: Number(dayOfWeek.value),
-            dayOfMonth: Math.min(28, Math.max(1, Number(dayOfMonth.value) || 1)),
-            intervalHours: Math.max(1, Number(intervalHours.value) || 6),
-            retryMinutes: Math.max(5, Number(retryMinutes.value) || 30),
-            quietMinutes: Math.min(60, Math.max(1, Number(quietMinutes.value) || 2)),
-            requireValidation: (requireValidation.querySelector("input") as HTMLInputElement).checked,
-            requireValidatedSignOff: (requireSignOff.querySelector("input") as HTMLInputElement)
-              .checked,
-          },
-        });
-        await context.refresh();
-        toast("Schedule saved.");
-      },
-      "primary",
-    ),
   );
 }
 
@@ -773,10 +755,6 @@ function behaviourPanel(settings: Settings, context: ViewContext): HTMLElement {
           children: [
             el("label", { text: "Check the WHONET file every (seconds)" }),
             pollSeconds,
-            el("div", {
-              className: "help",
-              text: "A file watcher catches most changes immediately; this is the backstop for network drives.",
-            }),
           ],
         }),
         el("div", {
@@ -844,7 +822,7 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
     children.push(
       el("p", {
         className: "small muted",
-        text: "This desktop manages start-up entries itself, so the second setting is recorded but not applied. Add the uploader to your desktop's start-up applications to have it start with the computer.",
+        text: "On this desktop, add AMRSS Uploader to your start-up applications instead.",
       }),
     );
   }
@@ -857,12 +835,16 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
   const settleMinutes = textInput(String(settings.prompt.settleMinutes), { type: "number" });
   const remindMinutes = textInput(String(settings.prompt.remindMinutes), { type: "number" });
 
+  // The send prompt is for laboratories that upload by hand; with automatic
+  // uploads on, results go without asking, so its settings would only confuse.
+  const manual = context.status.schedule.mode !== "automatic";
+
   return card(
     "Running in the background",
     "Closing the window keeps uploading from the hidden icons.",
     el("div", { children }),
-    el("div", { children: [promptEnabled] }),
-    el("div", {
+    manual ? el("div", { children: [promptEnabled] }) : null,
+    manual ? el("div", {
       className: "inline-fields",
       children: [
         el("div", {
@@ -870,10 +852,6 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
           children: [
             el("label", { text: "Wait until entry has stopped for (minutes)" }),
             settleMinutes,
-            el("div", {
-              className: "help",
-              text: "The prompt appears once the WHONET file has been quiet for this long, so a bench entering twenty results is asked once rather than twenty times.",
-            }),
           ],
         }),
         el("div", {
@@ -881,11 +859,11 @@ function backgroundPanel(settings: Settings, context: ViewContext): HTMLElement 
           children: [
             el("label", { text: "Remind about waiting results every (minutes)" }),
             remindMinutes,
-            el("div", { className: "help", text: "Zero asks once and does not come back." }),
+            el("div", { className: "help", text: "0 asks once." }),
           ],
         }),
       ],
-    }),
+    }) : null,
     button(
       "Save",
       async () => {
