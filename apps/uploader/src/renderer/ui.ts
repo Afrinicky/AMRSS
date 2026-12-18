@@ -448,11 +448,12 @@ export function modal(
   title: string,
   body: HTMLElement,
   actions: HTMLElement[],
-  options: { wide?: boolean } = {},
+  options: { wide?: boolean; className?: string; canDismiss?: () => boolean } = {},
 ): () => void {
   const backdrop = el("div", { className: "modal-backdrop" });
   const dialog = el("div", {
-    className: `modal${options.wide ? " wide" : ""}`,
+    className: `modal${options.wide ? " wide" : ""}${options.className ? ` ${options.className}` : ""}`,
+    attrs: { role: "dialog", "aria-modal": "true", "aria-label": title },
     children: [
       el("h3", { text: title }),
       body,
@@ -460,13 +461,28 @@ export function modal(
     ],
   });
   backdrop.append(dialog);
+  // A click outside or Escape dismisses, unless the dialog holds work that
+  // would be lost: then it says so and stays.
+  const dismiss = () => {
+    if (!options.canDismiss || options.canDismiss()) close();
+  };
   backdrop.addEventListener("click", (event) => {
-    if (event.target === backdrop) close();
+    if (event.target === backdrop) dismiss();
   });
+  const onKey = (event: KeyboardEvent) => {
+    const open = document.querySelectorAll(".modal-backdrop");
+    if (event.key !== "Escape" || open[open.length - 1] !== backdrop) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss();
+  };
+  document.addEventListener("keydown", onKey, true);
   document.body.append(backdrop);
 
   function close(): void {
+    document.removeEventListener("keydown", onKey, true);
     backdrop.remove();
+    document.dispatchEvent(new Event("amrss:editing-done"));
   }
   return close;
 }

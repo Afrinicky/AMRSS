@@ -59,8 +59,15 @@ contextBridge.exposeInMainWorld("amrss", {
     ipcRenderer.invoke("setup:removeWhonetFile", input),
 
   reload: () => ipcRenderer.invoke("data:reload"),
-  grid: (request: unknown) => ipcRenderer.invoke("data:grid", request),
-  record: (rowKey: string) => ipcRenderer.invoke("data:record", rowKey),
+  databaseFiles: () => ipcRenderer.invoke("database:files"),
+  databaseFile: (label: string) => ipcRenderer.invoke("database:file", label),
+  databaseLocate: (key: string) => ipcRenderer.invoke("database:locate", key),
+  databaseSave: (input: unknown) => ipcRenderer.invoke("database:save", input),
+  databaseDelete: (input: unknown) => ipcRenderer.invoke("database:delete", input),
+  databaseApplyCorrections: () => ipcRenderer.invoke("database:applyCorrections"),
+  databaseOpenBackups: () => ipcRenderer.invoke("database:openBackups"),
+  databaseDayFirst: () => ipcRenderer.invoke("database:dayFirst"),
+  databaseDownload: (label: string) => ipcRenderer.invoke("database:download", label),
 
   validationReport: () => ipcRenderer.invoke("validation:report"),
   correct: (input: unknown) => ipcRenderer.invoke("validation:correct", input),

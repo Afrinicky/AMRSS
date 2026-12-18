@@ -426,16 +426,32 @@ function refreshChrome(): void {
   shell.replaceChild(sidebar(), side);
 }
 
+/** A redraw held back because somebody was in the middle of an edit. */
+let redrawWhenFree = false;
+
+/** Whether redrawing now would take work out from under somebody: a dialog
+ * open over the screen, or a cell being typed into. */
+function busyEditing(): boolean {
+  return document.querySelector(".modal-backdrop, .db-cell-input") !== null;
+}
+
 api.onData(({ trigger }) => {
   void api.status().then((next) => {
     status = next;
     if (trigger === "watcher") {
       toast("The WHONET file changed — data reloaded.", "ok");
-      render();
+      if (busyEditing()) redrawWhenFree = true;
+      else render();
     } else {
       refreshChrome();
     }
   });
+});
+
+document.addEventListener("amrss:editing-done", () => {
+  if (!redrawWhenFree || busyEditing()) return;
+  redrawWhenFree = false;
+  render();
 });
 
 api.onSchedule((event) => {

@@ -40,7 +40,7 @@ import {
   textInput,
   toast,
 } from "../ui.js";
-import { openRowEditor } from "./row-editor.js";
+import { openDatabaseAt } from "./database.js";
 
 interface QueueFilter {
   severity: "blocking" | "advisory" | "all";
@@ -246,27 +246,16 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
           {
             label: "Fix",
             value: (issue) => {
-              if (issue.suggestion && issue.field) {
-                return button(
-                  `Use ${issue.suggestion.value}`,
-                  async () => {
-                    await api.correct({
-                      rowKey: issue.rowKey,
-                      field: issue.field!,
-                      value: issue.suggestion!.value,
-                    });
-                    toast(`Row ${issue.rowIndex} corrected. The WHONET file is unchanged.`);
-                    await context.refresh();
-                  },
-                  "primary",
-                  { small: true, title: issue.suggestion.rationale },
-                );
-              }
               return button(
-                "Open record",
-                () => openRowEditor(issue.rowKey, context),
-                "default",
-                { small: true, title: "Open this record and correct it" },
+                issue.suggestion ? `Use ${issue.suggestion.value}` : "Fix in WHONET",
+                () => openIssue(issue, context),
+                issue.suggestion ? "primary" : "default",
+                {
+                  small: true,
+                  title: issue.suggestion
+                    ? `${issue.suggestion.rationale} Opens the record with this filled in.`
+                    : "Open this record in the WHONET database and correct it",
+                },
               );
             },
           },
@@ -302,6 +291,16 @@ export async function renderValidation(host: HTMLElement, context: ViewContext):
  * plate, and it is what somebody will search WHONET by. With more than one
  * year file open the ordinal alone identifies nothing.
  */
+/** A finding, at its record in the WHONET database, and back here afterwards. */
+function openIssue(issue: ValidationIssue, context: ViewContext): void {
+  openDatabaseAt(context, issue.rowKey, {
+    column: issue.readingColumn,
+    code: issue.code,
+    suggestion: issue.suggestion,
+    returnTo: { route: "validation", label: "Checks" },
+  });
+}
+
 function recordCell(
   issue: ValidationIssue,
   record: FlaggedRecord | undefined,
@@ -317,10 +316,10 @@ function recordCell(
   return el("div", {
     children: [
       button(
-        `Row ${issue.rowIndex}`,
-        () => openRowEditor(issue.rowKey, context),
+        `Record ${issue.rowIndex}`,
+        () => openIssue(issue, context),
         "link",
-        { small: true, title: "Open this record and correct it" },
+        { small: true, title: "Open this record in the WHONET database" },
       ),
       detail.length > 0
         ? el("div", { className: "small muted", text: detail.join(" · ") })

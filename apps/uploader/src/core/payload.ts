@@ -213,6 +213,9 @@ export interface WaitingCount {
   beforeHistoryStart: number;
 }
 
+/** Where one record stands against what the platform has. */
+export type WaitingState = "fresh" | "amended" | "regrouped" | "sent" | "before" | "repeat";
+
 export function countWaiting(
   sources: SourceIsolate[],
   options: {
@@ -230,6 +233,9 @@ export function countWaiting(
      * corrections could be transmitted. */
     deidentification?: DeidentificationOptions;
     previousAgeSchemes?: readonly AgeScheme[];
+    /** Filled, where given, with what each source is, by its position in
+     * `sources`: the database view marks every row with it. */
+    states?: WaitingState[];
   },
 ): WaitingCount {
   const floor = options.earliestSpecimenDate ? toIsoDate(options.earliestSpecimenDate) : null;
@@ -245,9 +251,14 @@ export function countWaiting(
   // The same guarantee as `buildBatch`: one count per record, the first copy.
   const seen = new Set<string>();
 
-  for (const source of sources) {
+  const mark = (at: number, state: WaitingState): void => {
+    if (options.states) options.states[at] = state;
+  };
+
+  for (const [at, source] of sources.entries()) {
     if (floor && toIsoDate(source.specimenDate) < floor) {
       counted.beforeHistoryStart += 1;
+      mark(at, "before");
       continue;
     }
     const identity = [
@@ -256,7 +267,10 @@ export function countWaiting(
       toIsoDate(source.specimenDate),
       source.organismCode.trim().toLowerCase(),
     ].join("|");
-    if (seen.has(identity)) continue;
+    if (seen.has(identity)) {
+      mark(at, "repeat");
+      continue;
+    }
     seen.add(identity);
 
     const key = options.known.get(normaliseIdentifier(source.patientIdentifier));
@@ -264,6 +278,7 @@ export function countWaiting(
       // No key was ever derived for this patient, so no record of theirs was
       // ever sent.
       counted.fresh += 1;
+      mark(at, "fresh");
       continue;
     }
     const hash = computeSourceRecordHash(
@@ -274,6 +289,7 @@ export function countWaiting(
     );
     if (!options.sent.has(hash)) {
       counted.fresh += 1;
+      mark(at, "fresh");
       continue;
     }
 
@@ -282,6 +298,7 @@ export function countWaiting(
     // saying which costs a hash rather than a key derivation.
     if (!options.deidentification) {
       counted.alreadySent += 1;
+      mark(at, "sent");
       continue;
     }
     const record = deidentify(source, {
@@ -297,6 +314,7 @@ export function countWaiting(
     if (state === "amended") counted.amended += 1;
     else if (state === "regrouped") counted.regrouped += 1;
     else counted.alreadySent += 1;
+    mark(at, state);
   }
 
   counted.total = counted.fresh + counted.amended + counted.regrouped;

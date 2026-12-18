@@ -135,7 +135,7 @@ test("each isolate is sent once, and nothing is sent again", async () => {
   }
 });
 
-test("the copy sent is the one in the file written last", async () => {
+test("the copy sent is the one in the file with the most current data", async () => {
   const { applied, report } = read();
   const kept = distinctUploadable(applied, report).find(
     (record) => record.patientIdentifier === "AAG2725",
@@ -184,4 +184,30 @@ test("the repeat is flagged on the copy that is not counted, naming the one that
   }
   const conflicting = repeats.find((issue) => /different results/.test(issue.message));
   assert.ok(conflicting, "the disagreeing pair is called out");
+});
+
+test("editing last year's file does not change which copy is counted", async () => {
+  // The database view writes into whichever file a record is in. A fix to one
+  // row of the older file makes it the file written last; the isolates both
+  // files hold must still be counted from the newer file's copies, or every
+  // one whose copies differ goes up again as a correction.
+  const { applied, report, profile } = read();
+  const sources = toSourceIsolates(distinctUploadable(applied, report), profile);
+  const ledger = new Map<string, string>();
+  await run(sources, ledger);
+
+  const later = new Date("2026-12-18T11:00:00Z");
+  utimesSync(older, later, later);
+  try {
+    const again = read();
+    const kept = distinctUploadable(again.applied, again.report).find(
+      (record) => record.patientIdentifier === "AAG2725",
+    )!;
+    assert.match(kept.key, /^WHO-LAB-2026\.sqlite#/);
+    const resend = toSourceIsolates(distinctUploadable(again.applied, again.report), again.profile);
+    assert.equal(await run(resend, ledger), 0, "nothing goes up again");
+  } finally {
+    const before = new Date("2026-01-02T00:00:00Z");
+    utimesSync(older, before, before);
+  }
 });

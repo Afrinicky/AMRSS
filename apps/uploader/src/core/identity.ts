@@ -151,20 +151,33 @@ export function sourceOfKey(key: string, sources: readonly WhonetSource[]): Whon
   return readable[0] ?? null;
 }
 
-/** The copy to keep: the file WHONET wrote most recently, then the row
- * entered last. The same answer on every read of the same files. */
+/**
+ * The copy to keep: the copy in the file whose data is most current, then the
+ * row entered last. The same answer on every read of the same data.
+ *
+ * "Most current" is the latest specimen date the file holds, not when the
+ * file was last written. Write time decided this once, and it moved whenever
+ * anything touched a file: a correction to one row of last year's file, made
+ * in WHONET or in AMRSS's own database view, made that file the newest, every
+ * isolate it shares with this year's file switched to last year's copy, and
+ * those whose copies differ went up again as corrections. A specimen date
+ * moves only when somebody changes that date. Between two files equally
+ * current, the one whose name sorts last — WHONET's year files sort by year.
+ */
 export function newestCopyFirst<T extends Identified>(
   sources: readonly WhonetSource[],
 ): Rank<T> {
-  const modified = new Map<string, number>();
+  const names = sources.map((source) => source.label).sort();
+  const ranks = new Map<string, readonly number[]>();
   return (record) => {
     const source = sourceOfKey(record.key, sources);
     const label = source?.label ?? "";
-    let time = modified.get(label);
-    if (time === undefined) {
-      time = source?.fileModifiedMs ?? 0;
-      modified.set(label, time);
+    let rank = ranks.get(label);
+    if (rank === undefined) {
+      const current = source?.recent ?? source?.latest ?? null;
+      rank = [current ? Date.parse(current) : 0, names.indexOf(label)];
+      ranks.set(label, rank);
     }
-    return [time, record.rowIndex];
+    return [...rank, record.rowIndex];
   };
 }

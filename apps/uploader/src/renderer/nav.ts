@@ -100,7 +100,7 @@ export const NAV: NavGroup[] = [
     group: null,
     items: [
       { route: "dashboard", label: "Home", icon: "home", laboratory: true },
-      { route: "database", label: "Records", icon: "rows", laboratory: true },
+      { route: "database", label: "WHONET database", icon: "rows", laboratory: true },
       { route: "validation", label: "Checks", icon: "check", laboratory: true },
       { route: "upload", label: "Uploads", icon: "upload", laboratory: true, also: ["history"] },
       {
