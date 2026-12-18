@@ -1,5 +1,5 @@
 /**
- * Upload — the one screen where data leaves the building.
+ * Uploads — where data leaves the building, and what has.
  *
  * Two things are stated plainly here every time, because they are what a
  * facility is agreeing to. First, what is in the batch: counts, coverage,
@@ -7,6 +7,10 @@
  * number, no date of birth, no ward. The record that travels is assembled field
  * by field from an allow-list, so an identifier has nowhere to go — and pressing
  * send is the facility's consent to contribute what is listed.
+ *
+ * Every figure that stands for records somebody may need to look at opens
+ * those records: the ones waiting, the ones kept back, the repeats. They open
+ * in the WHONET database, and the database brings the person back here.
  */
 
 import { api, type Status, type UploadLogEntry } from "../api.js";
@@ -15,18 +19,19 @@ import {
   badge,
   button,
   bytes,
-  card,
   count,
   dateTime,
   definitionList,
   el,
   notice,
-  pageHead,
   relativeTime,
-  table,
   tally,
   toast,
 } from "../ui.js";
+import { formatMoment, formatPeriod, openDatabaseFiltered, useLocalDates, type Filter } from "./database.js";
+import { figure, workFrame } from "./work.js";
+
+const BACK = { route: "upload", label: "Uploads" };
 
 /**
  * The outcome of the last send, kept outside the render.
@@ -77,22 +82,21 @@ api.onPrepareProgress((next) => {
 });
 
 export async function renderUpload(host: HTMLElement, context: ViewContext): Promise<void> {
+  const frame = workFrame(host, context, "upload", [
+    button("Download history", async () => {
+      const result = await api.exportHistory();
+      toast(result.message, result.ok ? "ok" : "warn");
+    }),
+  ]);
+  if (!frame) return;
+  const { body } = frame;
+
   const status = context.status;
-  const settings = await api.settings();
+  const [settings] = await Promise.all([api.settings(), useLocalDates()]);
   const log = [...settings.log].reverse();
 
-  host.replaceChildren(
-    pageHead(
-      "Uploads",
-      button("Download history", async () => {
-        const result = await api.exportHistory();
-        toast(result.message, result.ok ? "ok" : "warn");
-      }),
-    ),
-  );
-
   if (!status.logIntegrity.valid) {
-    host.append(
+    body.append(
       notice(
         "bad",
         `The upload log has been altered at entry ${status.logIntegrity.firstBrokenIndex + 1}. Report this to your AMR administrator before uploading anything further.`,
@@ -188,7 +192,7 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
             ...(summary.skippedBeforeHistoryStart > 0
               ? ([["Before your history start", count(summary.skippedBeforeHistoryStart)]] as Array<[string, string]>)
               : []),
-            ["Period", `${summary.coverageStart} – ${summary.coverageEnd}`],
+            ["Period", formatPeriod(summary.coverageStart, summary.coverageEnd)],
             ["Organisms", count(summary.organismCount)],
             ["Susceptibility results", count(summary.resultCount)],
             ["Size", bytes(summary.compressedBytes)],
@@ -204,77 +208,81 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
     );
   });
 
-  const state =
-    waiting === 0
-      ? "Everything is on the platform"
-      : `${tally(waiting, "result")} waiting to upload`;
-
-  host.append(
-    el("section", {
-      className: "card upload-summary",
+  // --- Where things stand ---------------------------------------------------
+  const verdict =
+    waiting === 0 ? "Everything is on the platform" : `${tally(waiting, "record")} waiting to upload`;
+  const standing = status.platformStanding;
+  body.append(
+    el("div", {
+      className: "work-status",
       children: [
         el("div", {
-          className: "upload-summary-top",
           children: [
-            el("div", {
-              children: [
-                el("h3", { className: "upload-state", text: state }),
-                el("div", { className: "upload-schedule", text: status.schedule.description }),
-              ],
-            }),
-            el("div", { className: "page-actions", children: [preview, uploadNow] }),
+            el("h3", { className: `work-headline${waiting === 0 ? " ok" : ""}`, text: verdict }),
+            el("div", { className: "small muted", text: status.schedule.description }),
           ],
         }),
-        el("div", {
-          className: "facts",
-          children: [
-            fact("Waiting", count(waiting)),
-            fact("On the platform", status.platformStanding ? count(status.platformStanding.inFigures) : "—"),
-            fact("Last upload", status.lastSyncAt ? relativeTime(status.lastSyncAt) : "Not yet"),
-            fact("Facility", status.facility.code ?? "—"),
-          ],
-        }),
-        gate.allowed || gate.code === "nothing_to_send" ? null : notice("warn", gate.reason ?? "Not ready to send."),
-        gate.allowed ? null : gateAction(gate, context),
-        progressHost,
-        resultHost,
-        previewHost,
+        el("div", { className: "page-actions", children: [preview, uploadNow] }),
       ],
     }),
+    el("div", {
+      className: "db-summary work-chips",
+      children: [
+        figure(count(waiting), "waiting", {
+          tone: "waiting",
+          onClick: waiting > 0 ? () => openDatabaseFiltered(context, "waiting", { returnTo: BACK }) : undefined,
+          title: "See them in the WHONET database",
+        }),
+        figure(standing ? count(standing.inFigures) : "—", "on the platform", { tone: "uploaded" }),
+        figure(status.lastSyncAt ? relativeTime(status.lastSyncAt) : "not yet", "last upload"),
+        figure(status.facility.code ?? "—", "facility"),
+      ],
+    }),
+    gate.allowed || gate.code === "nothing_to_send"
+      ? el("span")
+      : el("div", {
+          className: "notice warn db-banner-action",
+          children: [el("span", { text: gate.reason ?? "Not ready to send." }), gateAction(gate, context)],
+        }),
+    progressHost,
+    resultHost,
+    previewHost,
   );
   drawOutcome();
 
-  const ledger = reconciliation(status);
-  if (ledger) host.append(ledger);
+  const ledger = reconciliation(status, context);
+  if (ledger) body.append(ledger);
 
-  host.append(
-    card(
-      "History",
-      undefined,
-      table<UploadLogEntry>(
-        [
-          { label: "Sent", value: (entry) => dateTime(entry.timestamp) },
-          { label: "Results", value: (entry) => count(entry.recordCount), numeric: true },
-          { label: "Period", value: (entry) => `${entry.coverageStart} – ${entry.coverageEnd}` },
-          {
-            label: "Outcome",
-            value: (entry) =>
-              outcomeBadge((entry.batchId && settings.batchOutcomes?.[entry.batchId]) || entry.status),
-          },
-          { label: "How", value: (entry) => (entry.trigger === "automatic" ? "Automatic" : "Manual") },
-          {
-            label: "Detail",
-            value: (entry) => {
-              const now = entry.batchId ? settings.batchOutcomes?.[entry.batchId] : undefined;
-              const text = now && now !== entry.status ? `${LATER[now] ?? ""} ${entry.message}`.trim() : entry.message;
-              return el("span", { className: "clamp", text, title: text });
-            },
-          },
-        ],
-        log,
-        "Nothing has been uploaded from this computer yet.",
-      ),
+  // --- What has gone -----------------------------------------------------
+  body.append(el("h3", { className: "work-section", text: "History" }));
+  if (log.length === 0) {
+    body.append(el("div", { className: "work-empty", text: "Nothing has been uploaded from this computer yet." }));
+    return;
+  }
+  const head = el("tr", {
+    children: ["Sent", "Records", "Period", "Outcome", "How", "Detail"].map((label) =>
+      el("th", { className: label === "Records" ? "num" : "", text: label }),
     ),
+  });
+  const rows = log.map((entry: UploadLogEntry) => {
+    const now = entry.batchId ? settings.batchOutcomes?.[entry.batchId] : undefined;
+    const detail = now && now !== entry.status ? `${LATER[now] ?? ""} ${entry.message}`.trim() : entry.message;
+    return el("tr", {
+      children: [
+        el("td", { text: formatMoment(entry.timestamp), title: dateTime(entry.timestamp) }),
+        el("td", { className: "num", text: count(entry.recordCount) }),
+        el("td", { text: formatPeriod(entry.coverageStart, entry.coverageEnd) }),
+        el("td", { children: [outcomeBadge(now || entry.status)] }),
+        el("td", { text: entry.trigger === "automatic" ? "Automatic" : "Manual" }),
+        el("td", { className: "wrap", text: detail, title: detail }),
+      ],
+    });
+  });
+  body.append(
+    el("div", {
+      className: "work-scroll short",
+      children: [el("table", { className: "work-table", children: [el("thead", { children: [head] }), el("tbody", { children: rows })] })],
+    }),
   );
 }
 
@@ -286,39 +294,51 @@ export async function renderUpload(host: HTMLElement, context: ViewContext): Pro
  * every result is. Where the platform's count and this computer's do not
  * agree, the difference is stated, not hidden.
  */
-function reconciliation(status: Status): HTMLElement | null {
+function reconciliation(status: Status, context: ViewContext): HTMLElement | null {
   const isolates = status.workspace.isolates;
   const pending = status.pending;
   if (!isolates || !pending) return null;
   const standing = status.platformStanding;
 
-  type Line = { label: string; value: number; sign?: "−"; tone?: "total" | "sub" };
-  const lines: Line[] = [{ label: "Rows in WHONET", value: isolates.rows }];
+  /** Where a line's records can be seen: a view of the WHONET database, or
+   * the checks that keep them back. */
+  type Target = Filter | "checks";
+  type Line = { label: string; value: number; sign?: "−"; tone?: "total" | "sub"; open?: Target };
+  const lines: Line[] = [{ label: "Rows in WHONET", value: isolates.rows, open: "all" }];
   if (isolates.repeatedRows > 0) {
-    lines.push({ label: "Repeated rows, counted once", value: isolates.repeatedRows, sign: "−" });
+    lines.push({ label: "Repeated rows, counted once", value: isolates.repeatedRows, sign: "−", open: "not-counted" });
   }
   lines.push({ label: "Isolates", value: isolates.isolates, tone: "total" });
   if (isolates.keptHere > 0) {
-    lines.push({ label: "Kept here until fixed", value: isolates.keptHere, sign: "−" });
+    lines.push({ label: "Kept here until fixed", value: isolates.keptHere, sign: "−", open: "checks" });
   }
   if (pending.beforeHistoryStart > 0) {
-    lines.push({ label: "Before the history start date", value: pending.beforeHistoryStart, sign: "−" });
+    lines.push({ label: "Before the history start date", value: pending.beforeHistoryStart, sign: "−", open: "not-counted" });
   }
   const outgoing = pending.alreadySent + pending.total;
   lines.push({ label: "For the platform", value: outgoing, tone: "total" });
   // Three parts that sum to the total: a record is up to date on the
   // platform, uploaded and since corrected, or not uploaded at all.
-  lines.push({ label: "Up to date on the platform", value: pending.alreadySent, tone: "sub" });
+  lines.push({ label: "Up to date on the platform", value: pending.alreadySent, tone: "sub", open: "uploaded" });
   if (pending.amended + pending.regrouped > 0) {
-    lines.push({ label: "Corrected since, waiting", value: pending.amended + pending.regrouped, tone: "sub" });
+    lines.push({ label: "Corrected since, waiting", value: pending.amended + pending.regrouped, tone: "sub", open: "waiting" });
   }
-  lines.push({ label: "New, waiting to upload", value: pending.fresh, tone: "sub" });
+  lines.push({ label: "New, waiting to upload", value: pending.fresh, tone: "sub", open: "waiting" });
 
+  const go = (target: Target) => {
+    if (target === "checks") context.navigate("validation");
+    else openDatabaseFiltered(context, target, { returnTo: BACK });
+  };
   const rows = lines.map((line) =>
     el("div", {
       className: `ledger-row${line.tone ? ` ${line.tone}` : ""}`,
       children: [
-        el("span", { className: "ledger-label", text: line.label }),
+        line.open && line.value > 0
+          ? button(line.label, () => go(line.open!), "link", {
+              small: true,
+              title: line.open === "checks" ? "See what keeps them back" : "See these records in the WHONET database",
+            })
+          : el("span", { className: "ledger-label", text: line.label }),
         el("span", { className: "ledger-value", text: `${line.sign ? `${line.sign} ` : ""}${count(line.value)}` }),
       ],
     }),
@@ -354,32 +374,27 @@ function reconciliation(status: Status): HTMLElement | null {
     }
   }
 
-  return card(
-    "How the numbers add up",
-    undefined,
-    el("div", {
-      className: "ledger",
-      children: [
-        el("div", { className: "ledger-col", children: [el("div", { className: "ledger-head", text: "This computer" }), ...rows] }),
-        el("div", {
-          className: "ledger-col",
-          children: [
-            el("div", { className: "ledger-head", text: "AMRSS platform" }),
-            ...(standing
-              ? [...platformRows, el("div", { className: "ledger-note", text: `Read ${relativeTime(standing.readAt)}` })]
-              : [el("div", { className: "ledger-note", text: "Not read yet. It is read when this computer is online." })]),
-          ],
-        }),
-      ],
-    }),
-    difference,
-  );
-}
-
-function fact(label: string, value: string): HTMLElement {
-  return el("div", {
-    className: "fact",
-    children: [el("div", { className: "fact-label", text: label }), el("div", { className: "fact-value", text: value })],
+  return el("section", {
+    className: "work-ledger",
+    children: [
+      el("h3", { className: "work-section", text: "How the numbers add up" }),
+      el("div", {
+        className: "ledger",
+        children: [
+          el("div", { className: "ledger-col", children: [el("div", { className: "ledger-head", text: "This computer" }), ...rows] }),
+          el("div", {
+            className: "ledger-col",
+            children: [
+              el("div", { className: "ledger-head", text: "AMRSS platform" }),
+              ...(standing
+                ? [...platformRows, el("div", { className: "ledger-note", text: `Read ${relativeTime(standing.readAt)}` })]
+                : [el("div", { className: "ledger-note", text: "Not read yet. It is read when this computer is online." })]),
+            ],
+          }),
+        ],
+      }),
+      difference,
+    ],
   });
 }
 

@@ -24,7 +24,7 @@ import {
 } from "./deidentify";
 
 export const PAYLOAD_VERSION = "1.0";
-export const UPLOADER_VERSION = "0.7.1";
+export const UPLOADER_VERSION = "0.8.0";
 
 export interface QcAttestationInput {
   periodStart: Date;

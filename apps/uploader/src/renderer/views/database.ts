@@ -48,7 +48,7 @@ interface Focus {
   suggestion: Suggestion | null;
 }
 
-type Filter = "all" | "fix" | "waiting" | "uploaded" | "not-counted" | "amrss";
+export type Filter = "all" | "fix" | "waiting" | "uploaded" | "not-counted" | "amrss";
 
 interface ViewState {
   label: string | null;
@@ -63,6 +63,8 @@ interface ViewState {
   /** A record another screen asked to open. */
   focus: Focus | null;
   returnTo: ReturnTo | null;
+  /** Open on the first file that has records in the current view. */
+  seek: boolean;
 }
 
 const state: ViewState = {
@@ -76,6 +78,7 @@ const state: ViewState = {
   staged: {},
   focus: null,
   returnTo: null,
+  seek: false,
 };
 
 let dayFirst = true;
@@ -104,6 +107,21 @@ export function openDatabaseAt(
   context.navigate("database");
 }
 
+/** Open the database showing one kind of record — those waiting, those kept
+ * back — in one file or the first that has any. */
+export function openDatabaseFiltered(
+  context: ViewContext,
+  filter: Filter,
+  options: { label?: string | null; returnTo?: ReturnTo | null } = {},
+): void {
+  state.filter = filter;
+  state.focus = null;
+  if (options.label) state.label = options.label;
+  state.seek = !options.label && filter !== "all";
+  state.returnTo = options.returnTo ?? null;
+  context.navigate("database");
+}
+
 export const STATE_TEXT: Record<RowState, string> = {
   uploaded: "On platform",
   waiting: "Waiting",
@@ -126,12 +144,36 @@ const FILTERS: Array<{ value: Filter; label: string; states: RowState[] | null }
 
 /* --- Dates, as this computer writes them ------------------------------- */
 
+/** Learn how this computer writes dates, for screens that show the database's
+ * dates without opening it. */
+export async function useLocalDates(): Promise<void> {
+  dayFirst = await api.databaseDayFirst();
+}
+
 export function formatDate(value: string | null): string {
   if (!value) return "";
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   if (!match) return value;
   const [, year, month, day] = match;
   return dayFirst ? `${Number(day)}/${Number(month)}/${year}` : `${Number(month)}/${Number(day)}/${year}`;
+}
+
+/** A moment with its time of day, in the database's date order. */
+export function formatMoment(value: string | null | undefined): string {
+  if (!value) return "";
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, "0");
+  const day = formatDate(`${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`);
+  return `${day} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+/** The specimen dates a batch covers: one date when it is a single day. */
+export function formatPeriod(start: string | null | undefined, end: string | null | undefined): string {
+  const from = formatDate(start ?? null);
+  const to = formatDate(end ?? null);
+  if (!from || !to) return from || to || "";
+  return from === to ? from : `${from} – ${to}`;
 }
 
 /** A typed date as YYYY-MM-DD; null for empty; undefined for not a date. */
@@ -230,6 +272,17 @@ export async function renderDatabase(host: HTMLElement, context: ViewContext): P
   }
   if (!state.label || !files.some((file) => file.label === state.label)) {
     state.label = files.find((file) => !file.problem)?.label ?? files[0]!.label;
+  }
+  // Sent here to see one kind of record: open on a file that has some.
+  if (state.seek) {
+    state.seek = false;
+    for (const file of files.filter((candidate) => !candidate.problem)) {
+      const answer = await api.databaseFile(file.label);
+      if (answer.ok && filterRows(answer.file.rows).length > 0) {
+        state.label = file.label;
+        break;
+      }
+    }
   }
 
   const tabs = el("div", { className: "db-tabs", attrs: { role: "tablist" } });

@@ -5142,3 +5142,287 @@ button.pressed:hover:not(:disabled) {
 .db-table td.cursor {
   box-shadow: inset 0 0 0 2px var(--brand-600);
 }
+
+/* --- Checks & uploads ---------------------------------------------------- *
+ *
+ * The same frame as the WHONET database — tabs over one panel, a line saying
+ * where things stand, chips that filter, a dense table — so moving between a
+ * finding and its record does not feel like changing application.
+ */
+
+.content.work-page {
+  --measure: 1480px;
+}
+
+.work-page .page-head {
+  margin-bottom: 14px;
+}
+
+.db-tab-count.tone-bad,
+.db-tab.active .db-tab-count.tone-bad {
+  background: color-mix(in srgb, var(--sir-r) 14%, var(--surface));
+  color: var(--badge-ink-bad);
+}
+
+.db-tab-count.tone-warn,
+.db-tab.active .db-tab-count.tone-warn {
+  background: color-mix(in srgb, var(--sir-i) 16%, var(--surface));
+  color: var(--badge-ink-warn);
+}
+
+.work-body {
+  padding-bottom: 16px;
+}
+
+.work-body > .notice {
+  max-width: none;
+  margin-bottom: 10px;
+}
+
+.work-verdict {
+  font-size: 13.5px;
+  font-weight: 640;
+}
+
+.work-verdict.bad {
+  color: var(--badge-ink-bad);
+}
+
+.work-verdict.ok {
+  color: var(--badge-ink-ok);
+}
+
+.work-verdict.warn {
+  color: var(--badge-ink-warn);
+}
+
+.db-chip.static {
+  cursor: default;
+}
+
+.tone-advisory .db-dot,
+.sev-advisory .db-dot {
+  background: var(--sir-i);
+}
+
+.sev-blocking .db-dot {
+  background: var(--sir-r);
+}
+
+.work-toolbar {
+  justify-content: space-between;
+}
+
+.work-toolbar .db-summary {
+  margin-bottom: 0;
+}
+
+.work-toolbar .db-view {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.work-toolbar input,
+.work-toolbar select {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: 13px;
+}
+
+.work-toolbar select {
+  width: auto;
+  max-width: 15rem;
+  text-overflow: ellipsis;
+}
+
+.work-search {
+  flex: 0 1 280px;
+  width: auto;
+  min-width: 150px;
+}
+
+.work-scroll {
+  overflow: auto;
+  max-height: calc(100vh - 340px);
+  min-height: 160px;
+  margin: 0 -14px;
+  border-top: 1px solid var(--line-strong);
+  overscroll-behavior: contain;
+}
+
+.work-scroll.short {
+  max-height: 440px;
+  min-height: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.work-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-table th {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 640;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+  background: var(--surface-tint);
+  white-space: nowrap;
+}
+
+.work-table td {
+  height: 36px;
+  padding: 5px 10px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.work-table th:first-child,
+.work-table td:first-child {
+  padding-left: 14px;
+}
+
+.work-table th:last-child,
+.work-table td:last-child {
+  padding-right: 14px;
+}
+
+.work-table .num {
+  text-align: right;
+}
+
+.work-table .strong {
+  font-weight: 620;
+}
+
+.work-table td.muted {
+  color: var(--ink-muted);
+}
+
+.work-table td.wrap {
+  white-space: normal;
+  min-width: 260px;
+  line-height: 1.45;
+}
+
+.work-table td.finding {
+  white-space: normal;
+  min-width: 230px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  line-height: 1.4;
+}
+
+.work-table .finding-title {
+  font-weight: 600;
+}
+
+.work-table .finding-title .db-dot {
+  margin-right: 7px;
+}
+
+.work-table .finding-detail {
+  margin-top: 1px;
+  padding-left: 14px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.work-table td.action {
+  text-align: right;
+}
+
+.work-table tbody tr[tabindex] {
+  cursor: pointer;
+}
+
+.work-table tbody tr:hover td {
+  background: var(--surface-muted);
+}
+
+.work-table tbody tr:focus-visible td {
+  background: var(--brand-50);
+}
+
+.work-table tbody tr:focus-visible {
+  box-shadow: none;
+}
+
+.work-empty {
+  padding: 30px 2px;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.work-more {
+  margin: 10px 0 0;
+}
+
+.work-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 4px 0 12px;
+}
+
+.work-headline {
+  font-size: 19px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+}
+
+.work-section {
+  font-size: 14px;
+  font-weight: 660;
+  margin: 20px 0 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.work-ledger .ledger-row {
+  align-items: baseline;
+}
+
+.work-ledger .ledger-row button.link {
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 14px;
+  font-weight: inherit;
+  text-align: left;
+  white-space: normal;
+}
+
+.work-ledger .ledger-row.sub button.link {
+  padding-left: 16px;
+}
+
+.work-body .preview {
+  margin-top: 6px;
+}
+
+.batch-review,
+.batch-findings {
+  display: grid;
+  gap: 14px;
+}
+
+.batch-findings {
+  gap: 8px;
+}
+
+.batch-review .notice {
+  margin: 0;
+}
+
+.batch-review > :empty {
+  display: none;
+}

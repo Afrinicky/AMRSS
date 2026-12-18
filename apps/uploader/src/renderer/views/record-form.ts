@@ -123,7 +123,7 @@ export function openRecordForm(options: FormOptions): void {
       wrapper.append(
         el("span", {
           className: "record-finding suggested",
-          text: `Filled in from the checks: ${suggested.rationale} Was "${shown(column, value) || "empty"}".`,
+          text: `Filled in from the checks (${suggested.rationale}). WHONET holds "${shown(column, value) || "nothing"}" until you save.`,
         }),
       );
     }

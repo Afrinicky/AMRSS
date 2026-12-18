@@ -1,298 +1,319 @@
 /**
- * Validation — the queue that has to be dealt with before data leaves the
- * building.
+ * Checks — what is wrong with which record, and the way to it.
  *
  * The findings are split in two, and the split is the point. *Must fix* means
  * the record cannot be interpreted at all — no site of collection, no date, an
- * organism code nothing recognises — and those records are held back until
- * somebody deals with them. *Advisory* means the record is poorer but real: an
- * age nobody wrote down is a genuine gap in a genuine laboratory, and refusing
- * the batch over it would teach people to invent ages.
+ * organism code nothing recognises — and those records stay on this computer
+ * until somebody deals with them. *Advisory* means the record is poorer but
+ * real: an age nobody wrote down is a genuine gap in a genuine laboratory, and
+ * refusing the batch over it would teach people to invent ages.
  *
- * Two things this screen owes the person reading it, learned the hard way from
- * a laboratory that could not get its first upload out:
+ * Nothing is corrected on this screen. A finding names its file and record —
+ * the record number is the one WHONET's View database shows — and opens that
+ * record in the WHONET database at the field it is about, with any suggested
+ * value filled in. Saving there writes the correction into the WHONET file and
+ * comes back here, where the screen says whether the record is now clear.
  *
- * - **A finding has to name the specimen.** A row ordinal is not what anybody
- *   searches WHONET by, and with a file per year it is not even unique. Every
- *   finding here carries the specimen number, the patient identifier and the
- *   date, and opens the record for editing in one click.
- * - **Held-back records must not hold back the rest.** Whether outstanding
- *   findings block the whole upload is the facility's decision, made once in
- *   Settings. This screen reports that decision rather than imposing its own.
+ * Whether outstanding findings hold back the whole upload is the facility's
+ * decision, made once in Settings. This screen reports it.
  */
 
 import { api, type FlaggedRecord, type ValidationIssue, type ValidationReport } from "../api.js";
 import type { ViewContext } from "../app.js";
-import {
-  badge,
-  button,
-  card,
-  count,
-  el,
-  empty,
-  notice,
-  pageHead,
-  segmented,
-  stat,
-  statRow,
-  table,
-  tally,
-  textInput,
-  toast,
-} from "../ui.js";
-import { openDatabaseAt } from "./database.js";
+import { button, count, el, notice, select, tally, textInput, toast } from "../ui.js";
+import { formatDate, openDatabaseAt, useLocalDates } from "./database.js";
+import { figure, fileName, fileOfKey, workFrame } from "./work.js";
 
 interface QueueFilter {
   severity: "blocking" | "advisory" | "all";
-  /** One finding type, chosen from the summary table above the queue. */
-  code: string | null;
-  /** Specimen number, patient identifier, organism or row number. */
+  code: string;
+  file: string;
   search: string;
 }
 
-const filter: QueueFilter = { severity: "blocking", code: null, search: "" };
+const filter: QueueFilter = { severity: "blocking", code: "", file: "", search: "" };
+
+/** The finding last opened in the database, to say on return what came of it. */
+let opened: { key: string; code: string; rowIndex: number; file: string | null } | null = null;
+let scrollTop = 0;
+
+const SHOWN = 500;
 
 export async function renderValidation(host: HTMLElement, context: ViewContext): Promise<void> {
-  host.replaceChildren(
-    pageHead(
-      "Checks",
-      button("Download findings", async () => {
-        const result = await api.exportValidation();
-        toast(result.message, result.ok ? "ok" : "warn");
-      }),
-      button("Check again", async () => {
-        await api.reload();
-        await context.refresh();
-        toast("Checked against the current file.");
-      }, "primary"),
-    ),
-  );
+  const frame = workFrame(host, context, "validation", [
+    button("Download findings", async () => {
+      const result = await api.exportValidation();
+      toast(result.message, result.ok ? "ok" : "warn");
+    }),
+    button("Check again", async () => {
+      await api.reload();
+      await context.refresh();
+      toast("Checked against the current WHONET files.");
+    }),
+  ]);
+  if (!frame) return;
+  const { body } = frame;
 
-  const report = await api.validationReport();
+  const [report] = await Promise.all([api.validationReport(), useLocalDates()]);
   if (!report) {
-    host.append(empty("No WHONET file connected yet."));
+    body.append(notice("warn", context.status.workspace.problem ?? "No WHONET file is set up yet. Choose one in Settings."));
     return;
   }
 
-  const isolates = context.status.workspace.isolates;
-  host.append(
-    statRow(
-      stat(
-        "Rows checked",
-        count(report.recordsExamined),
-        isolates && isolates.repeatedRows > 0
-          ? `${count(isolates.isolates)} isolates · ${count(isolates.repeatedRows)} repeated`
-          : undefined,
-      ),
-      stat(
-        "Waiting to upload",
-        count(context.status.pending?.total ?? null),
-        context.status.pending
-          ? `${count(context.status.pending.alreadySent)} up to date on the platform`
-          : undefined,
-      ),
-      // Rows, as on Home and on the menu badge: the number a person works
-      // down. One row can carry several findings, which is the detail.
-      stat(
-        "Must fix",
-        count(report.blockedRowKeys.length),
-        `${tally(report.blocking, "finding")}`,
-      ),
-      stat("Advisory", count(report.advisory), "uploads as recorded"),
-    ),
-  );
+  const status = context.status;
+  const files = status.workspace.sources.filter((source) => source.problem === null);
+  const several = files.length > 1;
+  const flagged = new Map(report.flagged.map((record) => [record.rowKey, record]));
+  const fixCount = report.blockedRowKeys.length;
 
-  // The record-by-record list leads with the records that cannot go; a
-  // laboratory with none of those sees a plain all-clear instead.
-  host.append(
-    report.blocking > 0
-      ? notice(
-          "bad",
-          `${tally(report.blockedRowKeys.length, "record")} cannot upload until fixed. Open each one below and correct it.`,
-        )
-      : notice("ok", "Every record can upload. Advisory findings go as recorded."),
-  );
-
-  // Sign-off only matters where this laboratory has asked for it.
-  if (context.status.schedule.requireValidatedSignOff) {
-    host.append(approvalCard(report, context));
-  }
-
-  const listHost = el("div");
-  const queueCard = card(
-    "Records to review",
-    undefined,
+  // --- Where things stand, in one line ---------------------------------------
+  const isolates = status.workspace.isolates;
+  body.append(
     el("div", {
-      className: "toolbar",
+      className: "db-file",
       children: [
-        segmented(
-          [
-            { value: "blocking", label: `Must fix (${report.blocking})` },
-            { value: "advisory", label: `Advisory (${report.advisory})` },
-            { value: "all", label: "All" },
-          ],
-          filter.severity,
-          (value) => {
-            filter.severity = value as QueueFilter["severity"];
-            renderList();
-          },
-        ),
-        el("div", {
-          className: "field",
-          children: [
-            textInput(filter.search, {
-              type: "search",
-              placeholder: "Search specimen, organism or row",
-              onInput: (value) => {
-                filter.search = value;
-                renderList();
-              },
-            }),
-          ],
+        el("span", {
+          className: `work-verdict ${fixCount > 0 ? "bad" : "ok"}`,
+          text:
+            fixCount > 0
+              ? `${tally(fixCount, "record")} cannot upload until fixed in WHONET.`
+              : "Every record can upload. Advisory findings go as recorded.",
+        }),
+        el("span", {
+          className: "db-total",
+          text: [
+            `${count(report.recordsExamined)} rows checked${several ? ` in ${files.length} files` : ""}`,
+            isolates && isolates.repeatedRows > 0 ? `${count(isolates.isolates)} isolates` : null,
+          ]
+            .filter(Boolean)
+            .join(", "),
         }),
       ],
     }),
-    listHost,
   );
 
-  host.append(
-    card(
-      "Findings by type",
-      undefined,
-      table(
-        [
-          {
-            label: "Finding",
-            value: (row) =>
-              button(
-                humanise(row.code),
-                () => {
-                  filter.code = filter.code === row.code ? null : row.code;
-                  filter.severity = "all";
-                  renderList();
-                  queueCard.scrollIntoView({ behavior: "smooth", block: "start" });
-                },
-                "link",
-                { small: true, title: "Show only these findings" },
-              ),
-          },
-          {
-            label: "Severity",
-            value: (row) =>
-              badge(
-                row.severity === "blocking" ? "bad" : "warn",
-                row.severity === "blocking" ? "Must fix" : "Advisory",
-              ),
-          },
-          { label: "Findings", value: (row) => count(row.count), numeric: true },
-          { label: "Records", value: (row) => count(row.rows), numeric: true },
-        ],
-        report.byCode,
-        "Nothing to report — every record passed.",
-      ),
-    ),
+  // --- What came of the record just opened --------------------------------
+  if (opened) {
+    const was = opened;
+    opened = null;
+    const still = report.issues.find((issue) => issue.rowKey === was.key && issue.code === was.code);
+    const where = `Record ${count(was.rowIndex)}${several && was.file ? ` of ${fileName(was.file)}` : ""}`;
+    body.append(
+      still
+        ? el("div", {
+            className: "notice warn db-banner-action",
+            children: [
+              el("span", { text: `${where} still has this finding: ${still.message}` }),
+              button("Open it again", () => openIssue(still, context), "default", { small: true }),
+            ],
+          })
+        : notice("ok", `${where} is fixed.`),
+    );
+  }
+
+  if (status.schedule.requireValidatedSignOff) body.append(approval(report, context));
+
+  // --- Filters ------------------------------------------------------------
+  const list = el("div", { className: "work-list" });
+  const chips = el("div", { className: "db-summary work-chips" });
+  const drawChips = () => {
+    chips.replaceChildren(
+      figure(count(report.blocking), "must fix", {
+        tone: "fix",
+        active: filter.severity === "blocking",
+        onClick: () => setSeverity("blocking"),
+        title: "Findings that keep a record on this computer",
+      }),
+      figure(count(report.advisory), "advisory", {
+        tone: "advisory",
+        active: filter.severity === "advisory",
+        onClick: () => setSeverity("advisory"),
+        title: "Findings that upload as recorded",
+      }),
+      figure(count(report.issues.length), "in all", {
+        active: filter.severity === "all",
+        onClick: () => setSeverity("all"),
+      }),
+    );
+  };
+  const setSeverity = (severity: QueueFilter["severity"]) => {
+    filter.severity = severity;
+    filter.code = "";
+    codeChoice.replaceWith((codeChoice = codeSelect()));
+    drawChips();
+    drawList();
+  };
+
+  const codeSelect = (): HTMLSelectElement => {
+    const codes = report.byCode.filter((row) => filter.severity === "all" || row.severity === filter.severity);
+    if (filter.code && !codes.some((row) => row.code === filter.code)) filter.code = "";
+    const node = select(
+      [
+        { value: "", label: "Every finding" },
+        ...codes.map((row) => ({ value: row.code, label: `${humanise(row.code)} (${count(row.count)})` })),
+      ],
+      filter.code,
+      (value) => {
+        filter.code = value;
+        drawList();
+      },
+    );
+    node.setAttribute("aria-label", "Finding");
+    return node;
+  };
+  let codeChoice = codeSelect();
+
+  const fileChoice = several
+    ? select(
+        [{ value: "", label: "Every file" }, ...files.map((file) => ({ value: file.label, label: fileName(file.label) }))],
+        filter.file,
+        (value) => {
+          filter.file = value;
+          drawList();
+        },
+      )
+    : null;
+  fileChoice?.setAttribute("aria-label", "File");
+
+  const search = textInput(filter.search, {
+    type: "search",
+    placeholder: "Find a specimen, patient or organism",
+    onInput: (value) => {
+      filter.search = value;
+      drawList();
+    },
+  });
+  search.classList.add("work-search");
+  search.setAttribute("aria-label", "Find a record");
+
+  drawChips();
+  body.append(
+    el("div", {
+      className: "db-toolbar work-toolbar",
+      children: [chips, el("div", { className: "db-view", children: [search, codeChoice, fileChoice] })],
+    }),
+    list,
   );
 
-  host.append(queueCard);
-
-  renderList();
-
-  function renderList(): void {
-    const flagged = new Map(report!.flagged.map((record) => [record.rowKey, record]));
+  // --- The list ------------------------------------------------------------
+  function drawList(): void {
     const needle = filter.search.trim().toLowerCase();
-
     const issues = report!.issues.filter((issue) => {
       if (filter.severity !== "all" && issue.severity !== filter.severity) return false;
       if (filter.code && issue.code !== filter.code) return false;
-      if (!needle) return true;
-      return matches(issue, flagged.get(issue.rowKey), needle);
+      if (filter.file && fileOfKey(status, issue.rowKey) !== filter.file) return false;
+      return !needle || matches(issue, flagged.get(issue.rowKey), needle);
     });
 
-    const chips = el("div", { className: "toolbar" });
-    if (filter.code) {
-      chips.append(
-        el("span", { className: "small muted", text: `Showing ${humanise(filter.code)} only.` }),
-        button(
-          "Show every finding",
-          () => {
-            filter.code = null;
-            renderList();
-          },
-          "link",
-          { small: true },
-        ),
-      );
+    if (issues.length === 0) {
+      list.replaceChildren(el("div", { className: "work-empty", text: emptyMessage() }));
+      return;
     }
 
-    listHost.replaceChildren(
-      chips,
-      table<ValidationIssue>(
-        [
-          {
-            label: "Record",
-            value: (issue) => recordCell(issue, flagged.get(issue.rowKey), context),
-          },
-          {
-            label: "Finding",
-            value: (issue) =>
-              el("span", {
-                children: [
-                  badge(issue.severity === "blocking" ? "bad" : "warn", humanise(issue.code)),
-                ],
+    const head = el("tr", {
+      children: [
+        several ? el("th", { text: "File" }) : null,
+        el("th", { className: "num", text: "Record", title: "The record number WHONET's View database shows" }),
+        el("th", { text: "Specimen number" }),
+        el("th", { text: "Identification number" }),
+        el("th", { text: "Specimen date" }),
+        el("th", { text: "Organism" }),
+        el("th", { text: "Finding" }),
+        el("th", { text: "" }),
+      ],
+    });
+    const rows = issues.slice(0, SHOWN).map((issue) => {
+      const record = flagged.get(issue.rowKey);
+      const file = fileOfKey(status, issue.rowKey);
+      const action = button(
+        issue.suggestion
+          ? `Use ${/^\d{4}-\d{2}-\d{2}$/.test(issue.suggestion.value) ? formatDate(issue.suggestion.value) : issue.suggestion.value}`
+          : "Fix in WHONET",
+        () => openIssue(issue, context),
+        issue.suggestion ? "primary" : "default",
+        {
+          small: true,
+          title: issue.suggestion
+            ? `Suggested: ${issue.suggestion.rationale}. Opens the record with this filled in, for you to save.`
+            : "Open this record in the WHONET database at this field",
+        },
+      );
+      const tr = el("tr", {
+        className: `sev-${issue.severity}`,
+        attrs: { tabindex: "0", title: "Open this record in the WHONET database" },
+        children: [
+          several ? el("td", { className: "muted", text: fileName(file) }) : null,
+          el("td", { className: "num strong", text: count(issue.rowIndex) }),
+          el("td", { text: record?.specimenNumber ?? "" }),
+          el("td", { text: record?.patientIdentifier ?? "" }),
+          el("td", { text: formatDate(record?.specimenDate ?? null) }),
+          el("td", { text: record?.organismCode ?? "" }),
+          el("td", {
+            className: "finding",
+            title: issue.currentValue ? `WHONET holds: ${issue.currentValue}` : "",
+            children: [
+              el("div", {
+                className: "finding-title",
+                children: [el("span", { className: "db-dot" }), document.createTextNode(humanise(issue.code))],
               }),
-          },
-          { label: "What is wrong", value: (issue) => issue.message },
-          { label: "Current value", value: (issue) => issue.currentValue },
-          {
-            label: "Fix",
-            value: (issue) => {
-              return button(
-                issue.suggestion ? `Use ${issue.suggestion.value}` : "Fix in WHONET",
-                () => openIssue(issue, context),
-                issue.suggestion ? "primary" : "default",
-                {
-                  small: true,
-                  title: issue.suggestion
-                    ? `${issue.suggestion.rationale} Opens the record with this filled in.`
-                    : "Open this record in the WHONET database and correct it",
-                },
-              );
-            },
-          },
+              el("div", { className: "finding-detail", text: issue.message }),
+            ],
+          }),
+          el("td", { className: "action", children: [action] }),
         ],
-        issues.slice(0, 400),
-        emptyMessage(),
-      ),
-    );
+      });
+      tr.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        openIssue(issue, context);
+      });
+      tr.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") openIssue(issue, context);
+      });
+      return tr;
+    });
 
-    if (issues.length > 400) {
-      listHost.append(
+    const scroller = el("div", {
+      className: "work-scroll",
+      children: [
+        el("table", { className: "work-table", children: [el("thead", { children: [head] }), el("tbody", { children: rows })] }),
+      ],
+    });
+    scroller.addEventListener("scroll", () => {
+      scrollTop = scroller.scrollTop;
+    });
+    list.replaceChildren(scroller);
+    if (issues.length > SHOWN) {
+      list.append(
         el("p", {
-          className: "small muted",
-          text: `Showing the first 400 of ${count(issues.length)} findings. Search above to narrow this, or download the workbook for the full list.`,
+          className: "small muted work-more",
+          text: `Showing the first ${count(SHOWN)} of ${count(issues.length)}. Narrow the list above, or download the findings for all of them.`,
         }),
       );
     }
+    requestAnimationFrame(() => {
+      scroller.scrollTop = scrollTop;
+    });
   }
 
   function emptyMessage(): string {
     if (filter.search.trim()) return "No finding matches that search.";
-    if (filter.code) return "No findings of that type.";
-    if (filter.severity === "blocking") return "Nothing is blocking this upload.";
-    return "No findings of this kind.";
+    if (filter.code || filter.file) return "No findings of that kind here.";
+    if (filter.severity === "blocking") return "Nothing is keeping a record back.";
+    return "No findings.";
   }
+
+  drawList();
 }
 
-/**
- * The cell that makes a finding findable.
- *
- * The row ordinal is here because the grid uses it, but it leads with the
- * specimen number: that is what is written on the request form and on the
- * plate, and it is what somebody will search WHONET by. With more than one
- * year file open the ordinal alone identifies nothing.
- */
-/** A finding, at its record in the WHONET database, and back here afterwards. */
+/** A finding, at its record and field in the WHONET database, and back here
+ * afterwards. */
 function openIssue(issue: ValidationIssue, context: ViewContext): void {
+  opened = {
+    key: issue.rowKey,
+    code: issue.code,
+    rowIndex: issue.rowIndex,
+    file: fileOfKey(context.status, issue.rowKey),
+  };
   openDatabaseAt(context, issue.rowKey, {
     column: issue.readingColumn,
     code: issue.code,
@@ -301,134 +322,76 @@ function openIssue(issue: ValidationIssue, context: ViewContext): void {
   });
 }
 
-function recordCell(
-  issue: ValidationIssue,
-  record: FlaggedRecord | undefined,
-  context: ViewContext,
-): HTMLElement {
-  const detail = [
-    record?.specimenNumber ? `Specimen ${record.specimenNumber}` : null,
-    record?.patientIdentifier ? `Patient ${record.patientIdentifier}` : null,
-    record?.specimenDate ?? null,
-    record?.organismCode ?? null,
-  ].filter(Boolean);
-
-  return el("div", {
-    children: [
-      button(
-        `Record ${issue.rowIndex}`,
-        () => openIssue(issue, context),
-        "link",
-        { small: true, title: "Open this record in the WHONET database" },
-      ),
-      detail.length > 0
-        ? el("div", { className: "small muted", text: detail.join(" · ") })
-        : el("div", {
-            className: "small muted",
-            text: "nothing recorded that identifies this row",
-          }),
-    ],
-  });
-}
-
-function matches(
-  issue: ValidationIssue,
-  record: FlaggedRecord | undefined,
-  needle: string,
-): boolean {
-  const haystack = [
+function matches(issue: ValidationIssue, record: FlaggedRecord | undefined, needle: string): boolean {
+  return [
     String(issue.rowIndex),
     issue.currentValue ?? "",
+    issue.message,
     record?.specimenNumber ?? "",
     record?.patientIdentifier ?? "",
     record?.specimenDate ?? "",
+    formatDate(record?.specimenDate ?? null),
     record?.organismCode ?? "",
     record?.specimenTypeCode ?? "",
   ]
     .join(" ")
-    .toLowerCase();
-  return haystack.includes(needle);
+    .toLowerCase()
+    .includes(needle);
 }
 
 /**
- * Approval.
+ * Approval, where this laboratory asked to approve before anything is sent.
  *
  * Whether outstanding findings stop the whole upload is the facility's
- * decision, taken once in Settings, and this card reports that decision rather
+ * decision, taken once in Settings, and this reports that decision rather
  * than taking one of its own. It used to refuse approval whenever any finding
  * remained, whatever the facility had chosen — which deadlocked a laboratory
  * that had turned the requirement off: the send button then asked for an
- * approval this card would not give, and 509 clean records sat on a bench
- * machine for want of a button that would enable.
+ * approval this would not give, and 509 clean records sat on a bench machine
+ * for want of a button that would enable.
  */
-function approvalCard(report: ValidationReport, context: ViewContext): HTMLElement {
+function approval(report: ValidationReport, context: ViewContext): HTMLElement {
   const status = context.status;
   const enforced = status.schedule.requireValidation;
   const heldBack = report.blockedRowKeys.length;
-  const body = el("div");
+  const waiting = count(status.pending?.total ?? null);
+  let tone: "ok" | "warn" | "bad" = "warn";
+  let text: string;
 
   if (report.blocking > 0 && enforced) {
-    body.append(
-      notice(
-        "bad",
-        `${tally(report.blocking, "finding")} must be fixed before the data can be approved, because this facility has asked never to send while any record has a must-fix finding. ${tally(
-          heldBack,
-          "record",
-        )} ${heldBack === 1 ? "is" : "are"} held back and ${count(
-          status.pending?.total ?? null,
-        )} would be sent. To send those now and fix the rest later, turn off "Never send while any record has a must-fix finding" under Settings → Uploads.`,
-      ),
-    );
+    tone = "bad";
+    text = `Approval waits until every must-fix finding is fixed: this facility never sends while one is outstanding. To send the ${waiting} that are ready now, turn off "Never send while any record has a must-fix finding" in Settings, Uploads.`;
   } else if (report.blocking > 0) {
-    body.append(
-      notice(
-        "warn",
-        `${tally(report.blocking, "finding")} still outstanding. ${tally(
-          heldBack,
-          "record",
-        )} ${heldBack === 1 ? "stays" : "stay"} at the laboratory until fixed; approving sends the ${count(
-          status.pending?.total ?? null,
-        )} waiting now, and the held-back records upload on a later run once they are corrected.`,
-      ),
-    );
+    text = `${tally(heldBack, "record")} ${heldBack === 1 ? "stays" : "stay"} here until fixed. Approving sends the ${waiting} that are ready; the rest go on a later upload once fixed.`;
   } else if (status.approvalCurrent && status.approval) {
-    body.append(
-      notice(
-        "ok",
-        `Approved by ${status.approval.approvedBy ?? "a user of this computer"} on ${new Date(
-          status.approval.approvedAt,
-        ).toLocaleString()}, covering ${tally(status.approval.recordCount, "record")}. This approval lapses automatically as soon as WHONET writes another result.`,
-      ),
-    );
+    tone = "ok";
+    text = `Approved by ${status.approval.approvedBy ?? "a user of this computer"} on ${new Date(
+      status.approval.approvedAt,
+    ).toLocaleString()}, covering ${tally(status.approval.recordCount, "record")}. The approval lapses when WHONET writes another result.`;
   } else {
-    body.append(
-      notice(
-        "warn",
-        status.approval
-          ? "The data has changed since it was last approved. Review it and approve again."
-          : "Nothing is blocking the upload. Approve the data to release it for sending.",
-      ),
-    );
+    text = status.approval
+      ? "The data has changed since it was approved. Review it and approve again."
+      : "Nothing is keeping the upload back. Approve the data to release it.";
   }
 
-  body.append(
-    button(
-      report.blocking > 0 && !enforced
-        ? `Approve ${count(status.pending?.total ?? null)} records for upload`
-        : "Approve this data for upload",
-      async () => {
-        const result = await api.approve();
-        toast(result.message, result.ok ? "ok" : "warn");
-        await context.refresh();
-      },
-      "primary",
-      // Exactly the condition the main process applies, so the button cannot
-      // promise what the handler will refuse, or refuse what it would allow.
-      { disabled: (enforced && report.blocking > 0) || status.approvalCurrent },
-    ),
-  );
-
-  return card("Approval", undefined, body);
+  return el("div", {
+    className: `notice ${tone} db-banner-action`,
+    children: [
+      el("span", { text }),
+      button(
+        report.blocking > 0 && !enforced ? `Approve ${waiting} for upload` : "Approve for upload",
+        async () => {
+          const result = await api.approve();
+          toast(result.message, result.ok ? "ok" : "warn");
+          await context.refresh();
+        },
+        "primary",
+        // Exactly the condition the main process applies, so the button cannot
+        // promise what the handler will refuse, or refuse what it would allow.
+        { small: true, disabled: (enforced && report.blocking > 0) || status.approvalCurrent },
+      ),
+    ],
+  });
 }
 
 function humanise(code: string): string {
