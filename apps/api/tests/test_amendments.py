@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from amrss.analytics.query import (
     SurveillanceFilter,
+    data_version,
     invalidate_record_cache,
     load_isolates,
 )
@@ -431,3 +432,36 @@ class TestTheStandingTheUploaderReads:
         # The configuration a batch is checked against, for an uploader whose
         # account is tied to no single laboratory and so learns it here.
         assert found.whonet_config_version == facility.whonet_config_version
+
+
+class TestTheDataVersion:
+    """What decides whether a cached population may be reused. Read against
+    the live schema, because the suite runs with the cache turned off."""
+
+    def test_it_moves_when_a_batch_arrives_and_when_it_is_accepted(self, db: Session) -> None:
+        facility = _facility(db)
+        before = data_version(db)
+        _send(db, facility, _payload(facility, result="S", content="first"))
+        arrived = data_version(db)
+        assert arrived != before
+        for batch in db.execute(
+            select(UploadBatch).where(UploadBatch.facility_id == facility.id)
+        ).scalars():
+            batch.status = (
+                BatchStatus.QC_HOLD
+                if batch.status == BatchStatus.ACCEPTED
+                else BatchStatus.ACCEPTED
+            )
+        db.flush()
+        assert data_version(db) != arrived
+
+    def test_it_moves_when_a_facility_stops_contributing(self, db: Session) -> None:
+        facility = _facility(db)
+        before = data_version(db)
+        facility.status = FacilityStatus.SUSPENDED
+        db.flush()
+        assert data_version(db) != before
+
+    def test_it_holds_still_when_nothing_changed(self, db: Session) -> None:
+        _facility(db)
+        assert data_version(db) == data_version(db)

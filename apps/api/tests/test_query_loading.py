@@ -140,18 +140,31 @@ class TestTheCacheKeyCoversEveryScope:
 
 
 class _CountingDb:
-    """A session that answers nothing and counts how often it was asked."""
+    """A session that answers nothing and counts how often it was asked.
+
+    ``executions`` counts loads: the queries that read rows. The data-version
+    check is counted apart, in ``version_checks``, and answers ``version``,
+    which a test changes to stand for data that changed underneath the cache.
+    """
 
     def __init__(self) -> None:
         self.executions = 0
+        self.version_checks = 0
+        self.version: tuple[object, ...] = (1, "2026-12-19T09:00:00+00:00", None, None)
 
     def execute(self, _statement: object):
-        self.executions += 1
+        db = self
 
         class _Result:
             @staticmethod
             def all() -> list:
+                db.executions += 1
                 return []
+
+            @staticmethod
+            def one() -> tuple[object, ...]:
+                db.version_checks += 1
+                return db.version
 
         return _Result()
 
@@ -204,6 +217,31 @@ class TestTheCacheReusesAndReleases:
 
         load_isolates(db, SurveillanceFilter())  # type: ignore[arg-type]
         assert db.executions > after_first
+
+    def test_a_change_in_the_data_reloads_the_scope(self, monkeypatch):
+        """A batch accepted by another process, a facility moved: anything the
+        population depends on shows in the data version, and the next call
+        reads afresh instead of waiting out the window."""
+        self._enabled(monkeypatch, ttl=900)
+        db = _CountingDb()
+        load_isolates(db, SurveillanceFilter())  # type: ignore[arg-type]
+        after_first = db.executions
+        db.version = (2, "2026-12-19T09:05:00+00:00", None, None)
+        load_isolates(db, SurveillanceFilter())  # type: ignore[arg-type]
+        assert db.executions > after_first
+
+    def test_reuse_costs_one_small_query_and_no_reload(self, monkeypatch):
+        """What a polled map costs while nothing changes: the version check,
+        never the population. Reloading it every minute is what used up the
+        database's monthly transfer."""
+        self._enabled(monkeypatch, ttl=900)
+        db = _CountingDb()
+        load_isolates(db, SurveillanceFilter())  # type: ignore[arg-type]
+        after_first = db.executions
+        for _ in range(30):
+            load_isolates(db, SurveillanceFilter())  # type: ignore[arg-type]
+        assert db.executions == after_first, "an unchanged population was reloaded"
+        assert db.version_checks == 31
 
     def test_a_zero_ttl_disables_it_entirely(self, monkeypatch):
         """What the test suite itself relies on."""

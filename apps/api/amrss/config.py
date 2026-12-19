@@ -82,16 +82,20 @@ class Settings(BaseSettings):
     #: CPU it both dominates the response and serialises behind the GIL when a
     #: dashboard page fetches several endpoints at once.
     #:
-    #: Sixty seconds is well inside the staleness the product already accepts —
-    #: the public pages revalidate on a ten-minute ISR window, and every page
-    #: states its true data date in the freshness banner regardless. Acceptance,
-    #: retraction and quarantine all clear the cache immediately, so the window
-    #: bounds nothing but the lag behind a change made directly in the database.
+    #: A population is reused only while ``query.data_version`` is unchanged,
+    #: and acceptance, retraction and quarantine clear the cache at once, so
+    #: the window bounds nothing but the lag behind a change made directly in
+    #: the database. Fifteen minutes is the analytics refresh target above.
+    #:
+    #: It was sixty seconds, and that was the costly setting: the map polls
+    #: every thirty seconds, so an open map reloaded every isolate and result
+    #: in scope once a minute, about 9 MB a time on the demonstration block,
+    #: and used up the database's monthly transfer allowance.
     #:
     #: Set to 0 to disable, which is what the test suite does: a test that seeds
     #: rows and immediately queries must not be answered from a previous test's
     #: population.
-    analytics_cache_ttl_seconds: int = 60
+    analytics_cache_ttl_seconds: int = 900
 
     #: How many scopes to keep loaded at once.
     #:
