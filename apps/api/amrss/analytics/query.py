@@ -34,7 +34,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, fields
 from datetime import date
 
-from sqlalchemy import ColumnElement, Select, and_, exists, or_, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from amrss.analytics.records import IsolateRecord
@@ -190,7 +190,9 @@ def _base_statement(filters: SurveillanceFilter) -> Select:
 #: returns. A cache of finished responses could serve a facility's unsuppressed
 #: figures to a public caller; this one cannot, because the key is the population
 #: filter and the disclosure rules never enter it.
-_records_cache: "OrderedDict[tuple[object, ...], tuple[float, list[IsolateRecord]]]" = OrderedDict()
+#: Each entry: when it expires, the ``data_version`` it was loaded at, the records.
+_CacheEntry = tuple[float, tuple[object, ...], list[IsolateRecord]]
+_records_cache: "OrderedDict[tuple[object, ...], _CacheEntry]" = OrderedDict()
 _records_cache_lock = threading.Lock()
 
 
@@ -205,6 +207,45 @@ def invalidate_record_cache() -> None:
     """
     with _records_cache_lock:
         _records_cache.clear()
+
+
+def data_version(db: Session) -> tuple[object, ...]:
+    """A few bytes that change whenever the loaded population could.
+
+    The population is the isolates of accepted batches at active facilities,
+    placed by their facility's district. A new batch, a change of a batch's
+    status, a facility enrolled, suspended or moved, a district moved between
+    blocks: each adds a row or moves an ``updated_at`` in one of these three
+    tables. Isolates and their results arrive only with a batch, and a code
+    remapped in the dictionary clears the cache itself.
+
+    Asked before a cached population is reused, so that reuse never depends on
+    a window closing, and because the reload it saves is the costly part: every
+    isolate and every result in scope, some 9 MB for the demonstration block,
+    against a hundred bytes for this. On a metered database that difference is
+    the monthly allowance.
+
+    The two counts are what eligibility filters on, and they move even where
+    ``updated_at`` cannot: Postgres stamps every row a transaction changes with
+    the time the transaction began.
+    """
+    row = db.execute(
+        select(
+            select(func.count()).select_from(UploadBatch).scalar_subquery(),
+            select(func.count())
+            .select_from(UploadBatch)
+            .where(UploadBatch.status == BatchStatus.ACCEPTED)
+            .scalar_subquery(),
+            select(func.max(UploadBatch.updated_at)).scalar_subquery(),
+            select(func.count())
+            .select_from(Facility)
+            .where(Facility.status == FacilityStatus.ACTIVE)
+            .scalar_subquery(),
+            select(func.max(Facility.updated_at)).scalar_subquery(),
+            select(func.max(District.updated_at)).scalar_subquery(),
+        )
+    ).one()
+    return tuple(row)
 
 
 def load_isolates(
@@ -225,33 +266,39 @@ def load_isolates(
     of magnitude: on the demonstration block the isolate rows cost about 130 ms
     and their panels about 900 ms, and both explorers discarded all of it.
 
-    Results are cached per scope for a short window. The cost being avoided is
-    not the database's — Postgres answers the panel query in about 14 ms — but
-    the Python-side materialisation of some 64,000 rows into objects, which is
-    CPU-bound and therefore serialises behind the GIL when a dashboard page
-    fetches several endpoints at once. Caching the loaded records turns the
-    second and subsequent calls into a dictionary lookup, so a page's fan-out
-    costs one load rather than one per endpoint.
+    Results are cached per scope, and reused while ``data_version`` says
+    nothing they depend on has changed, for at most the configured window. Two
+    costs are avoided. One is the Python-side materialisation of some 64,000
+    rows into objects, which is CPU-bound and serialises behind the GIL when a
+    dashboard page fetches several endpoints at once. The other is the
+    transfer: every reload moves the whole scope out of the database, and a map
+    polled every thirty seconds against a window of sixty reloaded it once a
+    minute for as long as the map was on screen.
     """
     settings = get_settings()
     ttl = settings.analytics_cache_ttl_seconds
     key = (*filters.cache_key(), with_panels)
 
-    if ttl > 0:
-        with _records_cache_lock:
-            entry = _records_cache.get(key)
-            if entry is not None:
-                expires_at, cached = entry
-                if expires_at > time.monotonic():
-                    _records_cache.move_to_end(key)
-                    return cached
-                del _records_cache[key]
+    if ttl <= 0:
+        return _load_isolates_uncached(db, filters, with_panels=with_panels)
+
+    # Read before the load, so a change landing while it runs is seen as a
+    # change on the next call rather than hidden under the version after it.
+    version = data_version(db)
+    with _records_cache_lock:
+        entry = _records_cache.get(key)
+        if entry is not None:
+            expires_at, cached_version, cached = entry
+            if expires_at > time.monotonic() and cached_version == version:
+                _records_cache.move_to_end(key)
+                return cached
+            del _records_cache[key]
 
     records = _load_isolates_uncached(db, filters, with_panels=with_panels)
 
     if ttl > 0:
         with _records_cache_lock:
-            _records_cache[key] = (time.monotonic() + ttl, records)
+            _records_cache[key] = (time.monotonic() + ttl, version, records)
             _records_cache.move_to_end(key)
             # Bounded because each entry holds every isolate in its scope —
             # roughly 17 MB for the demonstration block — and the free tier this
