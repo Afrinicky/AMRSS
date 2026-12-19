@@ -65,6 +65,8 @@ interface ViewState {
   returnTo: ReturnTo | null;
   /** Open on the first file that has records in the current view. */
   seek: boolean;
+  /** The column each file is sorted by, as a click on its heading sets it. */
+  sort: Record<string, { column: string; descending: boolean }>;
 }
 
 const state: ViewState = {
@@ -79,6 +81,7 @@ const state: ViewState = {
   focus: null,
   returnTo: null,
   seek: false,
+  sort: {},
 };
 
 let dayFirst = true;
@@ -374,9 +377,14 @@ async function drawFile(host: HTMLElement, context: ViewContext): Promise<void> 
   }
 
   // --- Toolbar: WHONET's own actions -------------------------------------
-  const visible = (): DatabaseRow[] => filterRows(file.rows);
+  const visible = (): DatabaseRow[] => sortRows(file, filterRows(file.rows));
   let rows = visible();
-  const grid = mountGrid(file, () => rows, context, redraw);
+  const grid = mountGrid(file, () => rows, context, redraw, () => {
+    rows = visible();
+    grid.refresh();
+    const row = selectedRow();
+    if (row) grid.reveal(row);
+  });
 
   const selectedRow = (): DatabaseRow | null =>
     file.rows.find((row) => row.id === state.selected[label]) ?? null;
@@ -589,6 +597,37 @@ function filterRows(rows: DatabaseRow[]): DatabaseRow[] {
   return states ? rows.filter((row) => states.includes(row.state)) : rows;
 }
 
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/**
+ * The rows in the order of the heading last clicked, as WHONET's View
+ * database sorts. A record keeps its number, the position WHONET gives it in
+ * the file, whatever order the screen shows. Empty cells go last either way,
+ * and equal values keep the file's order.
+ */
+function sortRows(file: DatabaseFile, rows: DatabaseRow[]): DatabaseRow[] {
+  const order = state.sort[file.label];
+  if (!order) return rows;
+  const i = file.columns.findIndex((column) => column.name === order.column);
+  if (i < 0) return rows;
+  const column = file.columns[i]!;
+  const sign = order.descending ? -1 : 1;
+  const measure = (value: string) => Number.parseFloat(value.replace(/^[<>=≤≥]+/, ""));
+  return [...rows].sort((a, b) => {
+    const x = a.values[i] ?? "";
+    const y = b.values[i] ?? "";
+    if (!x || !y) return x === y ? a.n - b.n : x ? -1 : 1;
+    let compared = 0;
+    if (column.kind === "result") {
+      const mx = measure(x);
+      const my = measure(y);
+      if (!Number.isNaN(mx) && !Number.isNaN(my)) compared = mx - my;
+    }
+    if (compared === 0) compared = collator.compare(x, y);
+    return compared === 0 ? a.n - b.n : sign * compared;
+  });
+}
+
 /** Keep staged changes whose cell still holds what they were made against. */
 function reconcileStaged(file: DatabaseFile): void {
   const staged = state.staged[file.label];
@@ -646,11 +685,15 @@ interface Grid {
   onStagedChange(listener: () => void): void;
 }
 
+/** The columns WHONET keeps in view while the rest of the record scrolls. */
+const FROZEN = new Set(["PATIENT_ID", "SPEC_NUM"]);
+
 function mountGrid(
   file: DatabaseFile,
   rows: () => DatabaseRow[],
   context: ViewContext,
   redraw: () => void,
+  onSort: () => void,
 ): Grid {
   const label = file.label;
   const staged = (state.staged[label] ??= new Map());
@@ -679,19 +722,67 @@ function mountGrid(
   }
   table.style.width = `${width}px`;
 
+  // The identification and specimen numbers stay in view, as in WHONET.
+  const frozenAt: number[] = [];
+  let edge = fixed[0]! + fixed[1]!;
+  for (const column of file.columns) {
+    if (frozenAt.length === 2 || !FROZEN.has(column.name.toUpperCase())) break;
+    frozenAt.push(edge);
+    edge += widthOf(column);
+  }
+  const freeze = (node: HTMLElement, i: number): void => {
+    if (i >= frozenAt.length) return;
+    node.classList.add("db-freeze");
+    if (i === frozenAt.length - 1) node.classList.add("db-freeze-edge");
+    node.style.left = `${frozenAt[i]}px`;
+  };
+
+  // A click on a heading sorts by that column, again reverses it, and a third
+  // time, or a click on #, puts the file's own order back.
+  const headings = new Map<string, HTMLElement>();
+  const numberHeading = el("th", {
+    className: "db-n",
+    text: "#",
+    title: "Record number, counted as WHONET's View database counts them. Click to show the file's order.",
+  });
+  numberHeading.addEventListener("click", () => sortBy(null));
+  const markSort = (): void => {
+    const order = state.sort[label];
+    numberHeading.setAttribute("aria-sort", order ? "none" : "ascending");
+    for (const [name, th] of headings) {
+      const on = order?.column === name;
+      th.classList.toggle("sorted", on);
+      th.classList.toggle("descending", on && order.descending);
+      th.setAttribute("aria-sort", on ? (order.descending ? "descending" : "ascending") : "none");
+    }
+  };
+  function sortBy(name: string | null): void {
+    if (editing) return;
+    const order = state.sort[label];
+    if (name === null || (order?.column === name && order.descending)) delete state.sort[label];
+    else state.sort[label] = { column: name, descending: order?.column === name };
+    markSort();
+    onSort();
+  }
+
   const headRow = el("tr", {
     children: [
-      el("th", { className: "db-n", text: "#", title: "Record number, counted as WHONET's View database counts them" }),
+      numberHeading,
       el("th", { className: "db-state", text: "AMRSS", title: "Where the record stands in AMRSS" }),
-      ...file.columns.map((column) =>
-        el("th", {
+      ...file.columns.map((column, i) => {
+        const th = el("th", {
           text: column.label,
-          title: column.label === column.name ? column.name : `${column.label} (${column.name})`,
+          title: `${column.label === column.name ? column.name : `${column.label} (${column.name})`}. Click to sort.`,
           className: column.kind === "result" ? "db-result" : "",
-        }),
-      ),
+        });
+        freeze(th, i);
+        th.addEventListener("click", () => sortBy(column.name));
+        headings.set(column.name, th);
+        return th;
+      }),
     ],
   });
+  markSort();
   const tbody = el("tbody");
   table.append(colgroup, el("thead", { children: [headRow] }), tbody);
   scroller.append(table);
@@ -738,6 +829,7 @@ function mountGrid(
     }
     if (classes.length) td.className = classes.join(" ");
     if (titles.length) td.title = titles.join("\n");
+    freeze(td, i);
     return td;
   }
 
@@ -837,7 +929,8 @@ function mountGrid(
   function revealColumn(i: number): void {
     const left = 56 + 108 + file.columns.slice(0, i).reduce((sum, column) => sum + widthOf(column), 0);
     const w = widthOf(file.columns[i]!);
-    const frozen = 56 + 108;
+    if (i < frozenAt.length) return;
+    const frozen = edge;
     if (left - frozen < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, left - frozen - 8);
     else if (left + w > scroller.scrollLeft + scroller.clientWidth) {
       scroller.scrollLeft = left + w - scroller.clientWidth + 8;

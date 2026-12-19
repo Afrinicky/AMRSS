@@ -4882,6 +4882,49 @@ button.pressed:hover:not(:disabled) {
   background: var(--surface-tint);
 }
 
+/* Identification and specimen number, frozen as WHONET freezes them. The
+ * background sits at the lowest weight, so a flag or a selection still
+ * colours the cell. */
+.db-freeze {
+  background: var(--surface);
+}
+
+.db-table .db-freeze {
+  position: sticky;
+  z-index: 1;
+}
+
+.db-table thead th.db-freeze {
+  z-index: 3;
+}
+
+.db-table .db-freeze-edge {
+  border-right-color: var(--line-strong);
+}
+
+/* Sorting, by a click on a heading. */
+.db-table thead th {
+  cursor: pointer;
+}
+
+.db-table thead th:hover {
+  background: color-mix(in srgb, var(--brand-600) 8%, var(--surface-tint));
+}
+
+.db-table thead th.sorted {
+  color: var(--brand-700);
+}
+
+.db-table thead th.sorted::after {
+  content: "\2191";
+  margin-left: 4px;
+  font-weight: 700;
+}
+
+.db-table thead th.sorted.descending::after {
+  content: "\2193";
+}
+
 .db-table tbody tr:hover td {
   background: var(--surface-muted);
 }
