@@ -41,6 +41,7 @@ import type { AgeScheme } from "./age";
 import type { PlatformContract } from "./contract";
 import type { PlatformDictionary } from "./dictionary";
 import type { DataHeader } from "./fields";
+import type { PlatformStanding } from "./platform";
 import { Keyring } from "./keyring";
 import type { SentRecord } from "./payload";
 import { type DeploymentDefaults, NO_DEPLOYMENT } from "./deployment";
@@ -203,6 +204,17 @@ export interface UploaderState {
    * the shipped threshold stands in until it has.
    */
   reportingThreshold: ReportingThreshold | null;
+  /**
+   * What the platform last said it holds for this laboratory, and when.
+   * Kept so a laboratory offline still sees the last figure the platform
+   * gave, dated, rather than nothing.
+   */
+  platformStanding: (PlatformStanding & { readAt: string }) | null;
+  /** What became of an upload after it was sent, by batch id, as the platform
+   * last said. The log records the answer at the moment of sending and is
+   * never rewritten — it is the tamper-evident record — so a batch held for
+   * review and accepted later is shown from here, not by editing the log. */
+  batchOutcomes: Record<string, string>;
   /** Days a laboratory may keep working offline before it must reach the
    * server again. */
   offlineGraceDays: number;
@@ -372,6 +384,8 @@ const EMPTY_STATE: UploaderState = {
   connectivity: { pollSeconds: 30, audibleAlert: true, alertIntervalSeconds: 60 },
   analysis: DEFAULT_FACILITY_ANALYSIS,
   reportingThreshold: null,
+  platformStanding: null,
+  batchOutcomes: {},
   offlineGraceDays: 30,
   includeUntestedIsolates: false,
   dataHeaders: null,

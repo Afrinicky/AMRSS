@@ -61,6 +61,8 @@ export interface NavItem {
   needs?: Permission[];
   /** Shown only when this machine is set up as a laboratory workstation. */
   laboratory?: boolean;
+  /** Or, for a `laboratory` entry, when any of these is held. */
+  orNeeds?: Permission[];
   /** Shown only to these roles, whatever permissions they hold.
    *
    * The exception the paragraph above warns against, and it earns it: national
@@ -90,9 +92,9 @@ export const ANALYSIS_TABS: Array<{ route: string; label: string }> = [
 /**
  * The menu.
  *
- * A laboratory's day is five places — what is happening, the records, what
- * needs fixing, what has gone up, and what the data says — so those five lead
- * and carry no heading. Everything else is somebody else's work or something
+ * A laboratory's day is four places — what is happening, the WHONET database,
+ * what needs fixing and what has gone up, and what the data says — so those
+ * four lead and carry no heading. Everything else is somebody else's work or something
  * opened rarely, and is grouped below them.
  */
 export const NAV: NavGroup[] = [
@@ -100,9 +102,18 @@ export const NAV: NavGroup[] = [
     group: null,
     items: [
       { route: "dashboard", label: "Home", icon: "home", laboratory: true },
-      { route: "database", label: "Records", icon: "rows", laboratory: true },
-      { route: "validation", label: "Checks", icon: "check", laboratory: true },
-      { route: "upload", label: "Uploads", icon: "upload", laboratory: true, also: ["history"] },
+      { route: "database", label: "WHONET database", icon: "rows", laboratory: true },
+      // Checks, Uploads and, for a reviewer, Submissions: three tabs of one
+      // module. A reviewer on a machine with no WHONET file sees it too, with
+      // Submissions alone.
+      {
+        route: "validation",
+        label: "Checks & uploads",
+        icon: "check",
+        laboratory: true,
+        orNeeds: ["batch:review"],
+        also: ["upload", "history", "submissions"],
+      },
       {
         route: "antibiogram",
         label: "Analysis",
@@ -132,12 +143,6 @@ export const NAV: NavGroup[] = [
         label: "Regional picture",
         icon: "globe",
         needs: ["surveillance:view_regional", "surveillance:view_cross_facility"],
-      },
-      {
-        route: "submissions",
-        label: "Submissions",
-        icon: "inbox",
-        needs: ["batch:review"],
       },
       // Both halves of the same screen: a laboratory proposes a correction to
       // its own entry, an administrator rules on what the laboratories it
@@ -200,7 +205,9 @@ export function visibleNav(status: Status): NavGroup[] {
   return NAV.map((group) => ({
     group: group.group,
     items: group.items.filter((item) => {
-      if (item.laboratory && !laboratory) return false;
+      if (item.laboratory && !laboratory && !item.orNeeds?.some((permission) => held.has(permission))) {
+        return false;
+      }
       if (item.roles && !item.roles.includes(status.session?.role ?? "")) return false;
       if (!item.needs) return true;
       return item.needs.some((permission) => held.has(permission));
@@ -216,7 +223,16 @@ export function visibleNav(status: Status): NavGroup[] {
 export function defaultRoute(status: Status): string {
   const groups = visibleNav(status);
   if (isLaboratoryWorkstation(status)) return status.setupComplete ? "dashboard" : "setup";
-  return groups[0]?.items[0]?.route ?? "settings";
+  // An administrator's day starts on the platform's own screens; the review
+  // queue is a tab they open, not where they land.
+  const first = groups.flatMap((group) => group.items).find((item) => !item.laboratory);
+  return first?.route ?? groups[0]?.items[0]?.route ?? "settings";
+}
+
+/** Where a menu entry opens for this account. */
+export function entryRoute(item: NavItem, status: Status): string {
+  if (item.route === "validation" && !isLaboratoryWorkstation(status)) return "submissions";
+  return item.route;
 }
 
 /**

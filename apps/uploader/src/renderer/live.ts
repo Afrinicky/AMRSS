@@ -63,7 +63,8 @@ function summarise(summary: LiveSummary): void {
   document.getElementById("state")!.textContent = summary.stateText;
   document.getElementById("waiting")!.textContent =
     summary.waiting === null ? "—" : summary.waiting.toLocaleString();
-  document.getElementById("today")!.textContent = summary.sentToday.toLocaleString();
+  document.getElementById("platform")!.textContent =
+    summary.onPlatform === null ? "—" : summary.onPlatform.toLocaleString();
   document.getElementById("last")!.textContent = relative(summary.lastUploadAt);
   lastSummary = summary;
 }

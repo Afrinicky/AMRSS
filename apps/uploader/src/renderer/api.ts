@@ -119,6 +119,7 @@ export interface WorkspaceSnapshot {
   readAt: string | null;
   fileModifiedMs: number | null;
   recordCount: number;
+  isolates: IsolateCounts | null;
   excludedCount: number;
   excludedByReason: Record<string, number>;
   correctionCount: number;
@@ -236,6 +237,8 @@ export interface Status {
   approvalCurrent: boolean;
   /** What the platform does not have yet. Null before a file is read. */
   pending: PendingCount | null;
+  /** Null until the platform has been asked, or for another facility. */
+  platformStanding: PlatformStanding | null;
   automation: {
     lastAttempt: AutomaticAttempt | null;
     lastChangeAt: string;
@@ -265,6 +268,33 @@ export interface PendingCount {
   amended: number;
   regrouped: number;
   alreadySent: number;
+  beforeHistoryStart: number;
+}
+
+/** What the platform holds and counts for this laboratory, as it last said. */
+export interface PlatformStanding {
+  facilityCode: string;
+  facilityName: string;
+  facilityStatus: string;
+  whonetConfigVersion?: string | null;
+  inFigures: number;
+  heldNew: number;
+  heldCorrections: number;
+  batchesAwaitingReview: number;
+  coverageStart: string | null;
+  coverageEnd: string | null;
+  lastAcceptedUploadAt: string | null;
+  readAt: string;
+}
+
+/** How WHONET's rows become the isolates the platform counts. */
+export interface IsolateCounts {
+  rows: number;
+  repeatedRows: number;
+  conflicting: number;
+  isolates: number;
+  ready: number;
+  keptHere: number;
 }
 
 /** The last time the uploader tried to send on its own, and how it went. */
@@ -384,6 +414,8 @@ export interface Settings {
   offlineGraceDays: number;
   includeUntestedIsolates: boolean;
   log: UploadLogEntry[];
+  /** Where a batch stands now, by batch id, where it has moved since sending. */
+  batchOutcomes: Record<string, string>;
   hasSalt: boolean;
   stateDirectory: string;
   profile: Record<string, unknown> | null;
@@ -418,65 +450,6 @@ export interface FacilityChange {
   /** The register moved under this request: one of the fields it proposes no
    * longer holds the value it was proposed against. */
   stale: boolean;
-}
-
-export interface GridCell {
-  value: string | null;
-  alternate?: string | null;
-  tone?: Category;
-}
-
-export interface GridResponse {
-  columns: Array<{ key: string; label: string; kind: string; detail?: string }>;
-  rows: Array<{
-    key: string;
-    rowIndex: number;
-    cells: Record<string, GridCell>;
-    blocking: number;
-    advisory: number;
-    correctedFields: string[];
-  }>;
-  total: number;
-  page: number;
-  pageSize: number;
-  mode: "interpretations" | "values";
-  breakpointsLoaded: boolean;
-  breakpointLabel: string | null;
-}
-
-export interface RecordReading {
-  column: string;
-  code: string;
-  name: string;
-  raw: string;
-  method: string;
-  corrected: boolean;
-  originalValue: string | null;
-}
-
-export interface RecordDetail {
-  record: {
-    key: string;
-    rowIndex: number;
-    organismCode: string | null;
-    organismName: string | null;
-    specimenTypeCode: string | null;
-    specimenName: string | null;
-    values: Record<string, string | null>;
-    /** Which WHONET file holds this row, where more than one is open. */
-    sourceLabel: string | null;
-    /** Values for the programme-defined headers this facility mapped. */
-    custom: Array<{ key: string; label: string; value: string; transmitted: boolean }>;
-    readings: RecordReading[];
-  };
-  issues: ValidationIssue[];
-  corrections: Record<
-    string,
-    { value: string | null; originalValue: string | null; at: string; by: string | null }
-  >;
-  excluded: boolean;
-  organismOptions: Array<{ code: string; name: string }>;
-  specimenOptions: Array<{ code: string; name: string }>;
 }
 
 export interface CountRow {
@@ -689,6 +662,68 @@ export interface BreakpointTable {
   matched: number;
   offset: number;
   rows: BreakpointTableRow[];
+}
+
+/** Mirrors main/database.ts. */
+export type RowState =
+  | "uploaded"
+  | "waiting"
+  | "corrected"
+  | "fix"
+  | "repeat"
+  | "not-surveillance"
+  | "before"
+  | "held-out";
+
+export interface DatabaseColumn {
+  name: string;
+  label: string;
+  kind: "text" | "date" | "result";
+}
+
+export interface DatabaseFinding {
+  code: string;
+  severity: "blocking" | "advisory";
+  message: string;
+  column: string | null;
+}
+
+export interface DatabaseRow {
+  id: number;
+  n: number;
+  key: string;
+  values: Array<string | null>;
+  state: RowState;
+  note: string | null;
+  findings: DatabaseFinding[];
+  sir: Record<string, string>;
+  pending: Record<string, string | null>;
+}
+
+export interface DatabaseFile {
+  label: string;
+  path: string;
+  table: string;
+  writable: boolean;
+  fileModifiedMs: number;
+  columns: DatabaseColumn[];
+  rows: DatabaseRow[];
+  counts: Record<RowState, number>;
+}
+
+export interface CellEdit {
+  id: number;
+  column: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface WriteOutcome {
+  ok: boolean;
+  message: string;
+  changed?: number;
+  /** The file changed under the screen: read it again before trying again. */
+  conflict?: boolean;
 }
 
 export interface Outcome {
@@ -1069,8 +1104,18 @@ export interface Bridge {
   }>;
 
   reload(): Promise<Status>;
-  grid(request: Record<string, unknown>): Promise<GridResponse>;
-  record(rowKey: string): Promise<RecordDetail | null>;
+  databaseFiles(): Promise<Array<{ label: string; path: string; problem: string | null; records: number }>>;
+  databaseFile(label: string): Promise<{ ok: true; file: DatabaseFile } | { ok: false; message: string }>;
+  databaseLocate(key: string): Promise<{ label: string; id: number } | null>;
+  databaseSave(input: { label: string; edits: CellEdit[] }): Promise<WriteOutcome>;
+  databaseDelete(input: {
+    label: string;
+    rows: Array<{ id: number; expected: Record<string, string | null> }>;
+  }): Promise<WriteOutcome>;
+  databaseApplyCorrections(): Promise<{ ok: boolean; message: string; written?: number; refused?: string[] }>;
+  databaseOpenBackups(): Promise<void>;
+  databaseDayFirst(): Promise<boolean>;
+  databaseDownload(label: string): Promise<Outcome>;
 
   validationReport(): Promise<ValidationReport | null>;
   correct(input: {
@@ -1370,7 +1415,7 @@ export interface LiveSummary {
   stateText: string;
   waiting: number | null;
   lastUploadAt: string | null;
-  sentToday: number;
+  onPlatform: number | null;
 }
 
 /** What the corner prompt draws itself from. */

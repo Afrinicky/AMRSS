@@ -132,6 +132,9 @@ class Isolate(Base, TimestampMixin):
         ),
         Index("ix_isolate_analytics", "facility_id", "canonical_organism_id", "specimen_date"),
         Index("ix_isolate_dedup", "facility_id", "patient_linkage_key", "canonical_organism_id"),
+        # A record's revisions, for "is a later one accepted?" — which revision
+        # the figures count. See analytics.query.latest_accepted_revision.
+        Index("ix_isolate_record_revision", "facility_id", "source_record_hash", "revision"),
     )
 
     id: Mapped[uuid.UUID] = pk_column()

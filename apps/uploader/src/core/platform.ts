@@ -168,6 +168,26 @@ export interface FacilityChange {
   stale: boolean;
 }
 
+/** See `facilityStanding`. Counts only; nothing here names a patient. */
+export interface PlatformStanding {
+  facilityCode: string;
+  facilityName: string;
+  facilityStatus: string;
+  /** The WHONET configuration the platform holds for this laboratory. Null
+   * from a platform that predates the field, or where none is recorded. */
+  whonetConfigVersion?: string | null;
+  /** Isolates in the platform's figures for this laboratory. */
+  inFigures: number;
+  /** Held for review, and not in the figures at all yet. */
+  heldNew: number;
+  /** Held for review, correcting a record the figures carry as accepted. */
+  heldCorrections: number;
+  batchesAwaitingReview: number;
+  coverageStart: string | null;
+  coverageEnd: string | null;
+  lastAcceptedUploadAt: string | null;
+}
+
 export interface PlatformBatch {
   id: string;
   facilityCode: string;
@@ -500,6 +520,21 @@ export class PlatformClient {
   }
 
   /* ---- Submissions ---- */
+
+  /** What the platform holds and counts for one laboratory: the figure the
+   * website shows for it, and what is waiting for review. */
+  async facilityStanding(facilityCode: string | null): Promise<PlatformResult<PlatformStanding>> {
+    const result = await this.get<unknown>(
+      `/ingestion/facility-standing${query({ facility_code: facilityCode })}`,
+    );
+    return result.ok
+      ? {
+          ok: true,
+          status: result.status,
+          data: camel<PlatformStanding>((result.data ?? {}) as Record<string, unknown>),
+        }
+      : result;
+  }
 
   async batches(status?: string | null): Promise<PlatformResult<PlatformBatch[]>> {
     const result = await this.get<unknown>(

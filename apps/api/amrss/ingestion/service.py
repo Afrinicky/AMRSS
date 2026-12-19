@@ -77,7 +77,8 @@ class IngestionResult:
     @property
     def message(self) -> str:
         if self.status is BatchStatus.ACCEPTED:
-            return f"Accepted {self.isolates_accepted} isolates."
+            noun = "isolate" if self.isolates_accepted == 1 else "isolates"
+            return f"Accepted {self.isolates_accepted} {noun}."
         if self.status is BatchStatus.QC_HOLD:
             return (
                 "Held for review by your Regional AMR administrator. The data is "

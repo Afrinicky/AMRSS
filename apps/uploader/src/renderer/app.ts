@@ -17,7 +17,7 @@
 
 import { api, type Status } from "./api.js";
 import { applyTheme, beep, cultureMark, el, icon, tally, toast } from "./ui.js";
-import { ANALYSIS_TABS, defaultRoute, ICONS, navOwner, visibleNav } from "./nav.js";
+import { ANALYSIS_TABS, defaultRoute, entryRoute, ICONS, navOwner, visibleNav } from "./nav.js";
 import { renderSetup } from "./views/setup.js";
 import { openConnectionSettings, renderSignIn } from "./views/signin.js";
 import { renderDashboard } from "./views/dashboard.js";
@@ -154,7 +154,7 @@ function sidebar(): HTMLElement {
   for (const group of visibleNav(state)) {
     if (group.group) nav.append(el("div", { className: "side-group", text: group.group }));
     for (const item of group.items) {
-      const target = item.route === "antibiogram" ? lastAnalysis : item.route;
+      const target = item.route === "antibiogram" ? lastAnalysis : entryRoute(item, state);
       const active = current === item.route;
       const node = el("button", {
         className: `nav-item${active ? " active" : ""}`,
@@ -426,16 +426,32 @@ function refreshChrome(): void {
   shell.replaceChild(sidebar(), side);
 }
 
+/** A redraw held back because somebody was in the middle of an edit. */
+let redrawWhenFree = false;
+
+/** Whether redrawing now would take work out from under somebody: a dialog
+ * open over the screen, or a cell being typed into. */
+function busyEditing(): boolean {
+  return document.querySelector(".modal-backdrop, .db-cell-input") !== null;
+}
+
 api.onData(({ trigger }) => {
   void api.status().then((next) => {
     status = next;
     if (trigger === "watcher") {
       toast("The WHONET file changed — data reloaded.", "ok");
-      render();
+      if (busyEditing()) redrawWhenFree = true;
+      else render();
     } else {
       refreshChrome();
     }
   });
+});
+
+document.addEventListener("amrss:editing-done", () => {
+  if (!redrawWhenFree || busyEditing()) return;
+  redrawWhenFree = false;
+  render();
 });
 
 api.onSchedule((event) => {

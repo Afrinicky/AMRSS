@@ -509,6 +509,7 @@ test("with nothing sent and no keys derived, everything is waiting", () => {
     amended: 0,
     regrouped: 0,
     alreadySent: 0,
+    beforeHistoryStart: 0,
   });
 });
 
@@ -521,7 +522,7 @@ test("a record already sent is not counted", () => {
 
   assert.deepEqual(
     countWaiting(sources, { known, sent: new Set(batch.records.map((entry) => entry.hash)) }),
-    { total: 0, fresh: 0, amended: 0, regrouped: 0, alreadySent: 1 },
+    { total: 0, fresh: 0, amended: 0, regrouped: 0, alreadySent: 1, beforeHistoryStart: 0 },
   );
 });
 
@@ -538,7 +539,7 @@ test("a new record for a patient already known is counted", () => {
       known,
       sent: new Set(batch.records.map((entry) => entry.hash)),
     }),
-    { total: 1, fresh: 1, amended: 0, regrouped: 0, alreadySent: 1 },
+    { total: 1, fresh: 1, amended: 0, regrouped: 0, alreadySent: 1, beforeHistoryStart: 0 },
   );
 });
 
@@ -552,7 +553,7 @@ test("the history floor is applied, as it is when the batch is built", () => {
       sent: new Set(),
       earliestSpecimenDate: new Date(Date.UTC(2026, 0, 1)),
     }),
-    { total: 1, fresh: 1, amended: 0, regrouped: 0, alreadySent: 0 },
+    { total: 1, fresh: 1, amended: 0, regrouped: 0, alreadySent: 0, beforeHistoryStart: 1 },
   );
 });
 
@@ -707,7 +708,7 @@ test("the waiting count counts a pre-content ledger line as a regrouping too", (
       sentContent: new Map(before.records.map((entry) => [entry.hash, ""])),
       deidentification: options,
     }),
-    { total: 1, fresh: 0, amended: 0, regrouped: 1, alreadySent: 0 },
+    { total: 1, fresh: 0, amended: 0, regrouped: 1, alreadySent: 0, beforeHistoryStart: 0 },
   );
 });
 
@@ -747,7 +748,7 @@ test("the waiting count counts a correction, and says it is one", () => {
     deidentification: options,
   });
 
-  assert.deepEqual(counted, { total: 1, fresh: 0, amended: 1, regrouped: 0, alreadySent: 0 });
+  assert.deepEqual(counted, { total: 1, fresh: 0, amended: 1, regrouped: 0, alreadySent: 0, beforeHistoryStart: 0 });
 });
 
 test("the waiting count agrees with the batch when a record was corrected", () => {

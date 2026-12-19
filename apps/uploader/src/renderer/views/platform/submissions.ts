@@ -12,48 +12,37 @@
  * mean for everybody. Reviewing them in the same list would blur that.
  */
 
-import { api, type PlatformBatch, type PlatformMapping } from "../../api.js";
+import { api, type PlatformBatch } from "../../api.js";
 import type { ViewContext } from "../../app.js";
 import {
   badge,
   button,
   count,
+  definitionList,
   el,
-  empty,
   field,
   modal,
   notice,
   relativeTime,
   select,
-  subtabs,
-  table,
+  tally,
   textInput,
   toast,
 } from "../../ui.js";
+import { formatMoment, formatPeriod, useLocalDates } from "../database.js";
+import { figure, noteHeld, workFrame } from "../work.js";
 
 let batchFilter = "";
 
 export async function renderSubmissions(host: HTMLElement, context: ViewContext): Promise<void> {
   const redraw = (): void => void renderSubmissions(host, context);
-
-  host.replaceChildren(
-    el("div", {
-      className: "page-head",
-      children: [
-        el("div", {
-          children: [
-            el("h2", { text: "Submissions" }),
-          ],
-        }),
-      ],
-    }),
-    el("div", { className: "loading", text: "Loading…" }),
-  );
-
+  const frame = workFrame(host, context, "submissions");
+  if (!frame) return;
+  frame.body.append(el("div", { className: "work-empty", text: "Reading the platform…" }));
+  await useLocalDates();
   // Code mapping proposals are reviewed on the one Code mapping screen
   // (Settings), beside the dictionary they change.
-  const body = host.lastElementChild!;
-  await drawBatches(body as HTMLElement, redraw);
+  await drawBatches(frame.body, host.querySelector(".work-tabs"), redraw);
 }
 
 /* --- Batches -------------------------------------------------------------- */
@@ -68,9 +57,33 @@ const BATCH_STATES = [
   { value: "rejected", label: "Rejected" },
 ];
 
-async function drawBatches(host: HTMLElement, redraw: () => void): Promise<void> {
+const STATE_LABEL: Record<string, string> = {
+  qc_hold: "Held for review",
+  staged: "Being checked",
+  accepted: "Accepted",
+  quarantined: "Quarantined",
+  retracted: "Retracted",
+  rejected: "Rejected",
+};
+
+/** A decision named for what it does to the batch. */
+const DECISION_LABEL: Record<string, string> = {
+  accepted: "Accept: include in the platform's figures",
+  quarantined: "Quarantine: keep it out until resolved",
+  rejected: "Reject",
+  retracted: "Retract: take it out of the figures",
+  qc_hold: "Hold for review",
+  staged: "Check it again",
+};
+
+/** A platform code as words: RECORD_AMENDED reads "Record amended". */
+function words(code: string): string {
+  const text = code.replaceAll("_", " ").toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+async function drawBatches(host: HTMLElement, strip: Element | null, redraw: () => void): Promise<void> {
   const result = await api.platformBatches({ status: batchFilter || null });
-  host.className = "";
   host.replaceChildren();
 
   if (!result.ok) {
@@ -80,98 +93,124 @@ async function drawBatches(host: HTMLElement, redraw: () => void): Promise<void>
 
   const batches = result.data ?? [];
   const held = batches.filter((batch) => batch.status === "qc_hold").length;
+  if (batchFilter === "" || batchFilter === "qc_hold") noteHeld(strip, held);
+
+  const choice = select(BATCH_STATES, batchFilter, (value) => {
+    batchFilter = value;
+    redraw();
+  });
+  choice.setAttribute("aria-label", "Show");
 
   host.append(
     el("div", {
-      className: "list-toolbar",
+      className: "db-file",
       children: [
-        held > 0
-          ? el("div", {
-              className: "small",
-              text: `${held} batch${held === 1 ? "" : "es"} waiting on a review decision.`,
-            })
-          : el("div", { className: "small muted", text: "Nothing is waiting on a decision." }),
-        el("div", { className: "topbar-spacer" }),
+        el("span", {
+          className: `work-verdict ${held > 0 ? "warn" : "ok"}`,
+          text:
+            held > 0
+              ? `${held} batch${held === 1 ? "" : "es"} waiting on a review decision.`
+              : batchFilter === "" || batchFilter === "qc_hold"
+                ? "Nothing is waiting on a decision."
+                : `${count(batches.length)} ${(STATE_LABEL[batchFilter] ?? batchFilter).toLowerCase()}.`,
+        }),
+        el("span", { className: "db-total", text: `${count(batches.length)} shown` }),
+      ],
+    }),
+    el("div", {
+      className: "db-toolbar work-toolbar",
+      children: [
         el("div", {
-          className: "field inline",
+          className: "db-summary work-chips",
           children: [
-            select(BATCH_STATES, batchFilter, (value) => {
-              batchFilter = value;
-              redraw();
+            figure(count(held), "held for review", {
+              tone: "advisory",
+              active: batchFilter === "qc_hold",
+              onClick: () => {
+                batchFilter = batchFilter === "qc_hold" ? "" : "qc_hold";
+                redraw();
+              },
             }),
           ],
         }),
+        el("div", { className: "db-view", children: [choice] }),
       ],
     }),
   );
 
   if (batches.length === 0) {
-    host.append(empty("No batches match that."));
+    host.append(el("div", { className: "work-empty", text: "No batches match that." }));
     return;
   }
 
-  host.append(
-    table<PlatformBatch>(
-      [
-        {
-          label: "Facility",
-          sticky: true,
-          value: (batch) =>
-            el("div", {
-              className: "cell-stack",
-              children: [
-                el("span", { className: "cell-title", text: batch.facilityCode }),
-                el("span", { className: "cell-sub", text: relativeTime(batch.uploadedAt) }),
-              ],
-            }),
-        },
-        {
-          label: "Status",
-          value: (batch) =>
+  const head = el("tr", {
+    children: [
+      el("th", { text: "Facility" }),
+      el("th", { text: "Received" }),
+      el("th", { text: "Status" }),
+      el("th", { className: "num", text: "Records" }),
+      el("th", { text: "Covering" }),
+      el("th", { className: "num", text: "Findings" }),
+      el("th", { text: "" }),
+    ],
+  });
+  const rows = batches.map((batch) => {
+    const decide = transitionsFor(batch).length > 0;
+    const tr = el("tr", {
+      className: batch.status === "qc_hold" ? "sev-advisory" : "",
+      children: [
+        el("td", { className: "strong", text: batch.facilityCode, title: batch.facilityName }),
+        el("td", { text: relativeTime(batch.uploadedAt), title: formatMoment(batch.uploadedAt) }),
+        el("td", {
+          children: [
             badge(
               batch.status === "accepted"
                 ? "ok"
-                : batch.status === "qc_hold"
+                : batch.status === "qc_hold" || batch.status === "staged" || batch.status === "quarantined"
                   ? "warn"
-                  : batch.status === "staged"
-                    ? ""
-                    : "bad",
-              batch.status.replaceAll("_", " "),
+                  : "bad",
+              STATE_LABEL[batch.status] ?? batch.status.replaceAll("_", " "),
             ),
-        },
-        {
-          label: "Records",
-          numeric: true,
-          value: (batch) =>
+          ],
+        }),
+        el("td", {
+          className: "num",
+          text:
             batch.status === "accepted" && batch.acceptedIsolateCount !== batch.recordCount
               ? `${count(batch.acceptedIsolateCount)} of ${count(batch.recordCount)}`
               : count(batch.recordCount),
-        },
-        {
-          label: "Covering",
-          value: (batch) =>
-            batch.coverageStart && batch.coverageEnd
-              ? `${batch.coverageStart} → ${batch.coverageEnd}`
-              : "—",
-        },
-        {
-          label: "Findings",
-          numeric: true,
-          value: (batch) =>
-            batch.findingCount > 0
-              ? el("span", { className: "badge warn", text: String(batch.findingCount) })
-              : "—",
-        },
-        {
-          label: "",
-          value: (batch) =>
-            transitionsFor(batch).length > 0
-              ? button("Decide…", () => openBatchDecision(batch, redraw), "ghost", { small: true })
-              : el("span", { className: "small muted", text: "settled" }),
-        },
+        }),
+        el("td", {
+          text: formatPeriod(batch.coverageStart, batch.coverageEnd) || "—",
+        }),
+        el("td", { className: "num", text: batch.findingCount > 0 ? count(batch.findingCount) : "—" }),
+        el("td", {
+          className: "action",
+          children: [
+            decide
+              ? button("Review", () => openBatchDecision(batch, redraw), batch.status === "qc_hold" ? "primary" : "default", {
+                  small: true,
+                })
+              : el("span", { className: "small muted", text: "Settled" }),
+          ],
+        }),
       ],
-      batches,
-    ),
+    });
+    if (decide) {
+      tr.setAttribute("tabindex", "0");
+      tr.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        openBatchDecision(batch, redraw);
+      });
+    }
+    return tr;
+  });
+
+  host.append(
+    el("div", {
+      className: "work-scroll",
+      children: [el("table", { className: "work-table", children: [el("thead", { children: [head] }), el("tbody", { children: rows })] })],
+    }),
   );
 }
 
@@ -191,7 +230,7 @@ function transitionsFor(batch: PlatformBatch): string[] {
 function openBatchDecision(batch: PlatformBatch, redraw: () => void): void {
   const transitions = transitionsFor(batch);
   let target = transitions[0] ?? "";
-  const reason = textInput("", { placeholder: "what you checked, and what you concluded" });
+  const reason = textInput("", { placeholder: "What you checked, and what you concluded" });
   const problems = el("div");
 
   // What the quality checks actually said, fetched when the dialogue opens.
@@ -205,19 +244,22 @@ function openBatchDecision(batch: PlatformBatch, redraw: () => void): void {
   if (batch.findingCount > 0) void drawFindings(findingsHost, batch);
 
   const close = modal(
-    `${batch.facilityCode} — ${relativeTime(batch.uploadedAt)}`,
+    `Batch from ${batch.facilityCode}`,
     el("div", {
+      className: "batch-review",
       children: [
+        definitionList([
+          ["Facility", batch.facilityName ? `${batch.facilityName} (${batch.facilityCode})` : batch.facilityCode],
+          ["Received", `${formatMoment(batch.uploadedAt)}, ${relativeTime(batch.uploadedAt)}`],
+          ["Status", STATE_LABEL[batch.status] ?? words(batch.status)],
+          ["Records", tally(batch.recordCount, "record")],
+          ["Covering", formatPeriod(batch.coverageStart, batch.coverageEnd) || "—"],
+        ]),
         batch.findingCount > 0 ? findingsHost : null,
-        el("p", {
-          className: "small muted",
-          text: `${count(batch.recordCount)} records`
-            + (batch.coverageStart ? `, covering ${batch.coverageStart} to ${batch.coverageEnd}.` : "."),
-        }),
         field(
           "Decision",
           select(
-            transitions.map((value) => ({ value, label: value.replaceAll("_", " ") })),
+            transitions.map((value) => ({ value, label: DECISION_LABEL[value] ?? words(value) })),
             target,
             (value) => {
               target = value;
@@ -271,11 +313,11 @@ async function drawFindings(host: HTMLElement, batch: PlatformBatch): Promise<vo
   const findings = result.data.findings;
   host.replaceChildren(
     el("div", {
-      className: "stack-sm",
+      className: "batch-findings",
       children: findings.map((finding) =>
         notice(
           finding.severity === "error" ? "bad" : "warn",
-          `${finding.code.replaceAll("_", " ")} — ${finding.message}`
+          `${words(finding.code)}: ${finding.message}`
             + (finding.affectedRecordCount > 0
               ? ` (${count(finding.affectedRecordCount)} record${finding.affectedRecordCount === 1 ? "" : "s"})`
               : ""),

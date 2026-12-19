@@ -342,3 +342,92 @@ class TestTheDatabaseEnforcesIt:
             )
         ).scalars()
         assert len(list(current)) == 1
+
+
+def _set_status(db: Session, outcome, status: BatchStatus) -> None:
+    batch = db.get(UploadBatch, outcome.batch_id)
+    batch.status = status
+    db.flush()
+
+
+class TestACorrectionHeldForReview:
+    """A correction that lands in a held batch is not yet the platform's figure.
+
+    The platform's own rule, and the one the website showed wrongly: the held
+    revision arrived last, so the accepted one was marked replaced at once and
+    the record left every figure until a reviewer decided — a laboratory saw
+    its count on the website fall each time it corrected a result.
+    """
+
+    def test_the_accepted_version_stays_in_the_figures(self, db: Session) -> None:
+        facility = _facility(db)
+        first = _send(db, facility, _payload(facility, result="R", content="v1"))
+        _set_status(db, first, BatchStatus.ACCEPTED)
+        held = _send(db, facility, _payload(facility, result="S", content="v2", amends=True))
+        _set_status(db, held, BatchStatus.QC_HOLD)
+
+        records = load_isolates(db, SurveillanceFilter(facility_ids=[facility.id]))
+        assert len(records) == 1
+        assert records[0].results[_cip(db).id].value == "R"
+
+    def test_accepting_it_replaces_the_figure(self, db: Session) -> None:
+        facility = _facility(db)
+        first = _send(db, facility, _payload(facility, result="R", content="v1"))
+        _set_status(db, first, BatchStatus.ACCEPTED)
+        held = _send(db, facility, _payload(facility, result="S", content="v2", amends=True))
+        _set_status(db, held, BatchStatus.QC_HOLD)
+        _set_status(db, held, BatchStatus.ACCEPTED)
+        invalidate_record_cache()
+
+        records = load_isolates(db, SurveillanceFilter(facility_ids=[facility.id]))
+        assert len(records) == 1
+        assert records[0].results[_cip(db).id].value == "S"
+
+    def test_rejecting_it_leaves_the_accepted_version(self, db: Session) -> None:
+        facility = _facility(db)
+        first = _send(db, facility, _payload(facility, result="R", content="v1"))
+        _set_status(db, first, BatchStatus.ACCEPTED)
+        held = _send(db, facility, _payload(facility, result="S", content="v2", amends=True))
+        _set_status(db, held, BatchStatus.REJECTED)
+
+        records = load_isolates(db, SurveillanceFilter(facility_ids=[facility.id]))
+        assert len(records) == 1
+        assert records[0].results[_cip(db).id].value == "R"
+
+    def test_a_record_is_never_counted_twice(self, db: Session) -> None:
+        facility = _facility(db)
+        for content, result in (("v1", "R"), ("v2", "S"), ("v3", "I")):
+            payload = _payload(facility, result=result, content=content, amends=content != "v1")
+            outcome = _send(db, facility, payload)
+            _set_status(db, outcome, BatchStatus.ACCEPTED)
+        invalidate_record_cache()
+
+        records = load_isolates(db, SurveillanceFilter(facility_ids=[facility.id]))
+        assert len(records) == 1
+        assert records[0].results[_cip(db).id].value == "I"
+
+
+class TestTheStandingTheUploaderReads:
+    def test_counts_what_the_figures_count_and_what_waits(self, db: Session) -> None:
+        from amrss.ingestion.standing import facility_standing
+
+        facility = _facility(db)
+        first = _send(db, facility, _payload(facility, result="R", content="v1"))
+        _set_status(db, first, BatchStatus.ACCEPTED)
+        correction = _send(db, facility, _payload(facility, result="S", content="v2", amends=True))
+        _set_status(db, correction, BatchStatus.QC_HOLD)
+        other = hashlib.sha256(b"another-bench-result").hexdigest()
+        new = _send(db, facility, _payload(facility, result="R", content="w1", record_hash=other))
+        _set_status(db, new, BatchStatus.QC_HOLD)
+
+        found = facility_standing(db, facility)
+        assert found.in_figures == 1
+        assert found.held_corrections == 1
+        assert found.held_new == 1
+        assert found.batches_awaiting_review == 2
+        assert found.in_figures == len(
+            load_isolates(db, SurveillanceFilter(facility_ids=[facility.id]))
+        )
+        # The configuration a batch is checked against, for an uploader whose
+        # account is tied to no single laboratory and so learns it here.
+        assert found.whonet_config_version == facility.whonet_config_version

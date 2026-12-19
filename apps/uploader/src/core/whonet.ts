@@ -557,6 +557,9 @@ export interface WhonetSource {
   /** Earliest and latest specimen date in this file, as ISO dates. */
   earliest: string | null;
   latest: string | null;
+  /** The latest specimen date that is not in the future: how current the
+   * file's data is, without a mistyped year deciding it. */
+  recent?: string | null;
   /** Why this file contributed nothing, where it did not. */
   problem: string | null;
 }
@@ -641,6 +644,10 @@ export function readDataset(
         parameters.push(since);
       }
     }
+    // WHONET's own order, which is the order its View database lists records
+    // in and so the order `rowIndex` counts: row 20 here is row 20 there.
+    // Without it SQLite is free to return rows in any order.
+    if (profile.rowKey && columns.includes(profile.rowKey)) sql += ` ORDER BY ${quote(profile.rowKey)}`;
     if (options.limit) sql += ` LIMIT ${Number(options.limit)}`;
 
     const rows = db.prepare(sql).all(...parameters) as Array<Record<string, unknown>>;
@@ -673,7 +680,7 @@ export function readDataset(
           excludedCount: excluded.length,
           fileModifiedMs: stats.mtimeMs,
           fileSizeBytes: stats.size,
-          ...specimenDateRange(records),
+          ...specimenDateRange(records, new Date()),
           problem: null,
         },
       ],
@@ -700,19 +707,22 @@ function fileLabel(path: string): string {
   return basename(path);
 }
 
-function specimenDateRange(records: WhonetRecord[]): { earliest: string | null; latest: string | null } {
+function specimenDateRange(
+  records: WhonetRecord[],
+  now: Date,
+): { earliest: string | null; latest: string | null; recent: string | null } {
   let earliest: Date | null = null;
   let latest: Date | null = null;
+  let recent: Date | null = null;
   for (const record of records) {
     const date = record.specimenDate;
     if (!date) continue;
     if (!earliest || date < earliest) earliest = date;
     if (!latest || date > latest) latest = date;
+    if (date <= now && (!recent || date > recent)) recent = date;
   }
-  return {
-    earliest: earliest ? earliest.toISOString().slice(0, 10) : null,
-    latest: latest ? latest.toISOString().slice(0, 10) : null,
-  };
+  const iso = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : null);
+  return { earliest: iso(earliest), latest: iso(latest), recent: iso(recent) };
 }
 
 /**

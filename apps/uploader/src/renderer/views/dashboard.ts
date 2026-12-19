@@ -9,7 +9,7 @@
  * over interpretable results only.
  */
 
-import { api, type Status, type UploadLogEntry } from "../api.js";
+import { api, type Status } from "../api.js";
 import type { ViewContext } from "../app.js";
 import { ICONS } from "../nav.js";
 import {
@@ -56,8 +56,7 @@ export async function renderDashboard(host: HTMLElement, context: ViewContext): 
     return;
   }
 
-  const settings = await api.settings();
-  host.append(hero(status, settings.log, context));
+  host.append(hero(status, context));
 
   const todo = attention(status, context);
   if (todo) host.append(todo);
@@ -160,7 +159,7 @@ function shortDate(value: string | null): string {
  * waiting, how many went today, when the last one went, and how many are in
  * WHONET altogether.
  */
-function hero(status: Status, log: UploadLogEntry[], context: ViewContext): HTMLElement {
+function hero(status: Status, context: ViewContext): HTMLElement {
   const online = status.connectivity.online && status.session?.mode === "online";
   const waiting = status.pending?.total ?? 0;
   const automatic = status.schedule.mode === "automatic";
@@ -227,10 +226,12 @@ function hero(status: Status, log: UploadLogEntry[], context: ViewContext): HTML
   }
   actions.push(button("Live upload", () => void api.liveOpen()));
 
-  const today = new Date().toDateString();
-  const sentToday = log
-    .filter((entry) => entry.status !== "failed" && new Date(entry.timestamp).toDateString() === today)
-    .reduce((sum, entry) => sum + entry.recordCount, 0);
+  // The platform's own count, the one the website shows: not what this
+  // computer sent, which a batch held for review or a correction waiting
+  // beside the figure it replaces would make a different number.
+  const standing = status.platformStanding;
+  const held = standing ? standing.heldNew + standing.heldCorrections : 0;
+  const isolates = status.workspace.isolates;
 
   const figure = (labelText: string, value: string, hint?: string, text = false): HTMLElement =>
     el("div", {
@@ -266,9 +267,25 @@ function hero(status: Status, log: UploadLogEntry[], context: ViewContext): HTML
         className: "hero-figures",
         children: [
           figure("Waiting", count(waiting)),
-          figure("Uploaded today", count(sentToday)),
+          figure(
+            "On the platform",
+            standing ? count(standing.inFigures) : "—",
+            standing
+              ? held > 0
+                ? `${count(held)} held for review`
+                : `Read ${relativeTime(standing.readAt)}`
+              : online
+                ? "Not read yet"
+                : "Offline",
+          ),
           figure("Last upload", status.lastSyncAt ? relativeTime(status.lastSyncAt) : "Not yet", undefined, true),
-          figure("In WHONET", count(status.workspace.recordCount), status.facility.code ?? undefined),
+          figure(
+            "In WHONET",
+            count(isolates?.isolates ?? status.workspace.recordCount),
+            isolates && isolates.repeatedRows > 0
+              ? `${tally(isolates.repeatedRows, "repeated row")} counted once`
+              : (status.facility.code ?? undefined),
+          ),
         ],
       }),
     ],
@@ -314,6 +331,30 @@ function attention(status: Status, context: ViewContext): HTMLElement | null {
       `${tally(blocked, "record")} ${blocked === 1 ? "needs" : "need"} fixing`,
       "Kept on this computer until fixed. Everything else uploads.",
       "Fix records",
+      () => context.navigate("validation"),
+    );
+  }
+  const standing = status.platformStanding;
+  const held = standing ? standing.heldNew + standing.heldCorrections : 0;
+  const reviewer = status.session?.permissions.includes("batch:review") ?? false;
+  if (held > 0) {
+    item(
+      "warn",
+      "seal",
+      `${tally(held, "result")} held for review on the platform`,
+      "Not in the platform's figures until a Regional AMR administrator accepts them.",
+      reviewer ? "Open Submissions" : "Open Uploads",
+      () => context.navigate(reviewer ? "submissions" : "upload"),
+    );
+  }
+  const conflicting = status.workspace.isolates?.conflicting ?? 0;
+  if (conflicting > 0) {
+    item(
+      "warn",
+      "rows",
+      `${tally(conflicting, "isolate")} in WHONET twice, with different results`,
+      "One copy is uploaded. Correct or delete the other in WHONET.",
+      "Show them",
       () => context.navigate("validation"),
     );
   }

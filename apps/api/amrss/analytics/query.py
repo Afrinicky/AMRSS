@@ -7,10 +7,13 @@ include data that should not contribute:
   batches drop out automatically, which is what makes retraction recompute
   correctly rather than requiring a separate cleanup);
 - the facility is ACTIVE (SDD 9.2);
-- the isolate has not been superseded by a later revision. A laboratory that
+- the isolate is the latest *accepted* revision of its record. A laboratory that
   corrects a result in WHONET sends the correction as a new revision, and the
   version it replaces is retained rather than overwritten; excluding it here is
-  what makes a correction recompute every figure that rested on it.
+  what makes a correction recompute every figure that rested on it. A correction
+  still waiting for review does not count yet, and neither does it take the
+  version it corrects out of the figures: until a reviewer accepts it, the
+  platform's figure is the one it last accepted, not a gap.
 
 Facility QC/EQA status plays no part in eligibility, here or anywhere downstream.
 An isolate that was accepted stays in the figures for good: surveillance is a
@@ -31,8 +34,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, fields
 from datetime import date
 
-from sqlalchemy import Select, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, Select, and_, exists, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from amrss.analytics.records import IsolateRecord
 from amrss.config import get_settings
@@ -92,6 +95,44 @@ class SurveillanceFilter:
         return tuple(parts)
 
 
+def latest_accepted_revision() -> ColumnElement[bool]:
+    """True for the revision of a record that the figures count.
+
+    The record's latest revision in an accepted batch. Written against the
+    revision chain rather than against ``superseded_at``, because that column
+    says which revision arrived last, and the last to arrive may be a correction
+    held for review: counting by it took the accepted version out of every
+    figure the moment a held correction landed, and the record was missing from
+    the platform until somebody reviewed a batch.
+
+    Most records have one revision, and for those the first branch decides
+    without the subquery.
+    """
+    later = aliased(Isolate)
+    later_batch = aliased(UploadBatch)
+    return or_(
+        Isolate.superseded_at.is_(None),
+        ~exists().where(
+            and_(
+                later.facility_id == Isolate.facility_id,
+                later.source_record_hash == Isolate.source_record_hash,
+                later.revision > Isolate.revision,
+                later_batch.id == later.upload_batch_id,
+                later_batch.status == BatchStatus.ACCEPTED,
+            )
+        ),
+    )
+
+
+def eligible_isolates(filters: SurveillanceFilter) -> Select:
+    """The isolates every figure counts, for a caller that counts them itself.
+
+    The same statement ``load_isolates`` reads through, so a count taken from
+    it is the count the analytics show for the same scope.
+    """
+    return _base_statement(filters)
+
+
 def _base_statement(filters: SurveillanceFilter) -> Select:
     stmt = (
         select(
@@ -113,7 +154,7 @@ def _base_statement(filters: SurveillanceFilter) -> Select:
         .where(
             UploadBatch.status == BatchStatus.ACCEPTED,
             Facility.status == FacilityStatus.ACTIVE,
-            Isolate.superseded_at.is_(None),
+            latest_accepted_revision(),
         )
     )
 

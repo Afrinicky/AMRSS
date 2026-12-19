@@ -31,6 +31,7 @@ import {
   Tray,
 } from "electron";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -53,15 +54,12 @@ import { blueprintFiles, readDeploymentDefaults, suppliedBreakpointPath } from "
 import { redeemEnrollmentCode } from "../core/discovery";
 import {
   ANTIBIOTICS,
-  antibioticLabel,
   applyPlatformDictionary,
   dictionaryState,
   fungalCodes,
   ORGANISMS,
-  organismLabel,
   type PlatformDictionary,
   SPECIMEN_TYPES,
-  specimenLabel,
 } from "../core/dictionary";
 import {
   activeAgeScheme,
@@ -125,9 +123,10 @@ import {
   transmit,
   UPLOADER_VERSION,
   type WaitingCount,
+  type WaitingState,
 } from "../core/payload";
 import { decideBreakpointSync } from "../core/breakpoint-sync";
-import { deriveLinkageKeys, toIsoDate } from "../core/deidentify";
+import { deriveLinkageKeys, toIsoDate, type SourceIsolate } from "../core/deidentify";
 import type { FacilityIdentity } from "../core/session";
 import {
   approvalIsCurrent,
@@ -156,7 +155,7 @@ import {
   type UploaderState,
   verifyLog,
 } from "../core/store";
-import { uploadableRecords } from "../core/validation";
+import { distinctUploadable } from "../core/validation";
 import {
   mappingProblems,
   shippedHeaders,
@@ -171,7 +170,7 @@ import {
   profileFromMapping,
   READER_KEYS,
   toSourceIsolates,
-  type WhonetRecord,
+  type WhonetSource,
 } from "../core/whonet";
 import {
   analyticsWorkbook,
@@ -183,7 +182,8 @@ import {
   type GridMode,
 } from "./exports";
 import { Workspace } from "./workspace";
-import { buildGrid, type GridRequest } from "./grid";
+import { buildDatabaseFile, columnForField, locateKey, type DatabaseContext } from "./database";
+import { WriteConflict, deleteRows, readTable, writeCells, type CellEdit } from "../core/whonet-table";
 
 /**
  * What this installation was pointed at when it was installed.
@@ -500,7 +500,18 @@ function showWindow(route?: string): void {
  * which the menu shows as nothing rather than as zero: "0 waiting" and "I have
  * not looked" are different statements.
  */
-let waitingCache: { key: string; value: WaitingCount | null } | null = null;
+let waitingCache: {
+  key: string;
+  value: WaitingCount | null;
+  /** Where each uploadable row stands, by workspace key: the database view's marks. */
+  states: Map<string, WaitingState>;
+} | null = null;
+
+/** Where each row that can upload stands against the platform, by workspace key. */
+function rowStates(): Map<string, WaitingState> {
+  waitingCount();
+  return waitingCache?.states ?? new Map();
+}
 
 function waitingCount(): WaitingCount | null {
   const state = store.read();
@@ -521,7 +532,17 @@ function waitingCount(): WaitingCount | null {
   if (waitingCache?.key === key) return waitingCache.value;
 
   try {
-    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
+    // One source per record, kept beside its key, so the count and the marks
+    // on each row come from the same pass.
+    const keys: string[] = [];
+    const sources: SourceIsolate[] = [];
+    for (const record of distinctUploadable(dataset, report)) {
+      const [source] = toSourceIsolates([record], state.profile);
+      if (!source) continue;
+      keys.push(record.key);
+      sources.push(source);
+    }
+    const marks: WaitingState[] = [];
     const floor = historyFloor(state);
     // Counting must not mint a salt. A facility that has never transmitted has
     // none, and no keyring either, so every record it holds is waiting.
@@ -541,11 +562,17 @@ function waitingCount(): WaitingCount | null {
         transmittedCustomFields: transmittedCustomKeys(),
       },
       previousAgeSchemes: previousAgeSchemes(state),
+      states: marks,
     });
-    waitingCache = { key, value: counted };
+    const states = new Map<string, WaitingState>();
+    keys.forEach((rowKey, at) => {
+      const mark = marks[at];
+      if (mark) states.set(rowKey, mark);
+    });
+    waitingCache = { key, value: counted, states };
     return counted;
   } catch {
-    waitingCache = { key, value: null };
+    waitingCache = { key, value: null, states: new Map() };
     return null;
   }
 }
@@ -705,19 +732,16 @@ function liveSummary(): {
   stateText: string;
   waiting: number | null;
   lastUploadAt: string | null;
-  sentToday: number;
+  /** The platform's own count for this laboratory, as Home shows it. */
+  onPlatform: number | null;
 } {
   const state = store.read();
-  const today = new Date().toISOString().slice(0, 10);
-  const sentToday = state.log
-    .filter((entry) => entry.timestamp.slice(0, 10) === today && entry.status !== "failed")
-    .reduce((total, entry) => total + entry.recordCount, 0);
   const waiting = waitingCount()?.total ?? null;
   const summary = {
     facility: state.facilityName ?? state.facilityCode,
     waiting,
     lastUploadAt: state.lastSyncAt,
-    sentToday,
+    onPlatform: currentStanding(state)?.inFigures ?? null,
   };
   if (!setupComplete(state)) return { ...summary, state: "not_set_up", stateText: "Not set up" };
   if (!session.current) return { ...summary, state: "signed_out", stateText: "Sign-in needed" };
@@ -1198,6 +1222,14 @@ function startConnectivityMonitor(): void {
     // for as long as it runs.
     if (result.online) await session.keepAlive(state.apiUrl);
 
+    if (
+      result.online &&
+      session.isOnline &&
+      (Date.now() - lastStandingAt > STANDING_REFRESH_MS || !currentStanding(store.read()))
+    ) {
+      await refreshStanding();
+    }
+
     // The platform's dictionary, age groups and headers, asked for again on
     // a timer: a change made online takes effect here without anybody
     // signing in again.
@@ -1287,9 +1319,16 @@ function stopFileWatcher(): void {
   watchTimer = null;
 }
 
+/** Until when a change to the WHONET files is this application's own save,
+ * which the database view has already redrawn for: not news to announce. */
+let ownWriteUntil = 0;
+
 function scheduleReload(): void {
   if (reloadTimer) clearTimeout(reloadTimer);
-  reloadTimer = setTimeout(() => reloadAndNotify("watcher"), 1500);
+  reloadTimer = setTimeout(
+    () => reloadAndNotify(Date.now() < ownWriteUntil ? "database" : "watcher"),
+    1500,
+  );
 }
 
 function reloadAndNotify(trigger: string): void {
@@ -1299,7 +1338,7 @@ function reloadAndNotify(trigger: string): void {
   // A batch prepared before this read describes data that may no longer be
   // what the file holds. It is built again when it is next needed.
   pending = null;
-  if (trigger === "watcher" || trigger === "setup" || trigger === "manual") {
+  if (trigger === "watcher" || trigger === "setup" || trigger === "manual" || trigger === "database") {
     lastDataChangeAt = Date.now();
   }
 
@@ -1658,6 +1697,7 @@ function statusPayload(state: UploaderState) {
     // to "how many are ready to upload": the clean records Validation counts
     // are mostly on the platform already.
     pending: waitingCount(),
+    platformStanding: currentStanding(state),
     automation: {
       lastAttempt: state.lastAutomaticAttempt,
       lastChangeAt: new Date(lastDataChangeAt).toISOString(),
@@ -1728,6 +1768,11 @@ ipcMain.handle("settings:save", (_event, patch: Partial<UploaderState>) => {
     reloadAndNotify("settings");
   }
   if (patch.connectivity !== undefined || patch.apiUrl !== undefined) startConnectivityMonitor();
+  // Another laboratory's count is not this one's: ask for the new one now,
+  // rather than show "not read yet" until the next connectivity tick.
+  if (patch.facilityCode !== undefined && patch.facilityCode !== previous.facilityCode) {
+    void refreshStanding();
+  }
 
   if (patch.prompt !== undefined) {
     // A prompt turned off should go away now, not at the end of its own
@@ -1802,6 +1847,82 @@ async function refreshReportingThreshold(): Promise<boolean> {
     reportingThreshold: { ...result.data, readAt: new Date().toISOString() },
   });
   return before !== result.data.minimumIsolates;
+}
+
+/** How often the platform's count for this laboratory is asked for again. */
+const STANDING_REFRESH_MS = 2 * 60 * 1000;
+let lastStandingAt = 0;
+
+/**
+ * Ask the platform what it holds and counts for this laboratory.
+ *
+ * The only honest source for "on the platform". What this computer sent is
+ * not what the platform counts: a batch held for review is not counted until
+ * somebody accepts it, and a correction waits beside the figure it replaces.
+ * The website reads the same count, so the two cannot disagree.
+ *
+ * Quiet on failure, like every other platform read: the last answer stays on
+ * screen, dated.
+ */
+async function refreshStanding(): Promise<void> {
+  const state = store.read();
+  // Only a question actually asked starts the interval: a call made before
+  // the facility was known must not hold the answer back for two minutes.
+  if (!session.isOnline || !state.facilityCode) return;
+  lastStandingAt = Date.now();
+  const result = await platform.facilityStanding(state.facilityCode);
+  if (!result.ok) return;
+  const latest = store.read();
+  store.write({
+    ...latest,
+    platformStanding: { ...result.data, readAt: new Date().toISOString() },
+    // The configuration every batch is checked against. An account tied to no
+    // single laboratory gets no facility at sign-in, so without this its
+    // batches declared none and were all held as a configuration mismatch.
+    // Same rule as at sign-in: only when the platform states one.
+    whonetConfigVersion: result.data.whonetConfigVersion ?? latest.whonetConfigVersion,
+  });
+  await refreshBatchOutcomes();
+  send("amrss:status", statusPayload(store.read()));
+  refreshLive();
+}
+
+/** Platform states an upload can still move out of. */
+const UNDECIDED = new Set(["staged", "qc_hold", "quarantined"]);
+
+/**
+ * Ask what became of uploads that were held when they were sent.
+ *
+ * Without this the history said "Held for review" for ever, beside an "on the
+ * platform" figure that already counted the batch once a reviewer accepted
+ * it: the same upload described two ways on one screen. Only the few still
+ * undecided are asked about, newest first.
+ */
+async function refreshBatchOutcomes(): Promise<void> {
+  const state = store.read();
+  const outcomes = state.batchOutcomes ?? {};
+  const open = state.log
+    .filter((entry) => entry.batchId && UNDECIDED.has(outcomes[entry.batchId] ?? entry.status))
+    .slice(-20)
+    .reverse();
+  if (open.length === 0) return;
+  const next = { ...outcomes };
+  let changed = false;
+  for (const entry of open) {
+    const result = await platform.batch(entry.batchId!);
+    if (!result.ok) continue;
+    if (next[entry.batchId!] !== result.data.status) {
+      next[entry.batchId!] = result.data.status;
+      changed = true;
+    }
+  }
+  if (changed) store.write({ ...store.read(), batchOutcomes: next });
+}
+
+/** The cached standing, where it is about the facility now configured. */
+function currentStanding(state: UploaderState) {
+  const standing = state.platformStanding;
+  return standing && standing.facilityCode === state.facilityCode ? standing : null;
 }
 
 /** How often the platform's dictionary, contract and headers are re-read. */
@@ -2131,6 +2252,7 @@ async function afterSignIn(online: boolean): Promise<void> {
     await syncPlatformVocabulary();
   }
   if (profile) adoptFacilityIdentity(profile.facility);
+  if (online) await refreshStanding();
   reloadAndNotify("sign-in");
 }
 
@@ -2294,121 +2416,6 @@ ipcMain.handle("data:reload", () => {
   return statusPayload(store.read());
 });
 
-ipcMain.handle("data:grid", (_event, request: GridRequest) => {
-  const dataset = workspace.appliedDataset;
-  if (!dataset) return { rows: [], columns: [], total: 0, page: 1, pageSize: request.pageSize ?? 50 };
-  return buildGrid(dataset, workspace.breakpointIndex, workspace.validation, request);
-});
-
-/** One record, with everything needed to correct it: the values, the findings
- * against it, what the file originally said, and the dictionary entries a
- * correction may choose from. */
-/**
- * Which WHONET file a row came from.
- *
- * Rows from every file after the first carry their file's label in their key,
- * prefixed with a hash; the first file's rows are keyed exactly as it gave
- * them. So a key without a hash belongs to the primary, which is the first
- * source listed.
- */
-function sourceLabelFor(rowKey: string): string | null {
-  const sources = workspace.snapshot().sources;
-  if (sources.length <= 1) return null;
-  const hash = rowKey.indexOf("#");
-  if (hash === -1) return sources[0]?.label ?? null;
-  return rowKey.slice(0, hash);
-}
-
-/**
- * The programme-defined headers this facility mapped, with what one row holds.
- *
- * Read for display, so the label comes from the registry and the value from the
- * row as the file wrote it. Whether the value is transmitted is shown rather
- * than inferred: a laboratory should be able to see, on the record, which of
- * its own columns leave the building.
- */
-function customValuesOf(record: WhonetRecord): Array<{
-  key: string;
-  label: string;
-  value: string;
-  transmitted: boolean;
-}> {
-  const mapped = store.read().profile?.customColumns ?? {};
-  if (Object.keys(mapped).length === 0) return [];
-  const headers = new Map(activeDataHeaders().map((header) => [header.key, header]));
-  const rows = [];
-  for (const [key, column] of Object.entries(mapped)) {
-    const header = headers.get(key);
-    if (!header || !header.isActive) continue;
-    rows.push({
-      key,
-      label: header.label,
-      value: record.raw[column]?.trim() ?? "",
-      transmitted: header.transmission === "surveillance",
-    });
-  }
-  return rows.sort((a, b) => a.label.localeCompare(b.label));
-}
-
-ipcMain.handle("data:record", (_event, rowKey: string) => {
-  const dataset = workspace.appliedDataset;
-  const record = dataset?.records.find((candidate) => candidate.key === rowKey);
-  if (!dataset || !record) return null;
-
-  const corrections = store.readCorrections();
-  const rowCorrection = corrections.rows[rowKey];
-
-  return {
-    record: {
-      key: record.key,
-      rowIndex: record.rowIndex,
-      organismCode: record.organismCode,
-      organismName: organismLabel(record.organismCode),
-      specimenTypeCode: record.specimenTypeCode,
-      specimenName: specimenLabel(record.specimenTypeCode),
-      values: {
-        patientIdentifier: record.patientIdentifier,
-        specimenNumber: record.specimenNumber,
-        specimenDate: record.specimenDate ? record.specimenDate.toISOString().slice(0, 10) : "",
-        sex: record.sex,
-        ageYears: record.ageYears === null ? "" : String(record.ageYears),
-        careSettingRaw: record.careSettingRaw,
-        specimenTypeCode: record.specimenTypeCode,
-        organismCode: record.organismCode,
-      },
-      // Which file this row is in, so a laboratory holding a file per year
-      // knows which one to open. Non-primary rows carry the file label in
-      // their key; the primary's rows are keyed exactly as the file gave them.
-      sourceLabel: sourceLabelFor(rowKey),
-      custom: customValuesOf(record),
-      readings: record.readings.map((reading) => ({
-        column: reading.column,
-        code: reading.canonicalCode,
-        name: antibioticLabel(reading.canonicalCode),
-        raw: reading.raw,
-        method: reading.method,
-        corrected: record.correctedReadings.includes(reading.column),
-        originalValue: rowCorrection?.readings?.[reading.column]?.originalValue ?? null,
-      })),
-    },
-    issues: (workspace.validation?.issues ?? []).filter((issue) => issue.rowKey === rowKey),
-    corrections: rowCorrection?.fields ?? {},
-    excluded: Boolean(
-      dataset.excluded.some(
-        (entry) => entry.key === rowKey && entry.reason === "excluded_by_facility",
-      ),
-    ),
-    organismOptions: ORGANISMS.map((organism) => ({
-      code: organism.code,
-      name: organism.name,
-    })).sort((a, b) => a.name.localeCompare(b.name)),
-    specimenOptions: SPECIMEN_TYPES.map((specimen) => ({
-      code: specimen.code,
-      name: specimen.name,
-    })).sort((a, b) => a.name.localeCompare(b.name)),
-  };
-});
-
 ipcMain.handle("analytics:overview", (_event, filters) =>
   workspace.analytics(store.read(), filters ?? {}),
 );
@@ -2522,6 +2529,254 @@ ipcMain.handle("validation:restore", (_event, input: { rowKey: string }) => {
 });
 
 ipcMain.handle("validation:mappings", () => store.readCorrections().mappings);
+
+/* --- WHONET database ------------------------------------------------------
+ *
+ * The laboratory's files as WHONET holds them, and edits written into them.
+ * See database.ts for the view and whonet-table.ts for the guards on writing.
+ */
+
+const tally = (value: number, singular: string): string =>
+  `${value.toLocaleString("en")} ${value === 1 ? singular : `${singular}s`}`;
+
+const WHONET_BACKUPS = join(app.getPath("userData"), "amrss", "whonet-backups");
+const WHONET_EDIT_LOG = join(app.getPath("userData"), "amrss", "whonet-edits.log");
+
+function databaseContext(): DatabaseContext | null {
+  const state = store.read();
+  if (!state.profile) return null;
+  return {
+    profile: state.profile,
+    sources: workspace.snapshot().sources,
+    dataset: workspace.appliedDataset,
+    validation: workspace.validation,
+    index: workspace.breakpointIndex,
+    corrections: store.readCorrections(),
+    states: rowStates(),
+  };
+}
+
+/** Every edit, kept on this computer beside WHONET's own file: who changed which
+ * cell of which record, from what to what. Never transmitted. */
+function logWhonetEdit(entry: Record<string, unknown>): void {
+  try {
+    appendFileSync(
+      WHONET_EDIT_LOG,
+      `${JSON.stringify({ at: new Date().toISOString(), by: session.current?.profile.fullName ?? null, ...entry })}\n`,
+    );
+  } catch {
+    // The file's own copy and the backup still record the change.
+  }
+}
+
+function sourceByLabel(label: string): WhonetSource | null {
+  return workspace.snapshot().sources.find((source) => source.label === label && !source.problem) ?? null;
+}
+
+function writeRefusal(error: unknown): { ok: false; message: string; conflict: boolean } {
+  return {
+    ok: false,
+    message: error instanceof Error ? error.message : String(error),
+    conflict: error instanceof WriteConflict,
+  };
+}
+
+ipcMain.handle("database:files", () =>
+  workspace.snapshot().sources.map((source) => ({
+    label: source.label,
+    path: source.path,
+    problem: source.problem,
+    records: source.recordCount + source.excludedCount,
+  })),
+);
+
+ipcMain.handle("database:file", (_event, label: string) => {
+  const context = databaseContext();
+  if (!context) return { ok: false, message: "No WHONET file is set up yet." };
+  try {
+    return { ok: true, file: buildDatabaseFile(label, context) };
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+});
+
+/** Where a workspace row is: which file, which record. Checks links by this. */
+ipcMain.handle("database:locate", (_event, key: string) => locateKey(workspace.snapshot().sources, key));
+
+ipcMain.handle(
+  "database:save",
+  (_event, input: { label: string; edits: CellEdit[] }) => {
+    const source = sourceByLabel(input.label);
+    const profile = store.read().profile;
+    if (!source || !profile) return { ok: false, message: "That WHONET file is not open.", conflict: false };
+    try {
+      ownWriteUntil = Date.now() + 5000;
+      const result = writeCells(source.path, profile.table, input.edits, { backupDirectory: WHONET_BACKUPS });
+      for (const edit of input.edits) logWhonetEdit({ file: source.label, action: "edit", ...edit });
+      reloadAndNotify("database");
+      return {
+        ok: true,
+        changed: result.changed,
+        message:
+          result.changed === 0
+            ? "Nothing to save."
+            : `Saved to ${source.label}. ${tally(result.changed, "change")} written to the WHONET file.`,
+      };
+    } catch (error) {
+      reloadAndNotify("database");
+      return writeRefusal(error);
+    }
+  },
+);
+
+ipcMain.handle(
+  "database:delete",
+  (_event, input: { label: string; rows: Array<{ id: number; expected: Record<string, string | null> }> }) => {
+    const source = sourceByLabel(input.label);
+    const profile = store.read().profile;
+    if (!source || !profile) return { ok: false, message: "That WHONET file is not open.", conflict: false };
+    try {
+      ownWriteUntil = Date.now() + 5000;
+      const result = deleteRows(source.path, profile.table, input.rows, { backupDirectory: WHONET_BACKUPS });
+      for (const row of input.rows) logWhonetEdit({ file: source.label, action: "delete", id: row.id, before: row.expected });
+      reloadAndNotify("database");
+      return {
+        ok: true,
+        changed: result.changed,
+        message: `${tally(result.changed, "record")} deleted from ${source.label}. A copy of the file was made first.`,
+      };
+    } catch (error) {
+      reloadAndNotify("database");
+      return writeRefusal(error);
+    }
+  },
+);
+
+/**
+ * Corrections made in AMRSS before edits went into the file, written into it.
+ *
+ * They were applied on every read and uploaded, but WHONET never had them.
+ * Each is written only where the cell still holds what it held when the
+ * correction was made; any other is left as a correction and named.
+ */
+ipcMain.handle("database:applyCorrections", () => {
+  const state = store.read();
+  const profile = state.profile;
+  if (!profile) return { ok: false, message: "No WHONET file is set up yet." };
+  const sources = workspace.snapshot().sources;
+  let book = store.readCorrections();
+  const byFile = new Map<string, Array<{ key: string; edit: CellEdit; field: string | null }>>();
+  for (const [key, row] of Object.entries(book.rows)) {
+    const where = locateKey(sources, key);
+    if (!where) continue;
+    const list = byFile.get(where.label) ?? [];
+    for (const [field, change] of Object.entries(row.fields)) {
+      const column = change ? columnForField(profile, field as CorrectableField) : null;
+      if (!change || !column) continue;
+      list.push({ key, field, edit: { id: where.id, column, before: change.originalValue, after: change.value } });
+    }
+    for (const [column, change] of Object.entries(row.readings ?? {})) {
+      list.push({ key, field: null, edit: { id: where.id, column, before: change.originalValue, after: change.value } });
+    }
+    byFile.set(where.label, list);
+  }
+
+  let written = 0;
+  const refused: string[] = [];
+  ownWriteUntil = Date.now() + 5000;
+  for (const [label, list] of byFile) {
+    const source = sourceByLabel(label);
+    if (!source) {
+      refused.push(`${label} is not open`);
+      continue;
+    }
+    for (const item of list) {
+      try {
+        const edit = item.field === "specimenDate" && item.edit.after
+          ? { ...item.edit, before: rawCell(source.path, profile.table, item.edit.id, item.edit.column) }
+          : item.edit;
+        writeCells(source.path, profile.table, [edit], { backupDirectory: WHONET_BACKUPS });
+        logWhonetEdit({ file: label, action: "edit", from: "amrss-correction", ...edit });
+        book = item.field
+          ? clearCorrection(book, item.key, item.field as CorrectableField)
+          : clearReadingCorrection(book, item.key, item.edit.column);
+        written += 1;
+      } catch (error) {
+        refused.push(`${label} record ${item.edit.id}, ${item.edit.column}: ${(error as Error).message}`);
+      }
+    }
+  }
+  store.writeCorrections(book);
+  reloadAndNotify("database");
+  return {
+    ok: refused.length === 0,
+    written,
+    refused,
+    message:
+      refused.length === 0
+        ? `${tally(written, "correction")} written into the WHONET files.`
+        : `${tally(written, "correction")} written. ${tally(refused.length, "correction")} could not be: ${refused.join("; ")}`,
+  };
+});
+
+/** What a cell holds now, for a correction whose original was recorded in a
+ * different spelling (a date read as a date rather than as the file's text). */
+function rawCell(path: string, table: string, id: number, column: string): string | null {
+  const read = readTable(path, table);
+  const at = read.columns.findIndex((candidate) => candidate.name === column);
+  return read.rows.find((row) => row.id === id)?.values[at] ?? null;
+}
+
+/**
+ * Whether this computer writes the day before the month.
+ *
+ * WHONET shows dates in the computer's own short-date format, so the database
+ * view does the same: 6/1/2025 is the sixth of January on a computer set to
+ * day-first and the first of June on one that is not. The regional setting,
+ * not the display language, decides it.
+ */
+function dayFirst(): boolean {
+  try {
+    const parts = new Intl.DateTimeFormat(app.getSystemLocale(), {
+      day: "numeric",
+      month: "numeric",
+      year: "numeric",
+    }).formatToParts(new Date(2026, 0, 6));
+    return parts.findIndex((part) => part.type === "day") < parts.findIndex((part) => part.type === "month");
+  } catch {
+    return true;
+  }
+}
+
+ipcMain.handle("database:dayFirst", () => dayFirst());
+
+ipcMain.handle("database:download", async (_event, label: string) => {
+  const context = databaseContext();
+  if (!context) return { ok: false, message: "No WHONET file is set up yet." };
+  let file;
+  try {
+    file = buildDatabaseFile(label, context);
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+  const base = label.replace(/\.[^.]+$/, "");
+  return saveWorkbook(`${base}-${stamp()}.xlsx`, () =>
+    buildWorkbook([
+      {
+        // Written to the laboratory's own disk, like WHONET's own export: the
+        // file's identifiers stay in it. Nothing here is transmitted.
+        name: base,
+        header: ["Row", ...file.columns.map((column) => column.label), "AMRSS"],
+        rows: file.rows.map((row) => [row.n, ...row.values.map((value) => value ?? ""), row.note ?? ""]),
+      },
+    ]),
+  );
+});
+
+ipcMain.handle("database:openBackups", async () => {
+  mkdirSync(WHONET_BACKUPS, { recursive: true });
+  await shell.openPath(WHONET_BACKUPS);
+});
 
 ipcMain.handle(
   "validation:mapCode",
@@ -3698,7 +3953,7 @@ async function prepareBatch(
   try {
     // Only records that cleared validation. A blocked row stays at the
     // laboratory until it is fixed, and uploads on a later run.
-    const sources = toSourceIsolates(uploadableRecords(dataset, report), state.profile);
+    const sources = toSourceIsolates(distinctUploadable(dataset, report), state.profile);
     const floor = historyFloor(state);
 
     const keyring = store.openKeyring(salt);
@@ -3815,6 +4070,9 @@ async function sendPrepared(trigger: "manual" | "automatic"): Promise<{
   }
   store.write(state);
   pending = null;
+  // The platform's own count, now that it has the batch: what the screens
+  // show as "on the platform" is the figure the website shows.
+  if (result.ok) await refreshStanding();
   // What is waiting now is the baseline for the next change WHONET makes.
   // Left at its pre-upload figure, results entered after this upload would
   // count as fewer than before: never announced, and never arming the prompt.
