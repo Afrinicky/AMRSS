@@ -26,8 +26,8 @@
  */
 
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
 
 export interface TableColumn {
   name: string;
@@ -97,16 +97,17 @@ function keyColumnOf(columns: TableColumn[]): string | null {
   return null;
 }
 
+/**
+ * Whether this computer may write the file. Opening it cannot tell: SQLite
+ * opens a read-only file read-only without saying so, and better-sqlite3's
+ * `readonly` reports the mode asked for, not the mode given. So ask the file
+ * system, for the file and for its folder, where SQLite writes its journal.
+ */
 function isWritable(path: string): boolean {
   try {
-    const db = new Database(path, { fileMustExist: true });
-    try {
-      // Opening read-write succeeds on a read-only file on some systems and
-      // fails at the first write; this asks without writing anything.
-      return !db.readonly;
-    } finally {
-      db.close();
-    }
+    accessSync(path, constants.W_OK);
+    accessSync(dirname(path), constants.W_OK);
+    return true;
   } catch {
     return false;
   }
@@ -296,13 +297,16 @@ function sameCell(current: string | null, shown: string | null): boolean {
   return a === b;
 }
 
-function openForWrite(path: string, busyTimeoutMs: number): Database.Database {
-  const db = new Database(path, { fileMustExist: true, timeout: busyTimeoutMs });
-  if (db.readonly) {
-    db.close();
+/** Refused before the backup copy, so a file that cannot be edited is left
+ * as it was and no copy of it is made. */
+function refuseReadOnly(path: string): void {
+  if (!isWritable(path)) {
     throw new Error("This WHONET file is read-only on this computer, so it cannot be edited here.");
   }
-  return db;
+}
+
+function openForWrite(path: string, busyTimeoutMs: number): Database.Database {
+  return new Database(path, { fileMustExist: true, timeout: busyTimeoutMs });
 }
 
 function explainBusy(error: unknown): never {
@@ -323,6 +327,7 @@ export function writeCells(
   options: WriteOptions,
 ): WriteResult {
   if (edits.length === 0) return { changed: 0, backupPath: "" };
+  refuseReadOnly(path);
   const backupPath = backupBeforeWrite(path, options.backupDirectory, options.now);
   const db = openForWrite(path, options.busyTimeoutMs ?? 4000);
   try {
@@ -388,6 +393,7 @@ export function deleteRows(
   options: WriteOptions,
 ): WriteResult {
   if (rows.length === 0) return { changed: 0, backupPath: "" };
+  refuseReadOnly(path);
   const backupPath = backupBeforeWrite(path, options.backupDirectory, options.now, true);
   const db = openForWrite(path, options.busyTimeoutMs ?? 4000);
   try {

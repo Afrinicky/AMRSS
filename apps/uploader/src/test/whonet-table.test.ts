@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -230,10 +230,13 @@ test("a read-only file is reported as such and is not written", { skip: process.
   chmodSync(path, 0o444);
   try {
     assert.equal(readTable(path, "Isolates").writable, false);
+    const directory = backups();
     assert.throws(
-      () => writeCells(path, "Isolates", [{ id: 1, column: "SEX", before: "f", after: "m" }], { backupDirectory: backups() }),
+      () => writeCells(path, "Isolates", [{ id: 1, column: "SEX", before: "f", after: "m" }], { backupDirectory: directory }),
       /read-only/,
     );
+    assert.throws(() => deleteRows(path, "Isolates", [{ id: 1, expected: { SEX: "f" } }], { backupDirectory: directory }), /read-only/);
+    assert.deepEqual(existsSync(directory) ? readdirSync(directory) : [], [], "no copy is made of a file that cannot be edited");
   } finally {
     chmodSync(path, 0o644);
   }
